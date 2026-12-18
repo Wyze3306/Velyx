@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   linux-cross:
     name: Linux (mingw-w64 -> Windows x64)
@@ -17,6 +20,17 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64 cmake ninja-build
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+
+      - name: Test launcher, profiles and event dispatch
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --locked --all-targets -- -D warnings
+          cargo test --workspace --locked
+          g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
+          /tmp/velyx-events
 
       - name: Configure
         run: >
@@ -24,6 +38,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake
           -DCMAKE_BUILD_TYPE=Release
           -DVELYX_WERROR=ON
+          -DVELYX_PACK_126=ON
 
       - name: Build
         run: cmake --build build -j$(nproc)
@@ -41,11 +56,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
       - name: Configure
-        run: cmake -B build -A x64
+        run: cmake -B build -A x64 -DVELYX_TESTS=ON -DVELYX_PACK_126=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
+
+      - name: Test parallel sessions and native module registry
+        shell: pwsh
+        run: |
+          rustc --edition 2024 tests/game_fixture.rs -o build/fixture.exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $env:VELYX_TEST_GAME = (Resolve-Path build/fixture.exe).Path
+          cargo test --workspace --locked -- --include-ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          build/bin/Release/velyx_modules_test.exe build/modules.json
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/check_catalog.py build/modules.json
 
       - uses: actions/upload-artifact@v4
         with:

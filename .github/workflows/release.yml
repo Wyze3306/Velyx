@@ -15,8 +15,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
       - name: Configure
-        run: cmake -B build -A x64 -DVELYX_CHANNEL=stable
+        run: cmake -B build -A x64 -DVELYX_CHANNEL=stable -DVELYX_PACK_126=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
