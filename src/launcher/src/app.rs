@@ -537,7 +537,11 @@ impl Launcher {
                     if ui
                         .add_enabled(
                             !group.is_empty(),
-                            Button::new(format!("Lancer mon groupe ({})", group.len())),
+                            Button::new(if group.is_empty() {
+                                "Groupe indisponible".to_string()
+                            } else {
+                                format!("Lancer mon groupe ({})", group.len())
+                            }),
                         )
                         .on_hover_text(names)
                         .clicked()
@@ -648,10 +652,18 @@ impl Launcher {
                                     return;
                                 }
                                 if let Some(pid) = running {
-                                    let text = if !self.library.advanced { "●   En jeu".into() } else if let Some(size) = self.memory.get(&pid) {
-                                        format!("●   {} Mio",size/1_048_576)
-                                    } else {format!("●   PID {pid}")};
-                                    ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(format!("PID {pid} · Mémoire résidente, pages partagées incluses"));
+                                    let text = if !self.library.advanced {
+                                        "En jeu".into()
+                                    } else if let Some(size) = self.memory.get(&pid) {
+                                        format!("{} Mio",size/1_048_576)
+                                    } else {
+                                        format!("PID {pid}")
+                                    };
+                                    let hint = if self.memory.contains_key(&pid) {
+                                        format!("PID {pid} · Mémoire résidente, pages partagées incluses")
+                                    } else {format!("PID {pid}")};
+                                    ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(hint);
+                                    status_dot(ui,colors(ui).accent);
                                 } else if primary(ui, "  ▶    Jouer  ").clicked() {
                                     self.job(Job::Launch(vec![i.id.clone()]));
                                 }

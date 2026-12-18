@@ -615,7 +615,7 @@ impl Editor {
                     result = Some((|| {
                         let source = crate::patcher::Patcher::open(root)?;
                         ensure!(source.exists(), "Aucun fichier Patcher à importer.");
-                        let on = source.fullbright();
+                        let on = source.fullbright()?;
                         patch_module(&mut self.document, "fullbright", on, Value::Null)?;
                         Ok(format!(
                             "Clarté {} dans le profil. Enregistre pour confirmer.",

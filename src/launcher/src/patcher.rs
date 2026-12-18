@@ -71,7 +71,13 @@ fn repair(doc: &mut Value, key: &str, field: &str, default: Value) {
 fn bytes(path: &Path) -> Result<Option<Vec<u8>>> {
     files::managed(path.parent().context("Dossier Patcher absent")?)?;
     match files::regular(path) {
-        Ok(meta) => ensure!(meta.is_file(), "Fichier attendu dans {}", path.display()),
+        Ok(meta) => {
+            ensure!(meta.is_file(), "Fichier attendu dans {}", path.display());
+            ensure!(
+                meta.len() <= 1_048_576,
+                "Fichier Patcher trop volumineux (1 Mio maximum)."
+            );
+        }
         Err(e)
             if e.downcast_ref::<std::io::Error>()
                 .is_some_and(|e| e.kind() == ErrorKind::NotFound) =>
@@ -140,8 +146,10 @@ impl Patcher {
         self.original.is_some()
     }
 
-    pub fn fullbright(&self) -> bool {
-        self.doc["Fullbright"]["enabled"] == true
+    pub fn fullbright(&self) -> Result<bool> {
+        self.doc["Fullbright"]["enabled"]
+            .as_bool()
+            .context("Fullbright absent ou invalide dans Patcher.")
     }
 
     pub fn minimal_bobbing(&self) -> bool {
@@ -185,6 +193,10 @@ impl Patcher {
         } else {
             serde_json::to_vec_pretty(&self.doc)?
         };
+        ensure!(
+            output.len() <= 1_048_576,
+            "Le fichier dépasserait 1 Mio. Allège la configuration avant de continuer."
+        );
         ensure!(
             bytes(&self.path)? == self.original,
             "Patcher a changé sur le disque. Annule tes modifications puis clique sur Recharger."
@@ -350,7 +362,7 @@ mod tests {
         assert!(!editor.backup().exists());
         let fresh = Patcher::open(&root).unwrap();
         assert!(fresh.exists());
-        assert!(fresh.fullbright());
+        assert!(fresh.fullbright().unwrap());
         assert!(fresh.no_hurt_cam());
         assert!(!fresh.minimal_bobbing());
     }

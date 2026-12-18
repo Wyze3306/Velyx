@@ -107,6 +107,9 @@ pub fn configure(ctx: &Context, dark: bool) {
 }
 
 pub fn set_theme(ctx: &Context, dark: bool) {
+    // At creation eframe hasn't received the first OS theme event yet.
+    // Pin the chosen style so that event cannot restore stock widgets.
+    ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
     let c = palette(dark);
     let mut style = (*ctx.style()).clone();
     style.visuals = if dark {
@@ -480,4 +483,24 @@ pub fn horizon(ui: &mut Ui, scene: &TextureHandle, title: &str, subtitle: &str) 
         FontId::proportional(15.),
         c.text,
     );
+}
+
+#[test]
+fn launcher_palette_survives_system_theme_at_first_frame() {
+    let ctx = Context::default();
+    for dark in [false, true, false] {
+        set_theme(&ctx, dark);
+        for system in [Theme::Light, Theme::Dark] {
+            let input = RawInput {
+                system_theme: Some(system),
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                let s = ctx.style();
+                assert_eq!(s.visuals.dark_mode, dark);
+                assert_eq!(s.visuals.window_fill, palette(dark).panel);
+                assert_eq!(s.spacing.interact_size.y, 31.);
+            });
+        }
+    }
 }
