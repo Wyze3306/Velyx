@@ -31,6 +31,8 @@ jobs:
           cargo test --workspace --locked
           g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
           /tmp/velyx-events
+          g++ -std=c++23 -Isrc tests/pacing.cpp -o /tmp/velyx-pacing
+          /tmp/velyx-pacing
 
       - name: Configure
         run: >

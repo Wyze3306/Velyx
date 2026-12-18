@@ -64,12 +64,20 @@ private:
     // The animation runs on the frame. The game asks for its field of view more than
     // once a frame, and an animation stepped on every ask runs twice as fast as set.
     void onFrame(FrameEvent& event) {
-        progress_ = velyx_transition(progress_, enabled() ? 1.f : 0.f, event.deltaSeconds,
+        const bool active = enabled();
+        if (!active && progress_ == 0.f) return;
+        progress_ = velyx_transition(progress_, active ? 1.f : 0.f, event.deltaSeconds,
                                      settings.value<float>("smoothing", 14.f));
+        if (!active && progress_ <= 0.001f) {
+            progress_ = 0.f;
+            currentFactor_ = 1.f;
+            return;
+        }
         currentFactor_ = lerp(1.f, settings.value<float>("amount", 3.f), progress_);
     }
 
     void onFov(FovEvent& event) {
+        if (progress_ == 0.f) return;
         event.fov = velyx_zoom(event.fov, settings.value<float>("amount", 3.f), progress_);
     }
 

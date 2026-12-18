@@ -3,6 +3,7 @@ use crate::{
     model::{Instance, Kind},
 };
 use anyhow::{Context, Result, ensure};
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -13,27 +14,72 @@ pub struct Process {
     pub family: String,
 }
 
-fn equivalent(a: &Path, b: &Path) -> bool {
-    let normalize = |path: &Path| {
-        path.to_string_lossy()
-            .trim_start_matches(r"\\?\")
-            .replace('/', r"\")
-            .to_lowercase()
-    };
-    normalize(a) == normalize(b)
+fn normalized(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    let path = path.trim_start_matches(r"\\?\");
+    if path.contains('/') {
+        path.replace('/', r"\").to_lowercase()
+    } else {
+        path.to_lowercase()
+    }
+}
+
+fn matches_family(instance: &Instance, family: &str) -> bool {
+    if instance.kind == Kind::Gdk || family.is_empty() {
+        return true;
+    }
+    let expected = format!("Velyx.{}_", instance.id);
+    family
+        .get(..expected.len())
+        .is_some_and(|s| s.eq_ignore_ascii_case(&expected))
 }
 
 pub fn pid(root: &Path, instance: &Instance, processes: &[Process]) -> Option<u32> {
-    let game = instance.dir(root).join(GAME);
-    let mut matched = processes.iter().filter(|p| {
-        equivalent(&p.path, &game)
-            && (instance.kind == Kind::Gdk
-                || p.family.is_empty()
-                || p.family
-                    .to_ascii_lowercase()
-                    .starts_with(&format!("velyx.{}_", instance.id.to_ascii_lowercase())))
-    });
-    matched.next().map(|p| p.pid)
+    if processes.is_empty() {
+        return None;
+    }
+    let game = normalized(&instance.dir(root).join(GAME));
+    processes
+        .iter()
+        .find(|p| normalized(&p.path) == game && matches_family(instance, &p.family))
+        .map(|p| p.pid)
+}
+
+/// Match a whole snapshot. Library IDs are unique ignoring ASCII case, so
+/// each executable path has a single owner. Only consume a path on a valid
+/// family match, keeping the same first matching PID as a standalone lookup.
+pub fn active(root: &Path, instances: &[Instance], processes: &[Process]) -> BTreeMap<String, u32> {
+    let mut active = BTreeMap::new();
+    if processes.is_empty() {
+        return active;
+    }
+    let mut waiting: HashMap<_, _> = instances
+        .iter()
+        .map(|i| (normalized(&i.dir(root).join(GAME)), i))
+        .collect();
+    for process in processes {
+        if waiting.is_empty() {
+            break;
+        }
+        if let Entry::Occupied(entry) = waiting.entry(normalized(&process.path))
+            && matches_family(entry.get(), &process.family)
+        {
+            active.insert(entry.remove().id.clone(), process.pid);
+        }
+    }
+    active
+}
+
+#[cfg(any(windows, test))]
+fn game_executable(name: &[u16]) -> bool {
+    // The target name is ASCII. Compare directly against the null-terminated
+    // Toolhelp buffer so unrelated processes need no allocation or decoding.
+    let mut words = name.iter().copied();
+    GAME.bytes().all(|b| {
+        words.next().is_some_and(|w| {
+            w == u16::from(b.to_ascii_lowercase()) || w == u16::from(b.to_ascii_uppercase())
+        })
+    }) && words.next() == Some(0)
 }
 
 pub fn local_sources(root: &Path) -> Vec<files::Source> {
@@ -122,6 +168,26 @@ mod win {
         }
     }
 
+    /// Resident bytes, including shared pages. A process may have exited or
+    /// become inaccessible since the snapshot. Never treat that as zero RAM.
+    pub fn working_set(pid: u32) -> Option<u64> {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if raw.is_null() {
+            return None;
+        }
+        let handle = Handle(raw);
+        let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: size,
+            ..Default::default()
+        };
+        let ok = unsafe { K32GetProcessMemoryInfo(handle.0, &mut counters, size) };
+        (ok != 0).then_some(counters.WorkingSetSize as u64)
+    }
+
     pub fn processes() -> Result<Vec<Process>> {
         let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         ensure!(
@@ -132,20 +198,16 @@ mod win {
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut list = Vec::new();
+        let mut path = Vec::new();
         let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) };
         ensure!(more != 0, "Liste de processus Windows indisponible");
         while more != 0 {
-            let end = entry
-                .szExeFile
-                .iter()
-                .position(|&w| w == 0)
-                .unwrap_or(entry.szExeFile.len());
-            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(GAME) {
+            if game_executable(&entry.szExeFile) {
                 let pid = entry.th32ProcessID;
                 let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
                 if !raw.is_null() {
                     let handle = Handle(raw);
-                    let mut path = vec![0u16; 32768];
+                    path.resize(32768, 0u16);
                     let mut len = path.len() as u32;
                     if unsafe {
                         QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut len)
@@ -201,7 +263,8 @@ mod win {
     pub fn sources(root: &Path) -> Vec<files::Source> {
         let mut list = local_sources(root);
         let mut try_add = |path: PathBuf| {
-            if !list.iter().any(|s| equivalent(&s.path, &path))
+            let key = normalized(&path);
+            if !list.iter().any(|s| normalized(&s.path) == key)
                 && let Ok(source) = files::inspect(&path)
             {
                 list.push(source);
@@ -412,6 +475,10 @@ mod standalone {
         Ok(vec![])
     }
     #[cfg(not(windows))]
+    pub fn working_set(_: u32) -> Option<u64> {
+        None
+    }
+    #[cfg(not(windows))]
     pub fn sources(root: &Path) -> Vec<files::Source> {
         local_sources(root)
     }
@@ -453,6 +520,145 @@ pub fn start(root: &Path, i: &Instance) -> Result<Option<std::process::Child>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_process_has_no_memory_reading() {
+        assert_eq!(working_set(0), None);
+    }
+
+    #[test]
+    fn executable_filter_is_exact_and_case_insensitive() {
+        let matches = |s: &str| game_executable(&s.encode_utf16().collect::<Vec<_>>());
+        assert!(matches("minecraft.WINDOWS.EXE\0trailing bytes"));
+        assert!(!matches("Minecraft.Windows.exe.old\0"));
+        assert!(!matches("Minecraft.Windows.exe"));
+        assert!(!matches("Minecraft.exe\0"));
+        assert!(!matches("ōinecraft.Windows.exe\0"));
+    }
+
+    #[test]
+    fn batch_keeps_first_valid_family_and_handles_path_variants() {
+        let root = Path::new(r"C:\Users\Éloïse\AppData\Roaming\Velyx");
+        let instances = [
+            Instance::new("one".into(), "One".into(), String::new(), Kind::Uwp),
+            Instance::new("two".into(), "Two".into(), String::new(), Kind::Gdk),
+            Instance::new("three".into(), "Three".into(), String::new(), Kind::Uwp),
+        ];
+        let process = |pid, id, family: &str| Process {
+            pid,
+            path: format!(
+                r"\\?\c:/users/éloïse/appdata/roaming/velyx/instances/{id}/minecraft.windows.exe"
+            )
+            .into(),
+            family: family.into(),
+        };
+        let list = [
+            process(11, "ONE", "Velyx.one-more_abc"),
+            process(12, "one", "Velyx.other_xyz"),
+            process(13, "one", "VELYX.ONE_abc"),
+            process(14, "one", ""),
+            process(15, "two", "other.family_xyz"),
+            process(16, "three", ""),
+            process(17, "three", "Velyx.three_xyz"),
+        ];
+        let result = active(root, &instances, &list);
+        assert_eq!(
+            result,
+            BTreeMap::from([("one".into(), 13), ("two".into(), 15), ("three".into(), 16)])
+        );
+        for i in &instances {
+            assert_eq!(result.get(&i.id).copied(), pid(root, i, &list));
+        }
+        assert!(active(root, &instances, &list[..2]).is_empty());
+        assert!(active(root, &instances, &[]).is_empty());
+    }
+
+    // Keep an exact copy of the pre-index scan as the benchmark baseline.
+    fn scan_reference(
+        root: &Path,
+        instances: &[Instance],
+        processes: &[Process],
+    ) -> BTreeMap<String, u32> {
+        let normalize = |path: &Path| {
+            path.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .replace('/', r"\")
+                .to_lowercase()
+        };
+        let mut result = BTreeMap::new();
+        for i in instances {
+            let game = i.dir(root).join(GAME);
+            if let Some(p) = processes.iter().find(|p| {
+                normalize(&p.path) == normalize(&game)
+                    && (i.kind == Kind::Gdk
+                        || p.family.is_empty()
+                        || p.family
+                            .to_ascii_lowercase()
+                            .starts_with(&format!("velyx.{}_", i.id.to_ascii_lowercase())))
+            }) {
+                result.insert(i.id.clone(), p.pid);
+            }
+        }
+        result
+    }
+
+    /// cargo test --release -p velyx-launcher benchmark_process_matching -- --ignored --nocapture
+    #[test]
+    #[ignore = "microbenchmark of path matching only, excluding Windows process enumeration"]
+    fn benchmark_process_matching() {
+        use std::{hint::black_box, time::Instant};
+        let root = Path::new(r"C:\Users\Player\AppData\Roaming\Velyx");
+        for n in [4, 16, 64] {
+            let instances: Vec<_> = (0..n)
+                .map(|k| {
+                    let kind = if k % 2 == 0 { Kind::Uwp } else { Kind::Gdk };
+                    Instance::new(
+                        format!("survie-{k}"),
+                        format!("Survie {k}"),
+                        "1.26.52".into(),
+                        kind,
+                    )
+                })
+                .collect();
+            let list: Vec<_> = instances
+                .iter()
+                .enumerate()
+                .rev()
+                .map(|(k, i)| Process {
+                    pid: 10_000 + k as u32,
+                    path: format!(r"{}\instances\{}\{}", root.display(), i.id, GAME).into(),
+                    family: if i.kind == Kind::Uwp {
+                        format!("Velyx.{}_abc", i.id)
+                    } else {
+                        String::new()
+                    },
+                })
+                .collect();
+            let old = || scan_reference(black_box(root), black_box(&instances), black_box(&list));
+            let new = || active(black_box(root), black_box(&instances), black_box(&list));
+            assert_eq!(old(), new());
+            assert_eq!(new().len(), n);
+            let time = |lookup: &dyn Fn() -> BTreeMap<String, u32>| {
+                let loops = 4096 / n;
+                let mut samples = [0.; 5];
+                for micros in &mut samples {
+                    let start = Instant::now();
+                    for _ in 0..loops {
+                        black_box(lookup());
+                    }
+                    *micros = start.elapsed().as_secs_f64() * 1e6 / loops as f64;
+                }
+                samples.sort_by(f64::total_cmp);
+                samples[samples.len() / 2]
+            };
+            println!(
+                "{n} instances: scan {:.2} µs, indexed {:.2} µs per snapshot (median of 5 batches)",
+                time(&old),
+                time(&new)
+            );
+        }
+    }
+
     #[test]
     fn concurrent_starts_and_reused_pids_cannot_select_another_game() {
         let root = Path::new("root");

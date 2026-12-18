@@ -17,6 +17,8 @@ struct FrameEvent : Event {
     float deltaSeconds = 0.f;
     uint64_t frameIndex = 0;
     Vec2 screenSize;
+    // Consumed by the final pacing pass. Zero leaves the window cap unchanged.
+    int batteryFpsLimit = 0;
 };
 
 struct RenderEvent : Event {

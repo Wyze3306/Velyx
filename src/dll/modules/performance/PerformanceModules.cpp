@@ -1,4 +1,5 @@
 #include "PerformanceModules.hpp"
+#include "FramePacing.hpp"
 
 #include <windows.h>
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <format>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Log.hpp"
@@ -47,8 +49,35 @@ long long tickRate() {
 
 bool gameHasFocus() {
     const HWND window = WindowHook::window();
-    return window == nullptr || GetForegroundWindow() == window;
+    const HWND foreground = GetForegroundWindow();
+    if (!foreground) return false;
+    // A UWP game may be a child of the foreground application frame.
+    if (window) return window == foreground || GetAncestor(window, GA_ROOT) == foreground;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(foreground, &pid);
+    return pid == GetCurrentProcessId();
 }
+
+// Each requester balances only its own successful timeBeginPeriod call.
+// Remember a refused request until the next focus or setting change.
+class TimerResolution {
+public:
+    bool set(bool wanted) {
+        if (wanted == wanted_) return raised_;
+        wanted_ = wanted;
+        if (wanted) {
+            raised_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+        } else if (raised_) {
+            timeEndPeriod(1);
+            raised_ = false;
+        }
+        return raised_;
+    }
+
+private:
+    bool wanted_ = false;
+    bool raised_ = false;
+};
 
 // The display driver keeps a scheduler of its own, and gdi32 is where a client
 // reaches it. Nothing in the SDK headers declares these two, and inside an
@@ -105,10 +134,17 @@ void leaveGamesProfile(HANDLE handle) {
 }
 
 int displayRefreshRate() {
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    const auto monitor = MonitorFromWindow(WindowHook::window(), MONITOR_DEFAULTTOPRIMARY);
+    const bool found = GetMonitorInfoW(monitor, &info) != FALSE;
     DEVMODEW mode{};
     mode.dmSize = sizeof(mode);
-    if (!EnumDisplaySettingsW(nullptr, ENUM_CURRENT_SETTINGS, &mode)) return 0;
-    return static_cast<int>(mode.dmDisplayFrequency);
+    if (!EnumDisplaySettingsW(found ? info.szDevice : nullptr, ENUM_CURRENT_SETTINGS, &mode)) {
+        return 0;
+    }
+    // Windows uses zero and one to mean the hardware default, not a 1 Hz panel.
+    return mode.dmDisplayFrequency > 1 ? static_cast<int>(mode.dmDisplayFrequency) : 0;
 }
 
 // A cap the game never had, paced against the clock rather than against the frame
@@ -153,78 +189,78 @@ public:
         // The wait happens before the overlay is drawn, and on the frame event rather
         // than on the render one: what gets presented is then drawn after the wait
         // instead of before it, and the cap survives a frame the overlay sat out.
-        on(&FrameLimiter::onFrame, EventPriority::Last);
+        // This is also the single pacing pass for battery-only profiles.
+        always(&FrameLimiter::onFrame, EventPriority::Last);
         on(&FrameLimiter::onRender, EventPriority::Last);
         addKeywords({"fps", "limit", "cap", "framerate", "battery", "performance"});
     }
 
-    void onEnable() override {
-        // Without this a Sleep of one millisecond is a Sleep of fifteen, and the cap
-        // lands wherever the scheduler feels like rather than where it was asked.
-        timeBeginPeriod(1);
-        raisedResolution_ = true;
-        deadline_ = 0;
-    }
+    void onEnable() override { nextDisplayCheck_ = 0; }
 
-    void onDisable() override {
-        if (!raisedResolution_) return;
-        timeEndPeriod(1);
-        raisedResolution_ = false;
-    }
+    void onDisable() override { reset(); }
 
 private:
-    [[nodiscard]] int currentTarget() const {
-        if (settings.value<bool>("capUnfocused", true) && !gameHasFocus()) {
+    void reset() {
+        resolution_.set(false);
+        schedule_ = {};
+        applied_ = 0;
+    }
+
+    [[nodiscard]] int currentTarget(bool focused) {
+        if (!focused && settings.value<bool>("capUnfocused", true)) {
             return settings.value<int>("unfocusedLimit", 20);
         }
         if (settings.value<bool>("capInMenus", false) && sdk::game().inMenu()) {
             return settings.value<int>("menuLimit", 60);
         }
         if (settings.value<bool>("matchDisplay", false)) {
-            const int refresh = displayRefreshRate();
-            if (refresh > 0) return refresh;
+            const auto now = GetTickCount64();
+            if (now >= nextDisplayCheck_) {
+                refresh_ = displayRefreshRate();
+                nextDisplayCheck_ = now + 1000;
+            }
+            if (refresh_ > 0) return refresh_;
         }
         return settings.value<int>("limit", 120);
     }
 
-    void onFrame(FrameEvent&) {
-        const int target = currentTarget();
-        applied_ = target;
-        if (target <= 0) return;
-
-        const long long rate = tickRate();
-        const long long period = rate / target;
-        const long long now = ticks();
-
-        if (deadline_ == 0 || now - deadline_ > rate) {
-            // First frame, or the game was away long enough that catching up would mean
-            // a burst of uncapped frames. Start again from here.
-            deadline_ = now + period;
+    void onFrame(FrameEvent& event) {
+        const int battery = std::exchange(event.batteryFpsLimit, 0);
+        if (!enabled() && battery <= 0) {
+            if (applied_ != 0) reset();
             return;
         }
 
-        const bool precise = settings.value<bool>("precise", true);
-        const long long spinMargin = precise ? rate / 2000 : 0;
+        const long long rate = tickRate();
+        bool focused = gameHasFocus();
+        for (;;) {
+            applied_ = pacing::combinedLimit(enabled() ? currentTarget(focused) : 0, battery);
+            const bool interactive = focused && battery <= 0 && applied_ > 0;
+            resolution_.set(interactive);
+            if (!schedule_.begin(ticks(), rate, applied_, focused)) return;
 
-        while (true) {
-            const long long remaining = deadline_ - ticks();
-            if (remaining <= 0) break;
-
-            const long long milliseconds = (remaining - spinMargin) * 1000 / rate;
-            if (milliseconds > 0) {
-                Sleep(static_cast<DWORD>(milliseconds));
-            } else if (precise) {
-                YieldProcessor();
-            } else {
-                break;
+            const bool precise = interactive && settings.value<bool>("precise", true);
+            for (;;) {
+                const long long now = ticks();
+                const long long remaining = schedule_.remaining(now);
+                if (remaining <= 0) {
+                    schedule_.advance(now);
+                    return;
+                }
+                const auto ms = pacing::sleepMilliseconds(remaining, rate, precise);
+                if (ms == 0) {
+                    YieldProcessor();
+                    continue;
+                }
+                Sleep(ms);
+                // Even a 1 FPS background window checks focus in short slices.
+                // Discard the old deadline as soon as the user switches windows.
+                if (gameHasFocus() != focused) {
+                    focused = !focused;
+                    break;
+                }
             }
         }
-
-        // Paced against the clock, so ordinary jitter is absorbed rather than added up.
-        // A real stall is not jitter: past a couple of periods behind, the deadline is
-        // moved rather than chased, or the frames after it arrive in a burst.
-        deadline_ += period;
-        if (ticks() - deadline_ > period * 2) deadline_ = ticks() + period;
     }
 
     void onRender(RenderTopEvent& event) {
@@ -246,9 +282,11 @@ private:
             active.textMuted, spec);
     }
 
-    long long deadline_ = 0;
+    pacing::Schedule schedule_;
+    TimerResolution resolution_;
+    ULONGLONG nextDisplayCheck_ = 0;
+    int refresh_ = 0;
     int applied_ = 0;
-    bool raisedResolution_ = false;
 };
 
 // Windows schedules the game like any other window: normal priority, any core, and
@@ -283,6 +321,7 @@ public:
             settings.find(id)->onChange = [this] { apply(); };
         }
 
+        on(&ProcessTuner::onFrame, EventPriority::Low);
         on(&ProcessTuner::onWorldLeave);
         addKeywords({"priority", "affinity", "cores", "scheduler", "performance", "cpu"});
     }
@@ -296,6 +335,10 @@ private:
         // -1 on both is the documented "work out what you can spare" value.
         SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1),
                                  static_cast<SIZE_T>(-1));
+    }
+
+    void onFrame(FrameEvent& event) {
+        if (wantsTimer_) resolution_.set(event.batteryFpsLimit <= 0 && gameHasFocus());
     }
 
     void onWorldLeave(WorldLeaveEvent&) {
@@ -392,15 +435,8 @@ private:
             SetProcessAffinityMask(process, savedAffinity_);
         }
 
-        const bool wantsTimer = settings.value<bool>("timerResolution", true);
-        if (wantsTimer && !raisedResolution_) {
-            timeBeginPeriod(1);
-            raisedResolution_ = true;
-            applied.emplace_back("1 ms timer");
-        } else if (!wantsTimer && raisedResolution_) {
-            timeEndPeriod(1);
-            raisedResolution_ = false;
-        }
+        wantsTimer_ = settings.value<bool>("timerResolution", true);
+        if (resolution_.set(wantsTimer_ && gameHasFocus())) applied.emplace_back("1 ms timer");
 
         if (applied.empty() || !settings.value<bool>("notify", true)) return;
 
@@ -413,15 +449,14 @@ private:
         if (savedPriority_ != 0) SetPriorityClass(process, savedPriority_);
         if (savedAffinity_ != 0) SetProcessAffinityMask(process, savedAffinity_);
 
-        if (raisedResolution_) {
-            timeEndPeriod(1);
-            raisedResolution_ = false;
-        }
+        wantsTimer_ = false;
+        resolution_.set(false);
     }
 
     DWORD savedPriority_ = 0;
     DWORD_PTR savedAffinity_ = 0;
-    bool raisedResolution_ = false;
+    TimerResolution resolution_;
+    bool wantsTimer_ = false;
 };
 
 // Between a click and the pixel that answers it, the display is the longest stretch,

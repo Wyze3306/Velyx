@@ -177,6 +177,7 @@ public:
 
     void onDisable() override {
         throttling_ = false;
+        nextPowerCheck_ = 0;
         ThemeManager::get().setLimits(ThemeLayer::Battery, {});
     }
 
@@ -194,26 +195,23 @@ private:
             }
         }
 
-        if (!throttling_) return;
+        // A second wait based on the previous frame alternated slow and fast
+        // frames. Let the same deadline handle the battery and window caps.
+        if (throttling_) event.batteryFpsLimit = settings.value<int>("limit", 60);
+    }
 
-        const auto limit = static_cast<double>(settings.value<int>("limit", 60));
-        if (limit <= 0.0) return;
-
-        const double targetMs = 1000.0 / limit;
-        const double elapsedMs = static_cast<double>(event.deltaSeconds) * 1000.0;
-
-        if (elapsedMs < targetMs) {
-            const auto sleepMs = static_cast<DWORD>(targetMs - elapsedMs);
-            if (sleepMs > 0) Sleep(sleepMs);
+    bool runningOnBattery() {
+        const auto now = GetTickCount64();
+        if (now >= nextPowerCheck_) {
+            SYSTEM_POWER_STATUS status{};
+            onBattery_ = GetSystemPowerStatus(&status) && status.ACLineStatus == 0;
+            nextPowerCheck_ = now + 1000;
         }
+        return onBattery_;
     }
 
-    static bool runningOnBattery() {
-        SYSTEM_POWER_STATUS status{};
-        if (!GetSystemPowerStatus(&status)) return false;
-        return status.ACLineStatus == 0;
-    }
-
+    ULONGLONG nextPowerCheck_ = 0;
+    bool onBattery_ = false;
     bool throttling_ = false;
 };
 
