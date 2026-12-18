@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "dll/hook/Turn.hpp"
+#include "dll/hook/hooks/WindowHook.hpp"
 #include "dll/hook/hooks/FovHook.hpp"
 #include "dll/hook/hooks/PerspectiveHook.hpp"
 #include "dll/module/ModuleManager.hpp"
@@ -196,24 +197,34 @@ public:
         on(&HeldKeyToggle::onFrame);
     }
 
-protected:
-    virtual bool shouldHold() const = 0;
+    void onDisable() override { release(); }
 
 private:
-    void onFrame(FrameEvent& event) {
-        const bool hold = shouldHold();
-        if (hold == holding_) return;
-
-        holding_ = hold;
-
+    void release() {
+        if (!heldKey_) return;
         INPUT input{};
         input.type = INPUT_KEYBOARD;
-        input.ki.wVk = static_cast<WORD>(settings.value<int>("key", 'W'));
-        input.ki.dwFlags = hold ? 0 : KEYEVENTF_KEYUP;
-        SendInput(1, &input, sizeof(input));
+        input.ki.wVk = heldKey_;
+        input.ki.dwFlags = KEYEVENTF_KEYUP;
+        if (SendInput(1, &input, sizeof(input)) == 1) heldKey_ = 0;
     }
 
-    bool holding_ = false;
+    void onFrame(FrameEvent&) {
+        const auto key = static_cast<WORD>(settings.value<int>("key", 0));
+        const bool active = GetForegroundWindow() == WindowHook::window() &&
+            !WindowHook::captureInput() &&
+            !(settings.value<bool>("cancelOnGui", true) && sdk::game().inMenu());
+        const bool hold = active && (settings.value<std::string>("mode", "Toggle") == "Always on" ||
+            id() == "toggle_sneak" || sdk::game().player().valid);
+        if (!hold || heldKey_ != key) release();
+        if (!hold || heldKey_ || !key) return;
+        INPUT input{};
+        input.type = INPUT_KEYBOARD;
+        input.ki.wVk = key;
+        if (SendInput(1, &input, sizeof(input)) == 1) heldKey_ = key;
+    }
+
+    WORD heldKey_ = 0;
 };
 
 class ToggleSprint final : public HeldKeyToggle {
@@ -221,14 +232,11 @@ public:
     ToggleSprint()
         : HeldKeyToggle("toggle_sprint", "Auto sprint",
                         "Keeps sprinting without holding the key.", VK_CONTROL) {
-        markNeedsGame();
+        markWaitingUnless("the player or Always on mode", [this] {
+            return settings.value<std::string>("mode", "Toggle") == "Always on" ||
+                   sdk::game().player().valid;
+        });
         addKeywords({"sprint", "running", "autosprint"});
-    }
-
-protected:
-    bool shouldHold() const override {
-        if (settings.value<std::string>("mode", "Toggle") == "Always on") return true;
-        return sdk::game().player().valid && !sdk::game().inMenu();
     }
 };
 
@@ -237,12 +245,8 @@ public:
     ToggleSneak()
         : HeldKeyToggle("toggle_sneak", "Toggle sneak",
                         "Stays sneaking without holding the key.", VK_SHIFT) {
-        markNeedsGame();
         addKeywords({"sneak", "crouch", "shift"});
     }
-
-protected:
-    bool shouldHold() const override { return !sdk::game().inMenu(); }
 };
 
 class FreeLook final : public Module {
@@ -374,11 +378,14 @@ public:
 
         keybind() = Keybind{'V', false, false, false, Keybind::Mode::Once};
 
-        on(&SnapLook::onFrame);
+        // Once bindings disable immediately after onEnable. The scheduled
+        // animation still needs its frames after that pulse.
+        always(&SnapLook::onFrame);
         addKeywords({"snap", "180", "about-face"});
     }
 
     void onEnable() override {
+        if (!settings.value<bool>("resetOnSecondPress", true)) flipped_ = false;
         pending_ = settings.value<float>("angle", 180.f) * (flipped_ ? -1.f : 1.f);
         if (settings.value<bool>("resetOnSecondPress", true)) flipped_ = !flipped_;
         elapsed_ = 0.f;
@@ -386,6 +393,7 @@ public:
 
 private:
     void onFrame(FrameEvent& event) {
+        if (modules().safeMode() || GetForegroundWindow() != WindowHook::window()) pending_ = 0.f;
         if (std::abs(pending_) < 0.01f) return;
 
         const float duration = settings.value<float>("duration", 0.12f);

@@ -1,4 +1,5 @@
 #include "ClientConfig.hpp"
+#include "JsonFile.hpp"
 
 #include <fstream>
 
@@ -27,7 +28,7 @@ ClientConfig& ClientConfig::get() {
     return instance;
 }
 
-void ClientConfig::load() {
+void ClientConfig::load() try {
     std::ifstream stream(clientFile());
     if (!stream) {
         Log::info(kLog, "first run, using default configuration");
@@ -77,6 +78,8 @@ void ClientConfig::load() {
         clipMarkerKey = bindFromJson(keys.value("clipMarker", nlohmann::json{}), clipMarkerKey);
         gameChatKey = bindFromJson(keys.value("gameChat", nlohmann::json{}), gameChatKey);
     }
+} catch (const nlohmann::json::exception& e) {
+    Log::warn(kLog, "invalid field in client.json ({})", e.what());
 }
 
 void ClientConfig::save() const {
@@ -104,15 +107,7 @@ void ClientConfig::save() const {
     keys["clipMarker"] = bindToJson(clipMarkerKey);
     keys["gameChat"] = bindToJson(gameChatKey);
 
-    std::error_code ec;
-    std::filesystem::create_directories(Paths::config(), ec);
-
-    std::ofstream stream(clientFile());
-    if (!stream) {
-        Log::error(kLog, "could not write client.json");
-        return;
-    }
-    stream << json.dump(2);
+    if (!saveJson(clientFile(), json)) Log::error(kLog, "could not write client.json");
 }
 
 void ClientConfig::markSessionStarted() {

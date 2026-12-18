@@ -18,7 +18,6 @@ public:
     Crosshair()
         : HudModule("crosshair", "Crosshair", "A crosshair of your own: shape, colour and gap.",
                     {0.5f, 0.5f}, HudAnchor::Center) {
-        markNeedsGame();
         settings.set("background", SettingValue{false});
         settings.set("shadow", SettingValue{false});
         settings.set("padding", SettingValue{0.f});

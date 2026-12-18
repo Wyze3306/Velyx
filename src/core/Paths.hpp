@@ -26,6 +26,7 @@ public:
     static std::filesystem::path logs();
     static std::filesystem::path crashes();
     static std::filesystem::path cache();
+    static std::filesystem::path shared();
     static std::filesystem::path assets();
 
     static std::filesystem::path instances();

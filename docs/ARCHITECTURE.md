@@ -1,24 +1,17 @@
 # Architecture
 
-How the pieces fit, and why. Most of the decisions that look arbitrary come from
-what Bedrock actually is: an MSIX application, rendering through D3D12, whose
-addresses move every six weeks.
-
 ## Overview
 
-```
-                    ┌─────────────────────────────┐
-   Velyx.exe ──────▶│  Minecraft.Windows.exe      │
-   (launcher)       │                             │
-   creates the      │   ┌─────────────────────┐   │
-   instance and     │   │      Velyx.dll      │   │
-   injects the DLL  │   └─────────────────────┘   │
-                    └─────────────────────────────┘
+```text
+Velyx.exe (Rust / eframe)
+  ├─ launcher.json, instance files and per-instance settings
+  ├─ Windows UWP activation or Xbox / GDK process start
+  └─ embedded Velyx.dll (optional, one copy per instance)
+       ├─ velyx-client-core (Rust profile resolver and starter profiles)
+       └─ native C++23 game interfaces, modules and rendering
 ```
 
-The launcher and the client share `velyx_core` (logging, path layout, colour,
-strings, processes). Nothing in `core` knows about the game, which is what lets
-the launcher link it without pulling in the whole client.
+CMake builds the Rust static library first. Both the DLL and the launcher use the same Rust profile code and starter layouts. The launcher calls a small Windows bridge for COM activation and existing native client operations. Cargo owns the final executable link. The launcher embeds the DLL for the current build.
 
 ## Startup
 
@@ -145,14 +138,9 @@ themselves the moment it returns true.
 
 `EventBus` is typed, synchronous, priority ordered and cancellable.
 
-Two properties are worth knowing:
+Handlers run without the lock. A handler can add or remove a listener during dispatch. Changes are applied after the last active dispatch, even if a handler throws. Removing and then adding a listener for the same owner keeps the new registration.
 
-1. **Handlers run without the lock.** A module may subscribe, unsubscribe or emit
-   from inside a handler; mutations are queued and applied once the emit
-   finishes.
-2. **A disabled module costs nothing.** `Module::on()` registers a subscription
-   *factory*, not the subscription. It is created on enable and destroyed on
-   disable, which is what makes a large catalogue viable.
+`Module::on()` registers a factory that subscribes on enable and unsubscribes on disable. `Module::always()` uses a separate owner for lifetime listeners such as the zoom transition after a key release. Destruction removes both sets.
 
 ## Finding other Velyx users
 
@@ -377,19 +365,11 @@ trip and the search, so there is no second list to keep in sync.
 
 ## Profiles
 
-A profile holds every module's state and settings, and the HUD layout. It does not
-hold the theme or the interfaces' own settings: those live in `config/client.json`
-and stay put whichever profile is active. Switching disables everything and reloads,
-so no state leaks between profiles — everything except the interfaces, whose being on
-screen is session state and never travels in a profile.
+Each profile holds module states and the HUD layout. The theme and interface configuration stay in `config/client.json`. The registry captures constructor defaults once, before applying a profile. The Rust resolver overlays type-compatible fields from that profile on the defaults, resets transient key states and returns a complete document. The client applies the result with profile saves suspended. Safe mode suppresses profile writes.
 
-* **Automatic switching**: a profile can declare substrings matched against the
-  address and name of the server you join. Longest match wins; when nothing
-  matches, the profile you chose stays. None of the profiles Velyx ships with
-  declares any, so this only ever does what you asked it to.
-* **Versioning**: every switch, import or reset writes a restore point into
-  `profiles/<name>/versions/` first. Twenty are kept.
-* **Sharing**: `VELYX1:<base64 json>`, one line, safe to paste into a chat.
+The starter layouts live in `src/client-core/starters.json`. The launcher uses a [catalog export](../tests/modules.cpp) to present the same settings, ranges, keybinds and prerequisites as the game. The Windows test compares it with `src/client-core/modules.json`. The launcher refuses to overwrite a profile while the game is open or if another editor has changed the file. The previous document is backed up as `profile.before-launcher.json`.
+
+Profiles can also match server names and addresses, keep up to twenty snapshots, and be shared as `VELYX1` codes.
 
 ## Interface
 
@@ -421,18 +401,14 @@ disable animation, which is exactly what accessibility mode needs.
 
 ## The launcher
 
-See the README for the principle. In code:
+The Rust workspace separates shared profile data in `src/client-core` from the desktop application in `src/launcher`.
 
-* `InstanceManager` finds the installed game, clones it with hard links,
-  rewrites the manifest, registers, activates and injects;
-* `AccountStore` holds account labels and their binding to an instance, never a
-  token or a credential;
-* `main.cpp` is a Win32 window on an `ID2D1HwndRenderTarget`, with nothing to
-  install.
-
-The only two operations that go through PowerShell are `Get-AppxPackage` and
-`Add-AppxPackage -Register`. There is no reasonable C++ equivalent without
-pulling all of WinRT into the binary.
+- `model.rs` validates identifiers, imports legacy stores and atomically saves a single library per Windows user. A file lock excludes a second writer.
+- `files.rs` prepares a staging directory beside the destination, copies executable and configuration files, optionally hard-links assets and edits only the staged UWP manifest. The old directory stays in place until the copy is ready. A failed commit restores it.
+- `engine.rs` runs slow operations off the UI thread. Launch workers own disjoint instance records. Each worker verifies the full image path and, when available for UWP, the package family. A process must survive two seconds. A batch produces per-instance outcomes and one library save.
+- `platform.rs` uses fixed PowerShell scripts for AppX discovery and registration. Paths are passed via environment variables. UWP uses its registered application ID. GDK starts directly from its working directory. Authentication is always handled by Windows and Minecraft.
+- `app.rs`, `editor.rs` and `style.rs` implement the desktop UI. `options.rs` manages backed-up game options. `tuning.rs` handles user-selected Windows preferences.
+- `clients/<id>` contains the instance's DLL, configuration, logs and profiles. Fonts, language tables, compatibility data and local presence use the shared root. GDK games may share their own user data separately from Velyx.
 
 ## Conventions
 

@@ -79,6 +79,10 @@ public:
     [[nodiscard]] bool isInterfaceModule() const { return interfaceModule_; }
 
     [[nodiscard]] bool experimental() const { return experimental_; }
+    [[nodiscard]] bool needsGame() const { return needsGame_; }
+    [[nodiscard]] bool needsEntities() const { return needsEntities_; }
+    [[nodiscard]] const std::string& dependency() const { return waitingFor_; }
+    [[nodiscard]] bool unavailable() const { return !waitingFor_.empty() && !waitingReady_; }
 
     // Why this module cannot do anything right now, or empty when it can. A module
     // that reads the game is not broken on a build with no signature pack — it is
@@ -114,7 +118,9 @@ protected:
 
     template <typename E, typename T>
     void always(void (T::*method)(E&), EventPriority priority = EventPriority::Normal) {
-        events().on<E>(static_cast<T*>(this), method, priority);
+        // Permanent listeners have their own lifetime, independent of on/off.
+        events().on<E>([this, method](E& e) { (static_cast<T*>(this)->*method)(e); },
+                       priority, &subscriptions_);
     }
 
     void markEssential() { essential_ = true; }
@@ -139,7 +145,10 @@ protected:
 
     // Waits on something no hook emits yet. The name is what the menu shows, so it
     // is the thing a person would recognise: "the FOV hook", not "FovEvent".
-    void markWaitingFor(std::string what) { waitingFor_ = std::move(what); }
+    void markWaitingFor(std::string what) {
+        waitingFor_ = std::move(what);
+        waitingReady_ = {};
+    }
 
     // Waits on a hook that exists but may not have found its footing — GameInput is
     // there or it is not, and which one is not known while the catalogue is being

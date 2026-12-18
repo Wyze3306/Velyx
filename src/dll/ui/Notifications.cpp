@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "core/Lang.hpp"
+#include "dll/feature/Services.hpp"
 #include "core/Log.hpp"
 #include "dll/render/Renderer.hpp"
 #include "dll/ui/Theme.hpp"
@@ -54,7 +55,7 @@ Notifications::Notifications()
     instance() = this;
 
     settings.header("Display");
-    settings.dropdown("corner", "Coin", "Top right",
+    settings.dropdown("corner", "Corner", "Top right",
                       {"Top right", "Top left", "Bottom right", "Bottom left"});
     settings.slider("duration", "Time on screen", 4.f, 1.f, 15.f, "", " s");
     settings.slider("scale", "Size", 1.f, 0.7f, 1.6f, "", "x");
@@ -76,7 +77,7 @@ Notifications::Notifications()
 void Notifications::push(NotificationKind kind, std::string title, std::string body,
                          float lifetimeSeconds) {
     Notifications* self = instance();
-    if (!self) return;
+    if (!self || !self->enabled()) return;
 
     Notification notification;
     notification.kind = kind;
@@ -128,7 +129,7 @@ void Notifications::onThemeChange(ThemeChangeEvent& event) {
 }
 
 void Notifications::onRender(RenderTopEvent& event) {
-    if (active_.empty()) return;
+    if (active_.empty() || !enabled() || Privacy::get().quietNotifications) return;
 
     Renderer& renderer = *event.renderer;
     const auto& active = theme();

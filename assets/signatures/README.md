@@ -8,14 +8,13 @@ The point is that a Mojang update needs a new file here, not a rebuild.
 
 ## Where the file is looked up
 
-In this order, and the three sources merge with the last one winning:
+Custom sources merge in order. Later entries win.
 
-1. `<folder containing Velyx.dll>/assets/signatures/<major.minor>.json`, which
-   is where a development build keeps its pack;
-2. `%APPDATA%/Velyx/assets/signatures/<major.minor>.json`, where the launcher
-   unpacks the template and where a pack you download goes;
-3. `%APPDATA%/Velyx/config/signatures.json`, local overrides, handy for fixing a
-   single entry without rewriting the pack.
+1. `<folder containing Velyx.dll>/assets/signatures/<major.minor>.json`
+2. `%APPDATA%/Velyx/assets/signatures/<major.minor>.json`
+3. `%APPDATA%/Velyx/clients/<id>/config/signatures.json` for the selected instance, or `%APPDATA%/Velyx/config/signatures.json` for standalone use
+
+If none exists, the optional v0.0.1 data in `%APPDATA%/Velyx/assets/compat/1.26.json` is eligible only for 1.26.44.3, 1.26.45.1, 1.26.50.27 and 1.26.51.1. A custom file disables this fallback. The build downloads it only when `VELYX_PACK_126=ON` and verifies the pinned SHA-256 digest.
 
 `<major.minor>` comes from the version resource of the running
 `Minecraft.Windows.exe`. For `1.21.44.1`, Velyx looks for `1.21.json`.

@@ -23,6 +23,7 @@ struct Notification {
 class Notifications final : public Module {
 public:
     Notifications();
+    ~Notifications() override { instance() = nullptr; }
 
     static void push(NotificationKind kind, std::string title, std::string body = {},
                      float lifetimeSeconds = 4.f);

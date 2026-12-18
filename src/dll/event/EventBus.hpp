@@ -44,7 +44,6 @@ public:
         static_assert(std::is_base_of_v<Event, E>, "events must derive from velyx::Event");
 
         Entry entry;
-        entry.id = ++nextHandle_;
         entry.priority = priority;
         entry.owner = owner;
         entry.invoke = [handler = std::move(handler)](Event& event) {
@@ -54,6 +53,7 @@ public:
         const std::type_index type(typeid(E));
 
         const std::lock_guard lock(mutex_);
+        entry.id = ++nextHandle_;
         if (emitting_ > 0) {
             pendingAdds_.push_back({type, std::move(entry)});
         } else {
@@ -87,6 +87,15 @@ public:
 
         // Handlers run without the lock: a module may call back into the bus, and
         // holding it across game code invites deadlock.
+        // Unwind the counter even when a listener throws. Otherwise all
+        // subsequent enables and disables remain queued indefinitely.
+        struct Dispatch {
+            EventBus& bus;
+            ~Dispatch() {
+                const std::lock_guard lock(bus.mutex_);
+                if (--bus.emitting_ == 0) bus.flushPending();
+            }
+        } dispatch{*this};
         for (const auto& entry : *entries) {
             if constexpr (std::is_base_of_v<Cancellable, E>) {
 
@@ -94,14 +103,12 @@ public:
             }
             entry.invoke(event);
         }
-
-        const std::lock_guard lock(mutex_);
-        if (--emitting_ == 0) flushPending();
     }
 
     void off(Handle handle) {
         const std::lock_guard lock(mutex_);
         if (emitting_ > 0) {
+            std::erase_if(pendingAdds_, [handle](const auto& e) { return e.second.id == handle; });
             pendingRemovals_.push_back(handle);
             return;
         }
@@ -111,6 +118,7 @@ public:
     void offOwner(const void* owner) {
         const std::lock_guard lock(mutex_);
         if (emitting_ > 0) {
+            std::erase_if(pendingAdds_, [owner](const auto& e) { return e.second.owner == owner; });
             pendingOwnerRemovals_.push_back(owner);
             return;
         }
@@ -119,7 +127,8 @@ public:
 
     void clear() {
         const std::lock_guard lock(mutex_);
-        listeners_.clear();
+        if (emitting_ > 0) pendingClear_ = true;
+        else listeners_.clear();
         pendingAdds_.clear();
         pendingRemovals_.clear();
         pendingOwnerRemovals_.clear();
@@ -160,16 +169,22 @@ private:
     }
 
     void flushPending() {
-        for (auto& [type, entry] : pendingAdds_) insert(type, std::move(entry));
-        pendingAdds_.clear();
+        if (pendingClear_) listeners_.clear();
+        pendingClear_ = false;
 
         for (const Handle handle : pendingRemovals_) removeHandle(handle);
         pendingRemovals_.clear();
 
         for (const void* owner : pendingOwnerRemovals_) removeOwner(owner);
         pendingOwnerRemovals_.clear();
+
+        // A profile may disable and re-enable the same module during one
+        // event. Removals apply only to listeners that predated them.
+        for (auto& [type, entry] : pendingAdds_) insert(type, std::move(entry));
+        pendingAdds_.clear();
     }
 
+    bool pendingClear_ = false;
     mutable std::recursive_mutex mutex_;
     std::unordered_map<std::type_index, std::vector<Entry>> listeners_;
 

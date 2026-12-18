@@ -1,50 +1,67 @@
-# Building
+# Building Velyx
 
-Velyx is a Windows x64 binary. It builds from Linux with mingw-w64 or from
-Windows with MSVC, and CI covers both.
+Use stable Rust with Cargo, CMake 3.24 or newer, and a Windows x64 C++23 toolchain. The Rust workspace uses edition 2024. CMake builds the Rust profile library, links it into the native client, then embeds that DLL, the icon, fonts and language files into the Rust launcher. Keep `Cargo.lock` under version control.
 
-## From Linux
+## Linux to Windows
+
+Install Rust through rustup. Use a recent MinGW-w64 distribution with the POSIX threading model and C++23 support.
 
 ```bash
 sudo apt install mingw-w64 cmake ninja-build
+rustup target add x86_64-pc-windows-gnu
 ./build.sh
 ```
 
-`./build.sh debug` produces a debug build with a console attached inside the
-game process. `./build.sh clean` wipes the build directory first.
+The standalone launcher is `build/bin/Velyx.exe`. Set `CMAKE_BUILD_PARALLEL_LEVEL=4` on a memory-constrained machine. Use `VELYX_PACK_126=OFF ./build.sh` to skip downloading compatibility data. Cargo still needs the locked crates available in its local cache to work offline.
 
-## From Windows
+## Windows
 
-```bat
-build.bat
+Install the Visual Studio 2022 C++ desktop workload, a Windows SDK and stable Rust for `x86_64-pc-windows-msvc`. Run `build.bat` or configure directly in PowerShell.
+
+```powershell
+cmake -B build -A x64 -DVELYX_TESTS=ON -DVELYX_PACK_126=ON
+cmake --build build --config Release --parallel
 ```
 
-Visual Studio 2022 or newer, with the C++ desktop workload.
+The standalone launcher is `build/bin/Release/Velyx.exe`. You can move it to a different directory. Start it as the intended Windows user. It never bundles Minecraft or Xbox credentials.
 
-## Output
+## Tests
 
-One file: `build/bin/Velyx.exe`.
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked
+g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
+/tmp/velyx-events
+```
 
-The launcher links the client DLL, the interface fonts and the signature
-templates in as resources and unpacks them under `%APPDATA%\Velyx` the first
-time it runs, so there is nothing to copy next to the executable and nothing to
-download. MinHook and nlohmann/json live in `external/`.
+On Windows, run the following after building with `VELYX_TESTS=ON`.
 
-| Unpacked to | Contents |
-| --- | --- |
-| `%APPDATA%\Velyx\bin\Velyx.dll` | the client, injected into `Minecraft.Windows.exe` |
-| `%APPDATA%\Velyx\assets\fonts` | Space Grotesk and JetBrains Mono (SIL Open Font License) |
-| `%APPDATA%\Velyx\assets\signatures` | the signature pack template and its notes |
+```powershell
+rustc --edition 2024 tests/game_fixture.rs -o build/fixture.exe
+$env:VELYX_TEST_GAME = (Resolve-Path build/fixture.exe).Path
+cargo test --workspace --locked -- --include-ignored
+build/bin/Release/velyx_modules_test.exe build/modules.json
+python tests/check_catalog.py build/modules.json
+```
 
-A file already there with the same size is left alone, so replacing the
-executable refreshes the payload without touching anything you edited.
+The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. The registry test loads real modules into a separate test process. It covers profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated catalog.
 
-## Options
+For interface development, `cargo run -p velyx-launcher` builds an unbundled launcher. On Linux set `VELYX_HOME` to a disposable directory. Windows client integration and UWP activation require the CMake build.
+
+## Before a release
+
+Use licensed installations and test worlds on a Windows machine. Run the [two-instance checklist](DEMARRAGE.md) for UWP and GDK, including a second Windows user for GDK. Confirm each gamertag, close one window, restart the launcher and check that the other PID survives. Repeat with the client enabled. Verify the menu, HUD, input, diagnostics, graphics backup and profile persistence in each game. Check Xbox build 1.26.52 separately for [issue #1](https://github.com/Wyze3306/Velyx/issues/1). A successful fixture test cannot verify Gaming Services, authentication or rendering.
+
+## CMake options
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `VELYX_BUILD_DLL` | `ON` | build the client |
-| `VELYX_BUILD_LAUNCHER` | `ON` | build the launcher |
-| `VELYX_CONSOLE` | `OFF` | allocate a debug console in the game process |
-| `VELYX_WERROR` | `OFF` | treat warnings as errors, as CI does |
-| `VELYX_CHANNEL` | `nightly` | release channel stamped into the binary |
+| `VELYX_BUILD_DLL` | `ON` | Build the native client and Rust profile library |
+| `VELYX_BUILD_LAUNCHER` | `ON` | Build the bundled launcher, requires the DLL |
+| `VELYX_TESTS` | `OFF` | Build the native registry test |
+| `VELYX_PACK_126` | `OFF` | Fetch the SHA-256 pinned Velyx v0.0.1 compatibility pack. The build scripts enable it |
+| `VELYX_CONSOLE` | `OFF` | Enable the client debug console |
+| `VELYX_WERROR` | `OFF` | Treat native compiler warnings as errors |
+| `VELYX_CHANNEL` | `nightly` | Set the client update channel |
+| `VELYX_CARGO_DIR` | `target` | Set the Cargo output directory |

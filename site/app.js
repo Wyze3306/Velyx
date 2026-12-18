@@ -106,7 +106,7 @@
       swOn: 'Désactiver', swOff: 'Activer',
       noAcc: 'aucun compte', live: 'En cours', start: 'Lancer',
       inst1: 'instance lancée', instN: 'instances lancées',
-      acc1: 'compte Microsoft', accN: 'comptes Microsoft',
+      acc1: 'compte associé', accN: 'comptes associés',
       stopA: 'Arrêter', startA: 'Lancer'
     },
     en: {
@@ -118,7 +118,7 @@
       swOn: 'Turn off', swOff: 'Turn on',
       noAcc: 'no account', live: 'Running', start: 'Launch',
       inst1: 'instance running', instN: 'instances running',
-      acc1: 'Microsoft account', accN: 'Microsoft accounts',
+      acc1: 'linked account', accN: 'linked accounts',
       stopA: 'Stop', startA: 'Launch'
     }
   };

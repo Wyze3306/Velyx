@@ -56,7 +56,7 @@ Module::Module(std::string id, std::string name, ModuleCategory category, std::s
       category_(category) {}
 
 Module::~Module() {
-
+    events().offOwner(&subscriptions_);
     events().offOwner(this);
 }
 
@@ -107,7 +107,7 @@ void Module::subscribe() {
 void Module::unsubscribe() { events().offOwner(this); }
 
 void Module::setEnabled(bool enabled, bool byUser) {
-    if (enabled_ == enabled) return;
+    if (enabled_ == enabled || (enabled && !essential_ && modules().safeMode())) return;
     enabled_ = enabled;
 
     if (enabled_) {
@@ -129,7 +129,7 @@ void Module::setEnabled(bool enabled, bool byUser) {
 
 nlohmann::json Module::save() const {
     nlohmann::json json;
-    if (!interfaceModule_) json["enabled"] = enabled_;
+    if (!interfaceModule_) json["enabled"] = enabled_ && keybind_.mode == Keybind::Mode::Toggle;
     json["favourite"] = favourite_;
     json["keybind"] = toJson(SettingValue{keybind_});
     json["settings"] = settings.save();
@@ -139,7 +139,7 @@ nlohmann::json Module::save() const {
 void Module::load(const nlohmann::json& json) {
     if (!json.is_object()) return;
 
-    favourite_ = json.value("favourite", favourite_);
+    if (json.contains("favourite") && json["favourite"].is_boolean()) favourite_ = json["favourite"].get<bool>();
 
     if (json.contains("keybind")) {
         // std::get throws when the stored value is not the alternative asked for, and

@@ -82,7 +82,12 @@ void Velyx::start(HMODULE self) {
     // A build injected straight from the build tree carries its assets beside it; an
     // install has them where the launcher unpacked them.
     std::error_code ec;
-    const auto beside = selfDirectory(self) / "assets";
+    const auto bin = selfDirectory(self);
+    const auto client = bin.parent_path();
+    if (bin.filename() == "bin" && client.parent_path().filename() == "clients") {
+        Paths::setRoot(client);
+    }
+    const auto beside = bin / "assets";
     assets_ = std::filesystem::exists(beside, ec) ? beside : Paths::assets();
 
     ticksPerSecond_ = queryFrequency();

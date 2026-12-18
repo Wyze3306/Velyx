@@ -31,6 +31,22 @@
 namespace velyx {
 namespace {
 
+void applyPrivacy() {
+    const auto* mode = modules().find("privacy_mode");
+    const auto* stream = modules().find("streamer_mode");
+    const bool live = stream && stream->enabled();
+    const bool all = live && stream->settings.value<bool>("hideEverything", true);
+    const auto hide = [=](const char* key) {
+        return all || (mode && mode->enabled() && mode->settings.value<bool>(key));
+    };
+    auto& p = Privacy::get();
+    p.hideServerAddress = hide("hideServer");
+    p.hidePlayerName = hide("hideName");
+    p.hideCoordinates = hide("hideCoordinates");
+    p.hideChat = live && stream->settings.value<bool>("filterChat", true);
+    p.quietNotifications = live && stream->settings.value<bool>("quietNotifications", true);
+}
+
 class PrivacyMode final : public Module {
 public:
     PrivacyMode()
@@ -41,30 +57,14 @@ public:
         settings.toggle("hideCoordinates", "Hide the coordinates", false);
 
         for (const char* id : {"hideServer", "hideName", "hideCoordinates"}) {
-            settings.find(id)->onChange = [this] { apply(); };
+            settings.find(id)->onChange = applyPrivacy;
         }
 
         addKeywords({"privacy", "hide", "anonymous"});
     }
 
-    void onEnable() override { apply(); }
-
-    void onDisable() override {
-        Privacy& privacy = Privacy::get();
-        privacy.hideServerAddress = false;
-        privacy.hidePlayerName = false;
-        privacy.hideCoordinates = false;
-    }
-
-private:
-    void apply() {
-        if (!enabled()) return;
-
-        Privacy& privacy = Privacy::get();
-        privacy.hideServerAddress = settings.value<bool>("hideServer", true);
-        privacy.hidePlayerName = settings.value<bool>("hideName", true);
-        privacy.hideCoordinates = settings.value<bool>("hideCoordinates", false);
-    }
+    void onEnable() override { applyPrivacy(); }
+    void onDisable() override { applyPrivacy(); }
 };
 
 class StreamerMode final : public Module {
@@ -76,32 +76,16 @@ public:
         settings.toggle("filterChat", "Filter the chat", true);
         settings.toggle("censorInvites", "Censor addresses and invites", true);
         settings.toggle("quietNotifications", "Quiet notifications", true);
-        settings.text("extraWords", "Words to censor",
-                      "Comma separated.");
+        settings.text("extraWords", "Words to censor", "", "Comma separated.");
+        for (const char* id : {"hideEverything", "filterChat", "quietNotifications"})
+            settings.find(id)->onChange = applyPrivacy;
 
         on(&StreamerMode::onChat, EventPriority::High);
         addKeywords({"stream", "streamer", "live", "twitch", "obs"});
     }
 
-    void onEnable() override {
-        Privacy& privacy = Privacy::get();
-        const bool everything = settings.value<bool>("hideEverything", true);
-
-        privacy.hideServerAddress = everything;
-        privacy.hidePlayerName = everything;
-        privacy.hideCoordinates = everything;
-        privacy.hideChat = settings.value<bool>("filterChat", true);
-
-        Notifications::info("Streamer mode on", "Personal details are hidden.");
-    }
-
-    void onDisable() override {
-        Privacy& privacy = Privacy::get();
-        privacy.hideServerAddress = false;
-        privacy.hidePlayerName = false;
-        privacy.hideCoordinates = false;
-        privacy.hideChat = false;
-    }
+    void onEnable() override { applyPrivacy(); }
+    void onDisable() override { applyPrivacy(); }
 
 private:
     void onChat(ChatReceiveEvent& event) {
@@ -426,7 +410,7 @@ public:
         settings.toggle("notify", "Confirm with a notification", true);
         settings.toggle("openFolder", "Open the folder after a capture", false);
 
-        always(&ScreenshotMode::onKey);
+        on(&ScreenshotMode::onKey);
         always(&ScreenshotMode::onCapture, EventPriority::Last);
 
         addKeywords({"capture", "screenshot", "photo", "f2"});
@@ -781,11 +765,10 @@ public:
         settings.toggle("notify", "Confirm with a notification", true);
         settings.toggle("countInSession", "Show the session total", true);
 
-        always(&ClipMarkers::onKey);
+        on(&ClipMarkers::onKey);
         addKeywords({"marker", "clip", "moment"});
     }
 
-    void onEnable() override { mark(); }
 
 private:
     void onKey(KeyEvent& event) {

@@ -1,4 +1,10 @@
 #include "ProfileManager.hpp"
+#include "JsonFile.hpp"
+#include <memory>
+
+extern "C" const char* velyx_starters();
+extern "C" char* velyx_resolve_profile(const char*, const char*);
+extern "C" void velyx_free_profile(char*);
 
 #include <algorithm>
 #include <chrono>
@@ -52,33 +58,29 @@ nlohmann::json readJson(const std::filesystem::path& path) {
 }
 
 bool writeJson(const std::filesystem::path& path, const nlohmann::json& json) {
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-
-    std::ofstream stream(path);
-    if (!stream) {
-        Log::error(kLog, "could not write {}", path.string());
-        return false;
-    }
-
-    stream << json.dump(2);
-    return true;
+    if (saveJson(path, json)) return true;
+    Log::error(kLog, "could not write {}", path.string());
+    return false;
 }
 
 Profile profileFromJson(const nlohmann::json& json, const std::string& fallbackName) {
     Profile profile;
-    profile.name = json.value("name", fallbackName);
-    profile.description = json.value("description", std::string{});
-    profile.autoSwitch = json.value("autoSwitch", true);
-    profile.isDefault = json.value("isDefault", false);
-    profile.modifiedAt = json.value("modifiedAt", 0LL);
+    try {
+        profile.name = json.value("name", fallbackName);
+        profile.description = json.value("description", std::string{});
+        profile.autoSwitch = json.value("autoSwitch", true);
+        profile.isDefault = json.value("isDefault", false);
+        profile.modifiedAt = json.value("modifiedAt", 0LL);
 
-    if (json.contains("serverMatches") && json["serverMatches"].is_array()) {
-        for (const auto& entry : json["serverMatches"]) {
-            if (entry.is_string()) profile.serverMatches.push_back(entry.get<std::string>());
+        if (json.contains("serverMatches") && json["serverMatches"].is_array()) {
+            for (const auto& entry : json["serverMatches"]) {
+                if (entry.is_string()) profile.serverMatches.push_back(entry.get<std::string>());
+            }
         }
+    } catch (const nlohmann::json::exception&) {
+        profile = {};
     }
-
+    if (profile.name.empty()) profile.name = fallbackName;
     return profile;
 }
 
@@ -93,129 +95,6 @@ nlohmann::json profileToJson(const Profile& profile) {
     return json;
 }
 
-
-// What each starter profile switches on, and where the readouts sit. Positions are a
-// fraction of the screen, and name the corner of the element the anchor holds — so a
-// column down the left edge is one x with a growing y.
-struct StarterModule {
-    const char* id;
-    const char* anchor = nullptr;
-    float x = 0.f;
-    float y = 0.f;
-};
-
-struct Starter {
-    Profile profile;
-    std::vector<StarterModule> modules;
-};
-
-const std::vector<Starter>& starters() {
-    static const std::vector<Starter> kStarters{
-        {Profile{"Global", "The default profile, used when no other one is picked.",
-                 {}, false, true, 0},
-         {
-             {"notifications"},
-             {"fps", "Top left", 0.012f, 0.022f},
-             {"clock", "Top right", 0.988f, 0.022f},
-             {"coordinates", "Bottom left", 0.012f, 0.978f},
-             {"direction", "Bottom left", 0.012f, 0.938f},
-         }},
-
-        {Profile{"PvP", "Hitboxes, the target's health and a capped framerate.",
-                 {}, false, false, 0},
-         {
-             {"notifications"},
-             {"performance_mode"},
-             {"frame_limiter"},
-             {"null_movement"},
-             {"crosshair"},
-             {"hitboxes"},
-             {"nametags"},
-             {"hit_marker"},
-             {"low_health"},
-             {"target_hud", "Top centre", 0.5f, 0.16f},
-             {"reach", "Bottom centre", 0.5f, 0.62f},
-             {"fps", "Top left", 0.012f, 0.022f},
-             {"cps", "Top left", 0.012f, 0.062f},
-             {"ping", "Top left", 0.012f, 0.102f},
-             {"keystrokes", "Bottom left", 0.012f, 0.978f},
-             {"session_stats", "Bottom right", 0.988f, 0.978f},
-         }},
-
-        {Profile{"Performance", "The bare minimum on screen, everything else off.",
-                 {}, false, false, 0},
-         {
-             {"performance_mode"},
-             {"process_tuner"},
-             {"frame_limiter"},
-             {"fps", "Top left", 0.012f, 0.022f},
-             {"system_monitor", "Top right", 0.988f, 0.022f},
-         }},
-
-        {Profile{"Survival", "The full HUD: coordinates, compass, armour and the clock.",
-                 {}, false, false, 0},
-         {
-             {"notifications"},
-             {"waypoints"},
-             {"fps", "Top left", 0.012f, 0.022f},
-             {"clock", "Top right", 0.988f, 0.022f},
-             {"playtime", "Top right", 0.988f, 0.062f},
-             {"coordinates", "Bottom left", 0.012f, 0.978f},
-             {"direction", "Bottom left", 0.012f, 0.938f},
-             {"speed", "Bottom left", 0.012f, 0.898f},
-             {"armour", "Bottom right", 0.988f, 0.978f},
-         }},
-    };
-    return kStarters;
-}
-
-// Laid over what the document already holds rather than replacing it: a profile that
-// has never been switched on may still carry colours and sizes somebody chose.
-void applyStarterModules(nlohmann::json& document, const Starter& starter) {
-    nlohmann::json& modules = document["modules"];
-    if (!modules.is_object()) modules = nlohmann::json::object();
-
-    for (const StarterModule& entry : starter.modules) {
-        nlohmann::json& module = modules[entry.id];
-        if (!module.is_object()) module = nlohmann::json::object();
-
-        module["enabled"] = true;
-
-        if (!entry.anchor) continue;
-
-        nlohmann::json& settings = module["settings"];
-        if (!settings.is_object()) settings = nlohmann::json::object();
-
-        settings["anchor"] = entry.anchor;
-        settings["position"] = nlohmann::json{{"x", entry.x}, {"y", entry.y}};
-    }
-}
-
-// Nothing switched on is what an untouched starter looks like. The notification centre
-// is on everywhere and says nothing about whether the profile was ever set up.
-bool anyModuleEnabled(const nlohmann::json& document) {
-    const auto modules = document.find("modules");
-    if (modules == document.end() || !modules->is_object()) return false;
-
-    for (const auto& [id, module] : modules->items()) {
-        if (id == "notifications" || !module.is_object()) continue;
-        if (module.value("enabled", false)) return true;
-    }
-    return false;
-}
-
-nlohmann::json documentFor(const Starter& starter) {
-    Profile profile = starter.profile;
-    profile.modifiedAt = nowMs();
-
-    nlohmann::json document;
-    document["formatVersion"] = kFormatVersion;
-    document["profile"] = profileToJson(profile);
-    document["modules"] = nlohmann::json::object();
-
-    applyStarterModules(document, starter);
-    return document;
-}
 
 }
 
@@ -238,91 +117,28 @@ bool ProfileManager::exists(const std::string& name) const {
 }
 
 std::string ProfileManager::uniqueName(const std::string& wanted) const {
-    if (!exists(wanted)) return wanted;
+    const auto available = [&](const std::string& name) {
+        return !exists(name) && !std::filesystem::exists(Paths::profile(name));
+    };
+    if (available(wanted)) return wanted;
 
     for (int suffix = 2; suffix < 1000; ++suffix) {
         std::string candidate = std::format("{} ({})", wanted, suffix);
-        if (!exists(candidate)) return candidate;
+        if (available(candidate)) return candidate;
     }
     return wanted + " " + strings::hashId(wanted).substr(0, 4);
 }
 
 void ProfileManager::createStarterProfiles() {
-
-    for (const Starter& starter : starters()) {
-        if (exists(starter.profile.name)) continue;
-
-        writeJson(fileFor(starter.profile.name), documentFor(starter));
-        profiles_.push_back(starter.profile);
-
-        Log::info(kLog, "created the '{}' starter profile", starter.profile.name);
-    }
-}
-
-// A starter profile with nothing switched on is a menu of empty boxes: it says a
-// profile is something you build rather than something that works. Earlier builds
-// shipped exactly that, so one that was never set up is filled in.
-void ProfileManager::fillEmptyStarterProfiles() {
-    for (const Starter& starter : starters()) {
-        const Profile* profile = findMutable(starter.profile.name);
-        if (!profile) continue;
-
-        nlohmann::json document = readJson(fileFor(profile->name));
-        if (document.is_null() || anyModuleEnabled(document)) continue;
-
-        applyStarterModules(document, starter);
-
-        if (writeJson(fileFor(profile->name), document)) {
-            Log::info(kLog, "filled in the '{}' profile, which had nothing switched on",
-                      profile->name);
+    auto starters = nlohmann::json::parse(velyx_starters());
+    for (auto& [name, document] : starters.items()) {
+        // An explicitly empty profile is a valid user preference.
+        if (exists(name) || std::filesystem::exists(fileFor(name))) continue;
+        document["profile"]["modifiedAt"] = nowMs();
+        if (writeJson(fileFor(name), document)) {
+            profiles_.push_back(profileFromJson(document["profile"], name));
         }
     }
-}
-
-// Earlier builds shipped two profiles named after servers and a set of matching rules
-// on a third. They go, once — but only while they still hold exactly what was shipped,
-// so a profile the player has since made their own is left alone.
-void ProfileManager::dropShippedServerProfiles() {
-    const std::pair<std::string, std::vector<std::string>> shipped[]{
-        {"Hive", {"hive", "hivebedrock"}},
-        {"CubeCraft", {"cubecraft", "cubecraft.net"}},
-    };
-
-    for (const auto& [name, rules] : shipped) {
-        const Profile* profile = findMutable(name);
-        if (!profile || profile->serverMatches != rules) continue;
-
-        std::error_code ec;
-        std::filesystem::remove_all(Paths::profile(name), ec);
-        std::erase_if(profiles_, [&](const Profile& p) { return p.name == name; });
-
-        Log::info(kLog, "dropped the '{}' starter profile", name);
-    }
-
-    // "Survie" is what Survival used to be called. An untouched one is ours to drop;
-    // one the player has actually set up stays, under its old name.
-    if (const Profile* survie = findMutable("Survie")) {
-        if (!anyModuleEnabled(readJson(fileFor(survie->name)))) {
-            std::error_code ec;
-            std::filesystem::remove_all(Paths::profile(survie->name), ec);
-            std::erase_if(profiles_, [](const Profile& p) { return p.name == "Survie"; });
-
-            Log::info(kLog, "dropped the empty 'Survie' starter profile");
-        }
-    }
-
-    // The third one is still a profile worth having; only the rules it was shipped
-    // with have to go.
-    Profile* pvp = findMutable("PvP");
-    if (!pvp || pvp->serverMatches != std::vector<std::string>{"zeqa", "pvp", "duels"}) return;
-
-    pvp->serverMatches.clear();
-
-    nlohmann::json document = readJson(fileFor(pvp->name));
-    document["profile"] = profileToJson(*pvp);
-    writeJson(fileFor(pvp->name), document);
-
-    Log::info(kLog, "cleared the server rules shipped with the 'PvP' profile");
 }
 
 void ProfileManager::load() {
@@ -344,13 +160,16 @@ void ProfileManager::load() {
         if (document.is_null()) continue;
 
         const nlohmann::json& node = document.contains("profile") ? document["profile"] : document;
-        profiles_.push_back(profileFromJson(node, entry.path().filename().string()));
+        // A copied profile must only be able to write to its own directory.
+        const auto directory = strings::toUtf8(entry.path().filename().native());
+        Profile profile = profileFromJson(node, directory);
+        if (profile.name != directory) profile.name = directory;
+        profiles_.push_back(std::move(profile));
     }
 
-    dropShippedServerProfiles();
-
+    defaults_ = modules().save().dump();
     createStarterProfiles();
-    fillEmptyStarterProfiles();
+    if (profiles_.empty()) return;
 
     if (!std::ranges::any_of(profiles_, [](const Profile& p) { return p.isDefault; })) {
         profiles_.front().isDefault = true;
@@ -383,7 +202,7 @@ void ProfileManager::saveCurrent() {
     // onDisable — where the interface saves the current profile. current_ is already
     // the profile being switched to by then, so that save wrote the half-applied
     // state over it and emptied it. Nothing is persisted mid-switch.
-    if (switching_) return;
+    if (switching_ || modules().safeMode()) return;
 
     current_.modifiedAt = nowMs();
 
@@ -394,8 +213,22 @@ void ProfileManager::saveCurrent() {
     }
 }
 
-void ProfileManager::applyDocument(const nlohmann::json& document) {
-    if (document.contains("modules")) modules().load(document["modules"]);
+bool ProfileManager::applyDocument(const nlohmann::json& document) {
+    if (!document.is_object() || !document.contains("modules")) return false;
+    const auto saved = document["modules"].dump();
+    std::unique_ptr<char, decltype(&velyx_free_profile)> merged(
+        velyx_resolve_profile(defaults_.c_str(), saved.c_str()), velyx_free_profile);
+    if (!merged) return false;
+    const auto resolved = nlohmann::json::parse(merged.get());
+
+    struct SwitchGuard {
+        bool& active;
+        ~SwitchGuard() { active = false; }
+    } guard{switching_};
+    switching_ = true;
+    modules().disableAll();
+    modules().load(resolved);
+    return true;
 }
 
 bool ProfileManager::switchTo(const std::string& name, bool automatic) {
@@ -427,14 +260,12 @@ bool ProfileManager::switchTo(const std::string& name, bool automatic) {
 
     const std::string previous = current_.name;
 
-    switching_ = true;
-
-    modules().disableAll();
-
+    if (!applyDocument(readJson(fileFor(target.name)))) {
+        Log::error(kLog, "could not load profile '{}'", target.name);
+        return false;
+    }
     current_ = target;
-    applyDocument(readJson(fileFor(target.name)));
-
-    switching_ = false;
+    if (!automatic) config().activeProfile = target.name;
 
     ProfileChangeEvent event;
     event.previous = previous;
@@ -447,7 +278,7 @@ bool ProfileManager::switchTo(const std::string& name, bool automatic) {
 }
 
 bool ProfileManager::create(const std::string& name, const std::string& copyFrom) {
-    const std::string finalName = uniqueName(name.empty() ? "New profile" : name);
+    const std::string finalName = uniqueName(name.empty() ? "New profile" : Paths::sanitize(name));
 
     Profile profile;
     profile.name = finalName;
@@ -459,7 +290,9 @@ bool ProfileManager::create(const std::string& name, const std::string& copyFrom
 
     if (!copyFrom.empty() && exists(copyFrom)) {
         const nlohmann::json source = readJson(fileFor(copyFrom));
-        document["modules"] = source.value("modules", nlohmann::json::object());
+        if (!source.is_object() || !source.contains("modules") || !source["modules"].is_object())
+            return false;
+        document["modules"] = source["modules"];
     } else {
         document["modules"] = nlohmann::json::object();
     }
@@ -486,6 +319,7 @@ bool ProfileManager::remove(const std::string& name) {
 
     std::error_code ec;
     std::filesystem::remove_all(Paths::profile(name), ec);
+    if (ec) return false;
     std::erase_if(profiles_, [&](const Profile& p) { return p.name == name; });
 
     if (current_.name == name) {
@@ -502,7 +336,7 @@ bool ProfileManager::remove(const std::string& name) {
 
 bool ProfileManager::rename(const std::string& from, const std::string& to) {
     Profile* profile = findMutable(from);
-    if (!profile || exists(to)) return false;
+    if (!profile || exists(to) || to != Paths::sanitize(to)) return false;
 
     std::error_code ec;
     std::filesystem::rename(Paths::profile(from), Paths::profile(to), ec);
@@ -627,13 +461,9 @@ bool ProfileManager::restore(const std::string& profile, const std::string& vers
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return false;
 
-    snapshot("before restore");
-
     const nlohmann::json document = readJson(path);
-    if (document.is_null()) return false;
-
-    modules().disableAll();
-    applyDocument(document);
+    if (profile != current_.name || !document.is_object() || !snapshot("before restore")) return false;
+    if (!applyDocument(document)) return false;
     saveCurrent();
 
     Log::info(kLog, "restored profile '{}' from {}", profile, versionId);
@@ -669,9 +499,10 @@ bool ProfileManager::importCode(std::string_view code, std::string* importedName
         return false;
     }
 
+    if (!document.is_object() || !document.contains("modules") || !document["modules"].is_object()) return false;
     Profile profile = profileFromJson(document.value("profile", nlohmann::json::object()),
                                       "Imported profile");
-    profile.name = uniqueName(profile.name);
+    profile.name = uniqueName(Paths::sanitize(profile.name));
     profile.isDefault = false;
     profile.modifiedAt = nowMs();
 

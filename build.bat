@@ -13,7 +13,7 @@ if /I "%1"=="debug" (
     set CONSOLE=ON
 )
 
-cmake -B build -G "Visual Studio 17 2022" -A x64 -DVELYX_CONSOLE=%CONSOLE%
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DVELYX_CONSOLE=%CONSOLE% -DVELYX_PACK_126=ON
 if errorlevel 1 goto :error
 
 cmake --build build --config %BUILD_TYPE% --parallel

@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Velyx
-        VERSION 0.0.1
+        VERSION 0.1.0
         DESCRIPTION "Velyx - Minecraft Bedrock Edition utility client"
         LANGUAGES C CXX)
 
@@ -79,6 +79,7 @@ else ()
     target_compile_definitions(velyx_flags INTERFACE __STDC_FORMAT_MACROS)
 endif ()
 
+include(cmake/rust.cmake)
 add_subdirectory(external)
 add_subdirectory(src/core)
 

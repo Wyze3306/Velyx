@@ -1,0 +1,529 @@
+use crate::{
+    files,
+    model::{Instance, read, write},
+    platform,
+    style::*,
+};
+use anyhow::{Context, Result, ensure};
+use eframe::egui::{self, RichText, Ui};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use velyx_client_core::{PROFILES, STARTERS};
+
+#[derive(Deserialize)]
+struct Module {
+    id: String,
+    name: String,
+    description: String,
+    category: String,
+    keybind: Value,
+    permissions: Vec<String>,
+    #[serde(rename = "needsGame")]
+    needs_game: bool,
+    #[serde(rename = "needsEntities")]
+    needs_entities: bool,
+    dependency: String,
+    unavailable: bool,
+    settings: Vec<Setting>,
+}
+#[derive(Deserialize)]
+struct Setting {
+    id: String,
+    label: String,
+    value: Value,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    min: f64,
+    #[serde(default)]
+    max: f64,
+    #[serde(default)]
+    color: bool,
+    #[serde(default)]
+    unit: String,
+}
+static CATALOG: LazyLock<Vec<Module>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../client-core/modules.json")).unwrap());
+static FR: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../assets/lang/fr.json")).unwrap());
+fn tr(s: &str) -> &str {
+    FR.get(s).map(String::as_str).unwrap_or(s)
+}
+
+impl Module {
+    fn requirement(&self) -> Option<&str> {
+        if self.unavailable {
+            return Some(
+                "Indisponible sur cette version du client. Les états du joueur ne sont pas fournis.",
+            );
+        }
+        match self.dependency.as_str() {
+            "the mouse hook" => Some("Nécessite la prise en charge de la souris en jeu."),
+            "the damage hook" => {
+                Some("Nécessite la détection des dégâts par le pack de compatibilité.")
+            }
+            "the attack hook" => {
+                Some("Nécessite la détection des attaques par le pack de compatibilité.")
+            }
+            "the FOV hook" => Some(
+                "Nécessite la prise en charge du champ de vision par le pack de compatibilité.",
+            ),
+            "the perspective hook" => {
+                Some("Nécessite la prise en charge de la caméra par le pack de compatibilité.")
+            }
+            "the player or Always on mode" => {
+                Some("Sans données du joueur, utilise le mode toujours actif.")
+            }
+            "" if self.needs_entities => Some("Nécessite les données des entités et du joueur."),
+            "" if self.needs_game => {
+                Some("Nécessite un pack de compatibilité et une partie en cours.")
+            }
+            "" => None,
+            other => Some(other),
+        }
+    }
+}
+
+fn key_name(code: i64) -> String {
+    match code {
+        0 => "Aucune".into(),
+        1 => "Clic gauche".into(),
+        2 => "Clic droit".into(),
+        4 => "Clic milieu".into(),
+        5 | 6 => format!("Souris {}", code - 1),
+        8 => "Retour".into(),
+        9 => "Tab".into(),
+        13 => "Entrée".into(),
+        16 => "Maj".into(),
+        17 => "Ctrl".into(),
+        18 => "Alt".into(),
+        20 => "Verr. maj".into(),
+        27 => "Échap".into(),
+        32 => "Espace".into(),
+        33 => "Page préc.".into(),
+        34 => "Page suiv.".into(),
+        35 => "Fin".into(),
+        36 => "Début".into(),
+        37..=40 => ["Gauche", "Haut", "Droite", "Bas"][(code - 37) as usize].into(),
+        45 => "Inser".into(),
+        46 => "Suppr".into(),
+        48..=57 | 65..=90 => (code as u8 as char).to_string(),
+        96..=105 => format!("Pavé {}", code - 96),
+        112..=135 => format!("F{}", code - 111),
+        160..=165 => {
+            ["Maj G", "Maj D", "Ctrl G", "Ctrl D", "Alt G", "Alt D"][(code - 160) as usize].into()
+        }
+        _ => format!("VK {code}"),
+    }
+}
+
+fn bind(ui: &mut Ui, v: &mut Value) {
+    let mut key = v["key"].as_i64().unwrap_or_default();
+    let before = key;
+    egui::ComboBox::from_id_salt("key")
+        .width(91.)
+        .selected_text(key_name(key))
+        .show_ui(ui, |ui| {
+            let keys = [0, 32, 16, 17, 18, 9, 13, 27, 8, 20, 45, 46];
+            for code in keys
+                .into_iter()
+                .chain(65..=90)
+                .chain(48..=57)
+                .chain(112..=135)
+                .chain(33..=40)
+                .chain(96..=105)
+                .chain(160..=165)
+            {
+                ui.selectable_value(&mut key, code, key_name(code));
+            }
+            ui.add(egui::DragValue::new(&mut key).range(0..=255).prefix("VK "))
+                .on_hover_text("Code de touche Windows personnalisé");
+        });
+    if key != before {
+        v["key"] = json!(key);
+    }
+    for (id, text) in [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Maj")] {
+        let mut state = v[id].as_bool().unwrap_or(false);
+        if ui.checkbox(&mut state, text).changed() {
+            v[id] = json!(state);
+        }
+    }
+}
+
+fn control(ui: &mut Ui, s: &Setting, v: &mut Value) {
+    let label = tr(&s.label);
+    if s.value.is_boolean() {
+        let mut on = v.as_bool().unwrap_or_default();
+        if ui.checkbox(&mut on, label).changed() {
+            *v = json!(on);
+        }
+    } else if s.value.is_number() {
+        let mut n = v.as_f64().unwrap_or_default();
+        let slider = egui::Slider::new(&mut n, s.min..=s.max).suffix(&s.unit);
+        ui.label(label);
+        let int = s.value.is_i64();
+        if ui
+            .add(if int { slider.integer() } else { slider })
+            .changed()
+        {
+            *v = if int { json!(n as i64) } else { json!(n) };
+        }
+    } else if s.value.is_string() {
+        ui.label(label);
+        let mut text = v.as_str().unwrap_or_default().to_owned();
+        if !s.options.is_empty() {
+            egui::ComboBox::from_id_salt(&s.id)
+                .selected_text(tr(&text))
+                .show_ui(ui, |ui| {
+                    for opt in &s.options {
+                        ui.selectable_value(&mut text, opt.clone(), tr(opt));
+                    }
+                });
+        } else if s.color {
+            let rgba = u32::from_str_radix(text.trim_start_matches('#'), 16).unwrap_or(u32::MAX);
+            let mut color = rgba.to_be_bytes();
+            if ui
+                .color_edit_button_srgba_unmultiplied(&mut color)
+                .changed()
+            {
+                text = format!("#{:08X}", u32::from_be_bytes(color));
+            }
+            ui.monospace(&text);
+        } else {
+            ui.text_edit_singleline(&mut text);
+        }
+        *v = json!(text);
+    } else if s.value.get("key").is_some() {
+        ui.label(label);
+        bind(ui, v);
+    } else {
+        ui.label(label);
+        for axis in ["x", "y"] {
+            let mut value = v[axis].as_f64().unwrap_or_default() * 100.;
+            if ui
+                .add(
+                    egui::DragValue::new(&mut value)
+                        .range(0.0..=100.0)
+                        .speed(0.25)
+                        .prefix(format!("{axis} "))
+                        .suffix(" %"),
+                )
+                .changed()
+            {
+                v[axis] = json!(value / 100.);
+            }
+        }
+    }
+}
+
+pub fn profiles(root: &Path, i: &Instance) -> Vec<String> {
+    let mut names: Vec<_> = PROFILES.iter().map(|s| s.to_string()).collect();
+    let dir = i.client(root).join("profiles");
+    let dir = if dir.exists() {
+        dir
+    } else {
+        root.join("profiles")
+    };
+    if let Ok(entries) = dir.read_dir() {
+        for e in entries.flatten() {
+            if e.path().join("profile.json").is_file()
+                && let Ok(name) = e.file_name().into_string()
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+pub struct Editor {
+    pub id: String,
+    pub profile: String,
+    file: PathBuf,
+    original: Option<Value>,
+    document: Value,
+    selected: usize,
+    query: String,
+    category: String,
+}
+impl Editor {
+    pub fn open(root: &Path, i: &Instance, name: &str) -> Result<Self> {
+        ensure!(
+            profiles(root, i).iter().any(|n| n == name),
+            "Profil inconnu"
+        );
+        ensure!(
+            platform::pid(root, i, &platform::processes()?).is_none(),
+            "Instance ouverte"
+        );
+        files::seed_client(root, i)?;
+        let file = i
+            .client(root)
+            .join("profiles")
+            .join(name)
+            .join("profile.json");
+        files::managed(file.parent().context("Profil invalide")?)?;
+        let original = read::<Value>(&file)?;
+        let document = original.clone().unwrap_or_else(|| STARTERS[name].clone());
+        ensure!(
+            document["modules"].is_object(),
+            "Le fichier du profil est endommagé."
+        );
+        Ok(Self {
+            id: i.id.clone(),
+            profile: name.into(),
+            file,
+            original,
+            document,
+            selected: 1,
+            query: String::new(),
+            category: "Tous".into(),
+        })
+    }
+
+    fn baseline(&self) -> &Value {
+        self.original
+            .as_ref()
+            .unwrap_or_else(|| &STARTERS[&self.profile])
+    }
+
+    pub fn dirty(&self) -> bool {
+        &self.document != self.baseline()
+    }
+
+    pub fn discard(&mut self) {
+        self.document = self.baseline().clone();
+    }
+
+    fn save(&mut self, root: &Path, i: &Instance) -> Result<()> {
+        ensure!(
+            i.id == self.id && platform::pid(root, i, &platform::processes()?).is_none(),
+            "Ferme cette instance avant d’enregistrer."
+        );
+        ensure!(
+            read::<Value>(&self.file)? == self.original,
+            "Le profil a changé sur le disque. Rouvre-le pour récupérer les modifications."
+        );
+        if let Some(old) = &self.original {
+            write(
+                &self.file.with_file_name("profile.before-launcher.json"),
+                &serde_json::to_vec_pretty(old)?,
+            )?;
+        }
+        let profile = self
+            .document
+            .get_mut("profile")
+            .filter(|p| p.is_object())
+            .context("Métadonnées de profil invalides")?;
+        profile["modifiedAt"] = json!(crate::model::now());
+        write(&self.file, &serde_json::to_vec_pretty(&self.document)?)?;
+        self.original = Some(self.document.clone());
+        Ok(())
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, root: &Path, i: &Instance) -> Option<Result<String>> {
+        let mut result = None;
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .desired_width(220.)
+                    .hint_text("Module ou réglage…"),
+            );
+            egui::ComboBox::from_id_salt("category")
+                .selected_text(tr(&self.category))
+                .show_ui(ui, |ui| {
+                    for cat in [
+                        "Tous", "HUD", "Movement", "Combat", "Render", "Utility", "Client",
+                    ] {
+                        ui.selectable_value(&mut self.category, cat.to_owned(), tr(cat));
+                    }
+                });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if primary(
+                    ui,
+                    if self.dirty() {
+                        "Enregistrer •"
+                    } else {
+                        "Enregistrer"
+                    },
+                )
+                .clicked()
+                {
+                    result = Some(
+                        self.save(root, i)
+                            .map(|_| "Profil enregistré pour le prochain lancement.".into()),
+                    );
+                }
+            });
+        });
+        ui.add_space(10.);
+        let width = ui.available_width();
+        let height = ui.available_height();
+        let query = self.query.trim().to_lowercase();
+        let found =
+            |s: &str| s.to_lowercase().contains(&query) || tr(s).to_lowercase().contains(&query);
+        let hits: Vec<_> = CATALOG
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                (self.category == "Tous" || self.category == m.category)
+                    && (found(&m.name)
+                        || found(&m.id)
+                        || m.settings.iter().any(|s| found(&s.label)))
+            })
+            .collect();
+        if hits.is_empty() {
+            ui.label("Aucun résultat pour cette recherche.");
+            return result;
+        }
+        if !hits.iter().any(|(idx, _)| *idx == self.selected) {
+            self.selected = hits[0].0;
+        }
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(egui::vec2(210., height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("modules").auto_shrink([false, false]).show(ui, |ui| {
+                    for (n, m) in hits {
+                        let on = self.document["modules"][&m.id]["enabled"].as_bool().unwrap_or(false);
+                        let name = RichText::new(tr(&m.name)).color(if on { MINT } else { TEXT });
+                        if ui.add_sized([194., 30.], egui::SelectableLabel::new(self.selected == n, name)).clicked() {
+                            self.selected = n;
+                        }
+                    }
+                });
+            });
+            let m = &CATALOG[self.selected];
+            ui.allocate_ui_with_layout(egui::vec2(width - 222., height), egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt(("settings", self.selected)).auto_shrink([false, false]).show(ui, |ui| {
+                    card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        let original = self.document["modules"][&m.id].clone();
+                        let mut row = if original.is_object() { original.clone() } else { json!({}) };
+                        let mut active = row["enabled"].as_bool().unwrap_or_default();
+                        let mut key = if row["keybind"].is_object() { row["keybind"].clone() } else { m.keybind.clone() };
+                        let key_before = key.clone();
+                        let transient = key["mode"].as_u64().unwrap_or(0) != 0;
+                        if transient { active = false; }
+                        let active_before = active;
+                        ui.horizontal_wrapped(|ui| {
+                            ui.heading(tr(&m.name));
+                            ui.add_enabled(!transient && (!m.unavailable || active),
+                                egui::Checkbox::new(&mut active, "Activé"));
+                        });
+                        ui.label(dim(tr(&m.description)));
+                        if let Some(hint) = m.requirement() {
+                            ui.colored_label(if m.unavailable { AMBER } else { MINT }, hint);
+                        }
+                        if !m.permissions.is_empty() {
+                            ui.label(RichText::new(m.permissions.iter().map(|s| tr(s)).collect::<Vec<_>>().join("  ·  ")).small().color(AMBER));
+                        }
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Raccourci");
+                            bind(ui, &mut key);
+                            let mut mode = key["mode"].as_u64().unwrap_or(0).min(2) as usize;
+                            let modes = ["Basculer", "Maintenir", "Une fois"];
+                            egui::ComboBox::from_id_salt("mode").selected_text(modes[mode]).show_ui(ui, |ui| {
+                                for (n, label) in modes.iter().enumerate() {
+                                    ui.selectable_value(&mut mode, n, *label);
+                                }
+                            });
+                            if key["mode"].as_u64().unwrap_or(0) != mode as u64 {
+                                key["mode"] = json!(mode);
+                            }
+                        });
+                        if key["mode"].as_u64().unwrap_or(0) != 0 {
+                            ui.label(dim("Ce raccourci active le module uniquement pendant son utilisation."));
+                            active = false;
+                        }
+                        let changed_key = key != key_before;
+                        if changed_key {
+                            row["keybind"] = key;
+                        }
+                        if active != active_before || (transient && changed_key && row["enabled"] == true) {
+                            row["enabled"] = json!(active);
+                        }
+                        ui.separator();
+                        for s in &m.settings {
+                            let mut v = row["settings"].get(&s.id).cloned().unwrap_or_else(|| s.value.clone());
+                            if s.value.is_object() && !v.is_object() {
+                                v = s.value.clone();
+                            }
+                            let before = v.clone();
+                            ui.push_id(&s.id, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    if !query.is_empty() && found(&s.label) {
+                                        ui.colored_label(MINT, "•");
+                                    }
+                                    control(ui, s, &mut v);
+                                });
+                            });
+                            if v != before {
+                                if !row["settings"].is_object() {
+                                    row["settings"] = json!({});
+                                }
+                                row["settings"][&s.id] = v;
+                            }
+                        }
+                        ui.add_space(10.);
+                        if ui.button("Réinitialiser les paramètres").clicked() {
+                            row["settings"] = json!({});
+                            row["keybind"] = m.keybind.clone();
+                        }
+                        if row != original && row.as_object().is_some_and(|o| !o.is_empty()) {
+                            self.document["modules"][&m.id] = row;
+                        }
+                    });
+                });
+            });
+        });
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Kind;
+    #[test]
+    fn catalog_has_every_starter_and_unique_settings() {
+        assert_eq!(CATALOG.len(), 60);
+        for starter in STARTERS.as_object().unwrap().values() {
+            for name in starter["modules"].as_object().unwrap().keys() {
+                assert!(CATALOG.iter().any(|m| m.id == *name), "{name}");
+            }
+        }
+        for m in CATALOG.iter() {
+            let mut ids = std::collections::HashSet::new();
+            for s in &m.settings {
+                assert!(ids.insert(&s.id));
+                assert!(!s.value.is_null());
+            }
+        }
+    }
+    #[test]
+    fn profile_optimistic_lock_and_backup() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let i = Instance::new("one".into(), "One".into(), "1".into(), Kind::Gdk);
+        let mut e = Editor::open(root, &i, "Global").unwrap();
+        assert!(!e.dirty());
+        e.document["modules"]["fps"]["enabled"] = json!(false);
+        assert!(e.dirty());
+        e.discard();
+        assert!(!e.dirty());
+        e.save(root, &i).unwrap();
+        e.document["modules"]["fps"]["enabled"] = json!(false);
+        e.save(root, &i).unwrap();
+        assert!(
+            e.file
+                .with_file_name("profile.before-launcher.json")
+                .exists()
+        );
+        write(&e.file, b"{}").unwrap();
+        assert!(e.save(root, &i).is_err());
+    }
+}

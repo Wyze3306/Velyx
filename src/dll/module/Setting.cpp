@@ -200,39 +200,48 @@ nlohmann::json toJson(const SettingValue& value) {
 }
 
 SettingValue fromJson(const nlohmann::json& json, const SettingValue& fallback) {
-    return std::visit(
-        [&](const auto& held) -> SettingValue {
-            using T = std::decay_t<decltype(held)>;
+    try {
+        return std::visit(
+            [&](const auto& held) -> SettingValue {
+                using T = std::decay_t<decltype(held)>;
 
-            if constexpr (std::is_same_v<T, std::monostate>) {
-                return std::monostate{};
-            } else if constexpr (std::is_same_v<T, Color>) {
-                if (!json.is_string()) return held;
-                return Color::fromHex(json.get<std::string>(), held);
-            } else if constexpr (std::is_same_v<T, Keybind>) {
-                if (!json.is_object()) return held;
-                Keybind bind = held;
-                bind.key = json.value("key", bind.key);
-                bind.ctrl = json.value("ctrl", bind.ctrl);
-                bind.shift = json.value("shift", bind.shift);
-                bind.alt = json.value("alt", bind.alt);
-                bind.mode = static_cast<Keybind::Mode>(
-                    json.value("mode", static_cast<int>(bind.mode)));
-                return bind;
-            } else if constexpr (std::is_same_v<T, Vec2>) {
-                if (!json.is_object()) return held;
-                return Vec2{json.value("x", held.x), json.value("y", held.y)};
-            } else if constexpr (std::is_same_v<T, bool>) {
-                return json.is_boolean() ? json.get<bool>() : held;
-            } else if constexpr (std::is_same_v<T, int>) {
-                return json.is_number() ? json.get<int>() : held;
-            } else if constexpr (std::is_same_v<T, float>) {
-                return json.is_number() ? json.get<float>() : held;
-            } else {
-                return json.is_string() ? json.get<std::string>() : held;
-            }
-        },
-        fallback);
+                if constexpr (std::is_same_v<T, std::monostate>) {
+                    return std::monostate{};
+                } else if constexpr (std::is_same_v<T, Color>) {
+                    if (!json.is_string()) return held;
+                    return Color::fromHex(json.get<std::string>(), held);
+                } else if constexpr (std::is_same_v<T, Keybind>) {
+                    if (!json.is_object()) return held;
+                    Keybind bind = held;
+                    bind.key = json.value("key", bind.key);
+                    bind.ctrl = json.value("ctrl", bind.ctrl);
+                    bind.shift = json.value("shift", bind.shift);
+                    bind.alt = json.value("alt", bind.alt);
+                    bind.mode = static_cast<Keybind::Mode>(
+                        json.value("mode", static_cast<int>(bind.mode)));
+                    if (bind.key < 0 || bind.key > 255 || bind.mode < Keybind::Mode::Toggle ||
+                        bind.mode > Keybind::Mode::Once) return held;
+                    return bind;
+                } else if constexpr (std::is_same_v<T, Vec2>) {
+                    if (!json.is_object()) return held;
+                    const auto x = json.value("x", held.x);
+                    const auto y = json.value("y", held.y);
+                    if (!std::isfinite(x) || !std::isfinite(y)) return held;
+                    return Vec2{clamp(x, 0.f, 1.f), clamp(y, 0.f, 1.f)};
+                } else if constexpr (std::is_same_v<T, bool>) {
+                    return json.is_boolean() ? json.get<bool>() : held;
+                } else if constexpr (std::is_same_v<T, int>) {
+                    return json.is_number() ? json.get<int>() : held;
+                } else if constexpr (std::is_same_v<T, float>) {
+                    return json.is_number() ? json.get<float>() : held;
+                } else {
+                    return json.is_string() ? json.get<std::string>() : held;
+                }
+            },
+            fallback);
+    } catch (const nlohmann::json::exception&) {
+        return fallback;
+    }
 }
 
 nlohmann::json Settings::save() const {

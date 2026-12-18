@@ -120,6 +120,7 @@ public:
     bool hidePlayerName = false;
     bool hideCoordinates = false;
     bool hideChat = false;
+    bool quietNotifications = false;
 
     [[nodiscard]] std::string maskAddress(const std::string& address) const;
     [[nodiscard]] std::string maskName(const std::string& name) const;

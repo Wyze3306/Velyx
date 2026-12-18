@@ -1,4 +1,5 @@
 #include "Paths.hpp"
+#include "Strings.hpp"
 
 #include <windows.h>
 #include <shlobj.h>
@@ -47,13 +48,17 @@ std::filesystem::path Paths::waypoints() { return root() / "waypoints"; }
 std::filesystem::path Paths::logs() { return root() / "logs"; }
 std::filesystem::path Paths::crashes() { return logs() / "crashes"; }
 std::filesystem::path Paths::cache() { return root() / "cache"; }
-std::filesystem::path Paths::assets() { return root() / "assets"; }
+std::filesystem::path Paths::shared() {
+    const auto parent = root().parent_path();
+    return parent.filename() == "clients" ? parent.parent_path() : root();
+}
+std::filesystem::path Paths::assets() { return shared() / "assets"; }
 std::filesystem::path Paths::instances() { return root() / "instances"; }
 std::filesystem::path Paths::versions() { return root() / "versions"; }
 std::filesystem::path Paths::accounts() { return root() / "accounts"; }
 
 std::filesystem::path Paths::profile(const std::string& name) {
-    return profiles() / sanitize(name);
+    return profiles() / strings::toUtf16(sanitize(name));
 }
 
 std::filesystem::path Paths::profileVersions(const std::string& name) {

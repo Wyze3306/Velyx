@@ -1,0 +1,368 @@
+use crate::{
+    files::{self, Source},
+    model::{Instance, Kind, Library, now},
+    platform,
+};
+use anyhow::{Context, Result, bail, ensure};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub enum Job {
+    Discover,
+    Install {
+        source: Source,
+        name: String,
+        replace: Option<String>,
+        account: String,
+    },
+    Launch(Vec<String>),
+}
+pub enum Update {
+    Progress(String),
+    Sources(Vec<Source>),
+    Done(Box<Library>, Result<String>, bool),
+}
+
+pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
+    let progress = |s| {
+        let _ = tx.send(Update::Progress(s));
+    };
+    let installed = matches!(job, Job::Install { .. });
+    let result = match job {
+        Job::Discover => {
+            let list = platform::sources(&root);
+            let count = list.len();
+            let _ = tx.send(Update::Sources(list));
+            Ok(if count == 0 {
+                "Choisis le dossier contenant Minecraft.Windows.exe.".into()
+            } else {
+                format!("{count} version(s) disponible(s)")
+            })
+        }
+        Job::Install {
+            source,
+            name,
+            replace,
+            account,
+        } => install(&root, &mut lib, source, &name, replace, &account, progress),
+        Job::Launch(ids) => launch(&root, &mut lib, ids, progress),
+    };
+    let _ = tx.send(Update::Done(Box::new(lib), result, installed));
+}
+
+fn install(
+    root: &Path,
+    library: &mut Library,
+    source: Source,
+    name: &str,
+    replace: Option<String>,
+    account: &str,
+    progress: impl Fn(String),
+) -> Result<String> {
+    ensure!(cfg!(windows), "L’installation nécessite Windows.");
+    let mut next = library.clone();
+    let index = if let Some(id) = replace {
+        let n = next
+            .instances
+            .iter()
+            .position(|i| i.id == id)
+            .context("Instance inconnue")?;
+        let i = &mut next.instances[n];
+        ensure!(
+            platform::pid(root, i, &platform::processes()?).is_none(),
+            "Ferme cette instance avant de changer de version."
+        );
+        ensure!(
+            i.kind == source.kind,
+            "Crée une instance distincte pour changer de format UWP ou GDK."
+        );
+        i.game_version.clone_from(&source.version);
+        n
+    } else {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control),
+            "Choisis un nom de 1 à 64 caractères."
+        );
+        ensure!(
+            !next
+                .instances
+                .iter()
+                .any(|i| i.name.to_lowercase() == name.to_lowercase()),
+            "Une instance porte déjà ce nom."
+        );
+        let id = next.next_id(root, name);
+        next.instances.push(Instance::new(
+            id.clone(),
+            name.into(),
+            source.version.clone(),
+            source.kind,
+        ));
+        ensure!(
+            account.is_empty()
+                || !next
+                    .accounts
+                    .iter()
+                    .any(|a| a.id == account && !a.instance_id.is_empty()),
+            "Ce compte est déjà associé à une instance."
+        );
+        next.bind(&id, account)?;
+        next.instances.len() - 1
+    };
+    let instance = &next.instances[index];
+    let dest = instance.dir(root);
+    let stage = files::stage(root, &source, instance, !library.copy_files, &mut |n| {
+        progress(format!(
+            "Installation de {}   ·   {n} fichiers",
+            instance.name
+        ))
+    })?;
+    ensure!(
+        platform::pid(root, instance, &platform::processes()?).is_none(),
+        "Le jeu vient de démarrer. Ferme-le avant de réessayer."
+    );
+    let mut registered = false;
+    let result = files::replace(stage, &dest, || {
+        platform::register(root, &mut next.instances[index], true)?;
+        registered = next.instances[index].kind == Kind::Uwp;
+        next.save(root)?;
+        *library = next;
+        Ok(())
+    });
+    if let Err(e) = result {
+        if let Some(old) = library.instances.get_mut(index)
+            && old.kind == Kind::Uwp
+            && dest.is_dir()
+        {
+            platform::register(root, old, true).with_context(|| {
+                format!("{e:#}. Réenregistrement de l’ancienne version impossible")
+            })?;
+        } else if registered && !dest.exists() {
+            return Err(e.context("Écriture de la bibliothèque impossible après enregistrement"));
+        }
+        return Err(e);
+    }
+    Ok(format!("{} est prête.", library.instances[index].name))
+}
+
+fn start_one(root: &Path, i: &mut Instance, language: &str, timeout: u32) -> Result<String> {
+    let folder = i.dir(root);
+    files::managed(&folder)?;
+    let source = files::inspect(&folder)?;
+    i.kind = source.kind;
+    i.game_version = source.version;
+    ensure!(
+        platform::pid(root, i, &platform::processes()?).is_none(),
+        "Déjà ouverte"
+    );
+    platform::register(root, i, false)?;
+    if i.inject_velyx {
+        files::setup_client(root, i, language)?;
+        platform::prepare(root, i)?;
+    }
+    let mut child = platform::start(root, i)?;
+    let until = Instant::now() + Duration::from_secs(timeout.into());
+    let mut candidate = None;
+    let mut exit = None;
+    loop {
+        if let Some(game) = platform::pid(root, i, &platform::processes()?) {
+            let (id, since) = candidate.get_or_insert((game, Instant::now()));
+            if *id != game {
+                *id = game;
+                *since = Instant::now();
+            }
+            if since.elapsed() >= Duration::from_secs(2) {
+                i.last_played_ms = now();
+                if i.inject_velyx {
+                    platform::client(root, i, game).context("Jeu ouvert sans le client Velyx")?;
+                }
+                return Ok(format!("{}   ·   PID {game}", i.name));
+            }
+        } else {
+            candidate = None;
+        }
+        if let Some(proc) = &mut child
+            && let Some(code) = proc.try_wait()?
+        {
+            exit = code.code();
+            child = None;
+        }
+        if Instant::now() >= until {
+            if let Some(code) = exit {
+                bail!(
+                    "Minecraft s’est arrêté (0x{code:08X}). Vérifie Gaming Services et la connexion Xbox."
+                )
+            }
+            bail!(
+                "Aucun processus Minecraft confirmé dans {} après {timeout} s.",
+                folder.display()
+            )
+        }
+        thread::sleep(Duration::from_millis(180));
+    }
+}
+
+fn launch(
+    root: &Path,
+    library: &mut Library,
+    ids: Vec<String>,
+    progress: impl Fn(String),
+) -> Result<String> {
+    ensure!(
+        !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| library.instances.iter().any(|i| !i.archived && &i.id == id)),
+        "Sélection vide, archivée ou inconnue"
+    );
+    let mut messages = vec![];
+    let mut errors = false;
+    // One worker per unique instance. Each owns only its own row, and results
+    // are persisted in a single transaction after the whole group has settled.
+    let mut selected = library
+        .instances
+        .iter_mut()
+        .filter(|i| !i.archived && ids.contains(&i.id));
+    let language = &library.language;
+    let timeout = library.launch_timeout;
+    loop {
+        let group: Vec<_> = selected.by_ref().take(4).collect();
+        if group.is_empty() {
+            break;
+        }
+        progress(format!(
+            "Démarrage   ·   {}",
+            group
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        thread::scope(|scope| {
+            let workers: Vec<_> = group
+                .into_iter()
+                .map(|i| {
+                    scope.spawn(move || {
+                        let before = i.last_played_ms;
+                        let result = start_one(root, i, language, timeout);
+                        (i, before, result)
+                    })
+                })
+                .collect();
+            for worker in workers {
+                match worker.join() {
+                    Ok((i, before, res)) => {
+                        if before != i.last_played_ms
+                            && let Some(account) =
+                                library.accounts.iter_mut().find(|a| a.instance_id == i.id)
+                        {
+                            account.last_used_ms = i.last_played_ms;
+                        }
+                        match res {
+                            Ok(ok) => messages.push(ok),
+                            Err(e) => {
+                                errors = true;
+                                messages.push(format!("{} — {e:#}", i.name));
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        errors = true;
+                        messages.push("Une tâche de lancement s’est interrompue.".into());
+                    }
+                }
+            }
+        });
+    }
+    library.save(root)?;
+    let summary = messages.join("\n");
+    if errors {
+        bail!("{summary}")
+    }
+    Ok(summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn failed_launch_does_not_mark_a_label_used() {
+        let root = tempfile::tempdir().unwrap();
+        let mut lib = Library::default();
+        lib.instances
+            .push(Instance::new("x".into(), "X".into(), "1".into(), Kind::Gdk));
+        let id = lib.add_account("Test").unwrap();
+        lib.bind("x", &id).unwrap();
+        assert!(launch(root.path(), &mut lib, vec!["x".into(), "x".into()], |_| {}).is_err());
+        assert_eq!(lib.accounts[0].last_used_ms, 0);
+    }
+}
+
+#[test]
+#[cfg(windows)]
+#[ignore = "requires tests/game_fixture.rs compiled to VELYX_TEST_GAME"]
+fn windows_group_launch() -> Result<()> {
+    use std::collections::BTreeSet;
+    use std::fs;
+    let file = std::env::var_os("VELYX_TEST_GAME").context("Test executable missing")?;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let source = root.join("versions/1.26.52");
+    fs::create_dir_all(&source)?;
+    fs::copy(file, source.join(files::GAME))?;
+    fs::write(
+        source.join("MicrosoftGame.Config"),
+        r#"<Game><Identity Version="1.26.52"/></Game>"#,
+    )?;
+    let mut lib = Library::default();
+    for name in ["alpha", "beta", "gamma"] {
+        let label = lib.add_account(name)?;
+        install(
+            root,
+            &mut lib,
+            files::inspect(&source)?,
+            name,
+            None,
+            &label,
+            |_| {},
+        )?;
+        lib.instances.last_mut().unwrap().inject_velyx = false;
+    }
+    let ids: Vec<_> = lib.instances.iter().map(|i| i.id.clone()).collect();
+    launch(root, &mut lib, ids.clone(), |_| {})?;
+    let snapshot = platform::processes()?;
+    let reopened = Library::open(root)?;
+    let mut pids = BTreeSet::new();
+    for i in &reopened.instances {
+        let pid = platform::pid(root, i, &snapshot).context("missing game")?;
+        assert!(pids.insert(pid));
+        assert_eq!(
+            fs::read_to_string(i.dir(root).join("started.txt"))?,
+            pid.to_string()
+        );
+        assert_eq!(
+            reopened.account(&i.id).unwrap().last_used_ms,
+            i.last_played_ms
+        );
+        assert!(i.last_played_ms > 0);
+    }
+    assert_eq!(pids.len(), 3);
+    assert!(launch(root, &mut lib, ids, |_| {}).is_err());
+    for i in &lib.instances {
+        fs::write(i.dir(root).join("stop"), b"")?;
+    }
+    for _ in 0..50 {
+        let snapshot = platform::processes()?;
+        if lib
+            .instances
+            .iter()
+            .all(|i| platform::pid(root, i, &snapshot).is_none())
+        {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    bail!("closed games still detected")
+}

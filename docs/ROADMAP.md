@@ -1,5 +1,7 @@
 # Roadmap
 
+> This is the historical audit of the original C++ client. Its counts and status labels predate the Rust launcher. See the [current feature and compatibility notes](../README.md), [live registry export](../src/client-core/modules.json) and [release checklist](BUILDING.md) for the current branch.
+
 Every feature on the original wish list, with where it stands and where the code
 goes.
 

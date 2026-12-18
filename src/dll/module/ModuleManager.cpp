@@ -113,10 +113,12 @@ void ModuleManager::initialize() {
 
 void ModuleManager::shutdown() {
     disableAll(Interfaces::Include);
+    events().offOwner(this);
     shortcuts_.clear();
     {
         const std::lock_guard<std::mutex> guard(pendingMutex_);
         pendingToggles_.clear();
+        pendingReleases_.clear();
     }
     modules_.clear();
     initialised_ = false;
@@ -274,7 +276,8 @@ void ModuleManager::handleKey(KeyEvent& event) {
         const Keybind& bind = module->keybind();
         if (!bind.bound() || bind.key != event.key) continue;
 
-        if (!modifiersMatch(bind, event)) continue;
+        // Release a hold even if Ctrl/Alt was released first.
+        if ((event.down || bind.mode != Keybind::Mode::Hold) && !modifiersMatch(bind, event)) continue;
 
         if (typing && wouldType(bind)) continue;
 
@@ -340,8 +343,18 @@ void ModuleManager::applyPendingToggles() {
     // A release the system still calls a press was the key repeating, not the player
     // letting go; the real release comes as a key-up of its own.
     for (const auto& [module, key] : releases) {
-        if ((UserInputHook::realAsyncKeyState(key) & 0x8000) != 0) continue;
+        if ((UserInputHook::realAsyncKeyState(key) & 0x8000) != 0) {
+            const std::lock_guard<std::mutex> guard(pendingMutex_);
+            pendingReleases_.emplace_back(module, key);
+            continue;
+        }
         module->setEnabled(false);
+    }
+    if (WindowHook::captureInput() || GetForegroundWindow() != WindowHook::window()) {
+        for (const auto& module : modules_) {
+            if (!module->isInterfaceModule() && module->keybind().mode == Keybind::Mode::Hold)
+                module->setEnabled(false, false);
+        }
     }
 }
 
@@ -397,7 +410,7 @@ void ModuleManager::load(const nlohmann::json& json, Interfaces which) {
         if (!inScope(*module, which)) continue;
 
         const auto it = json.find(module->id());
-        if (it == json.end()) continue;
+        if (it == json.end() || !it->is_object()) continue;
 
         if (safeMode_ && !module->essential()) {
 

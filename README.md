@@ -2,21 +2,37 @@
 
 # Velyx
 
-A utility client for Minecraft Bedrock Edition: an injected DLL, plus a launcher
-that runs several copies of the game side by side, each signed in to its own
-Microsoft account.
+A Rust launcher and an optional in-game utility client for Minecraft Bedrock on Windows x64.
+
+**[Guide de démarrage en français](docs/DEMARRAGE.md)** · **[Build and test](docs/BUILDING.md)**
 
 [![build](https://github.com/Wyze3306/Velyx/actions/workflows/build.yml/badge.svg)](https://github.com/Wyze3306/Velyx/actions/workflows/build.yml)
 [![licence](https://img.shields.io/badge/licence-GPL--3.0-3DDC84)](LICENSE)
+[![Rust](https://img.shields.io/badge/Rust-2024-3DDC84)](Cargo.toml)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-0B1F17)](CMakeLists.txt)
 
 **[wyze3306.github.io/Velyx](https://wyze3306.github.io/Velyx/)**
 
 </div>
 
-Velyx ships as a single `Velyx.exe`. The client, the fonts and the signature
-template are packed inside it and get copied to `%APPDATA%\Velyx` the first time
-you run it. There is nothing to install and no folder to keep next to the exe.
+This branch builds a single `Velyx.exe`. The French desktop interface, library, launch coordinator and shared profile resolver are written in Rust. The in-game renderer, hooks and module implementations still use C++23. The launcher includes its own matching DLL. Minecraft must already be installed and licensed.
+
+![Group selection with sample instances](docs/images/instances.png)
+
+## Running more than one game
+
+1. Add optional labels in **Comptes**, then create one instance per session in **Instances**. Select a detected source or enter a readable folder that contains `Minecraft.Windows.exe` and its game manifest.
+2. In **Gérer**, select the startup profile. Disable **Charger Velyx en jeu** for a plain Bedrock test. Save before launching.
+3. Select the instances and click **Lancer la sélection**. The launcher starts up to four at a time and reports the result separately for each. Check the gamertag in each game window.
+
+| Installation | Launch path | Account and data separation |
+| --- | --- | --- |
+| UWP | A distinct loose package identity and Windows activation for each instance. Requires Windows Developer Mode. | Each registered package has its own local data. Sign in through the game. |
+| Xbox / GDK | Run the instance's game executable in its own directory, including packages that declare `GameLaunchHelper.exe`. | Games under one Windows user can share Xbox state, worlds and options. **Comptes** can open another launcher with Windows `runas` under an existing, licensed Windows user. |
+
+**Never open the same world twice.** The launcher stores labels and playtime locally. Microsoft authentication belongs to the game and Windows. A label cannot select or guarantee a different Xbox session. Gaming Services may require a separate interactive Windows sign-in. Real-game concurrency needs validation on your build, especially [Xbox 1.26.52](https://github.com/Wyze3306/Velyx/issues/1).
+
+The first save imports the legacy account and instance lists into `%APPDATA%/Velyx/launcher.json` and leaves the original files in place. Each instance gets a separate `clients/<id>` directory for profiles, configuration, logs and screenshots. Archiving retains the game files.
 
 ## What it does
 
@@ -32,10 +48,10 @@ Four profiles come with it (Global, PvP, Performance, Survival). You can keep
 restore points and export a profile or a theme as one line of text to send to a
 friend.
 
-**62 modules.** Movement and camera, HUD readouts, a crosshair designer,
+**63 registered modules.** The launcher exposes 60 profile modules and their 870 settings. The three interface modules are managed in game. Movement and camera, HUD readouts, a crosshair designer,
 accessibility options, screen filters (colour blindness aids included),
 screenshots with a thumbnail gallery, clip markers, a benchmark, and privacy and
-streamer modes. On top of that:
+streamer modes are included.
 
 *Combat.* Hitboxes over players and mobs in four styles, nametags with health,
 tracers, a target card with a health bar that trails the damage you just dealt, a
@@ -53,9 +69,9 @@ the game, waypoints that stay visible at the edge of the screen, chat macros,
 coordinates you can copy or post in chat with one key, and a badge next to other
 people who use Velyx.
 
-**Instances.** The launcher makes isolated copies of the game so you can run
-several at the same time, each with its own account, and injects the client when
-it starts them.
+The **Modules** tab searches both module names and settings. Changes are saved for the selected instance and profile. Save or discard them before switching. The editor keeps a backup of an existing profile and detects concurrent changes on disk.
+
+![Module editor with sample configuration](docs/images/modules.png)
 
 **Other Velyx users.** There is no server listing them and no account to create.
 Velyx finds them in two ways. On a server, a client posts one line in the chat a
@@ -67,44 +83,11 @@ this way gets a badge before their name in the chat and on their nametag.
 Velyx also writes a crash report that names the module that was running, checks
 GitHub for new releases, and walks you through a short setup the first time.
 
-## Signature packs
+## Compatibility
 
-Velyx has no Minecraft memory addresses built in. Everything it reads from the
-game goes through a name that is looked up at startup in
-`assets/signatures/<version>.json`. When Bedrock updates, what needs to change is
-that JSON file, not the client. If a signature is missing, the feature that needs
-it turns off and the Diagnostics page says which one, and the game keeps running.
+Available features depend on the exact Bedrock executable. The client checks the version and reports missing game data in Diagnostics. The launcher also lists module requirements. The registry test verifies configuration and lifecycles. Rendering, input and game-specific functionality still need to be tested in Bedrock.
 
-Packs are not in the repository. Each release has the pack for the game versions
-it was tested on attached next to the exe: put it in
-`%APPDATA%\Velyx\assets\signatures\`.
-
-Without a pack, everything that does not read the game still works: the menu,
-themes, profiles, the HUD editor, FPS, CPS, clock, keystrokes, memory, the
-performance graph, screenshots, filters, fullbright, the frame limiter, process
-tuning, the system monitor, playtime and the benchmark.
-
-The whole Combat category depends on one entry, `Level::runtimeActorList`. The
-camera used to draw on top of the world is a second one. With
-`ClientInstance::viewMatrix` the projection is exact. Without it, Velyx rebuilds
-one from the player's eye position and rotation, which is accurate in first person
-and can be calibrated in the Hitboxes settings.
-
-See [`assets/signatures/README.md`](assets/signatures/README.md) to write one.
-
-## Running several accounts
-
-Bedrock is an MSIX app, so Windows will not start two copies of it. The launcher
-works around this by giving every instance its own package identity: hard linked
-game files, a rewritten `AppxManifest.xml` and a loose file registration. Windows
-then sees each copy as a separate app with its own data folder, and so with its
-own Xbox sign in.
-
-Velyx stores no passwords and no tokens. An account in the launcher is just a
-label on an instance. You sign in inside the game, and the sign in stays there.
-
-Creating instances needs Windows Developer Mode. The launcher checks for it
-before you start.
+The optional pack from Velyx v0.0.1 is limited to versions `1.26.44.3`, `1.26.45.1`, `1.26.50.27` and `1.26.51.1`. A custom pack takes precedence. Version `1.26.52` is outside that list. Automatic perspective is currently unavailable because the player state flags are missing. See [pack locations](assets/signatures/README.md).
 
 ## Where the line is
 
@@ -135,8 +118,8 @@ actually want.
 
 Licensed under [GPL-3.0](LICENSE). No Flarial code was copied. That project is
 AGPL-3.0 and was only used as a reference for which game functions a Bedrock
-client needs to reach. Bundled dependencies are MinHook (BSD-2-Clause) and
-nlohmann/json (MIT).
+client needs to reach. Native dependencies include MinHook (BSD-2-Clause) and
+nlohmann/json (MIT). Rust dependencies are recorded in [Cargo.lock](Cargo.lock).
 
 Minecraft is a trademark of Mojang AB. Velyx is not affiliated with or endorsed
 by Mojang or Microsoft.

@@ -1,0 +1,295 @@
+{
+  "Global": {
+    "formatVersion": 1,
+    "profile": {
+      "name": "Global",
+      "description": "The default profile, used when no other one is picked.",
+      "isDefault": true,
+      "autoSwitch": false,
+      "serverMatches": []
+    },
+    "modules": {
+      "notifications": {
+        "enabled": true
+      },
+      "fps": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.022
+          }
+        }
+      },
+      "clock": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top right",
+          "position": {
+            "x": 0.988,
+            "y": 0.022
+          }
+        }
+      },
+      "coordinates": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.978
+          }
+        }
+      },
+      "direction": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.938
+          }
+        }
+      }
+    }
+  },
+  "PvP": {
+    "formatVersion": 1,
+    "profile": {
+      "name": "PvP",
+      "description": "Hitboxes, the target's health and a capped framerate.",
+      "isDefault": false,
+      "autoSwitch": false,
+      "serverMatches": []
+    },
+    "modules": {
+      "notifications": {
+        "enabled": true
+      },
+      "performance_mode": {
+        "enabled": true
+      },
+      "frame_limiter": {
+        "enabled": true
+      },
+      "null_movement": {
+        "enabled": true
+      },
+      "crosshair": {
+        "enabled": true
+      },
+      "hitboxes": {
+        "enabled": true
+      },
+      "nametags": {
+        "enabled": true
+      },
+      "hit_marker": {
+        "enabled": true
+      },
+      "low_health": {
+        "enabled": true
+      },
+      "target_hud": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top centre",
+          "position": {
+            "x": 0.5,
+            "y": 0.16
+          }
+        }
+      },
+      "reach": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom centre",
+          "position": {
+            "x": 0.5,
+            "y": 0.62
+          }
+        }
+      },
+      "fps": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.022
+          }
+        }
+      },
+      "cps": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.062
+          }
+        }
+      },
+      "ping": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.102
+          }
+        }
+      },
+      "keystrokes": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.978
+          }
+        }
+      },
+      "session_stats": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom right",
+          "position": {
+            "x": 0.988,
+            "y": 0.978
+          }
+        }
+      }
+    }
+  },
+  "Performance": {
+    "formatVersion": 1,
+    "profile": {
+      "name": "Performance",
+      "description": "The bare minimum on screen, everything else off.",
+      "isDefault": false,
+      "autoSwitch": false,
+      "serverMatches": []
+    },
+    "modules": {
+      "performance_mode": {
+        "enabled": true
+      },
+      "process_tuner": {
+        "enabled": true
+      },
+      "frame_limiter": {
+        "enabled": true
+      },
+      "fps": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.022
+          }
+        }
+      },
+      "system_monitor": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top right",
+          "position": {
+            "x": 0.988,
+            "y": 0.022
+          }
+        }
+      }
+    }
+  },
+  "Survival": {
+    "formatVersion": 1,
+    "profile": {
+      "name": "Survival",
+      "description": "The full HUD: coordinates, compass, armour and the clock.",
+      "isDefault": false,
+      "autoSwitch": false,
+      "serverMatches": []
+    },
+    "modules": {
+      "notifications": {
+        "enabled": true
+      },
+      "waypoints": {
+        "enabled": true
+      },
+      "fps": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top left",
+          "position": {
+            "x": 0.012,
+            "y": 0.022
+          }
+        }
+      },
+      "clock": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top right",
+          "position": {
+            "x": 0.988,
+            "y": 0.022
+          }
+        }
+      },
+      "playtime": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Top right",
+          "position": {
+            "x": 0.988,
+            "y": 0.062
+          }
+        }
+      },
+      "coordinates": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.978
+          }
+        }
+      },
+      "direction": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.938
+          }
+        }
+      },
+      "speed": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom left",
+          "position": {
+            "x": 0.012,
+            "y": 0.898
+          }
+        }
+      },
+      "armour": {
+        "enabled": true,
+        "settings": {
+          "anchor": "Bottom right",
+          "position": {
+            "x": 0.988,
+            "y": 0.978
+          }
+        }
+      }
+    }
+  }
+}

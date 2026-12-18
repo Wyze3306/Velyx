@@ -45,7 +45,7 @@ long long nowMs() {
     return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
 
-std::filesystem::path rosterDirectory() { return Paths::cache() / "presence"; }
+std::filesystem::path rosterDirectory() { return Paths::shared() / "cache" / "presence"; }
 
 std::filesystem::path rosterFile() {
     return rosterDirectory() / std::format("{}.json", GetCurrentProcessId());

@@ -76,10 +76,9 @@ private:
     ProfileManager() = default;
 
     void createStarterProfiles();
-    void fillEmptyStarterProfiles();
-    void dropShippedServerProfiles();
     [[nodiscard]] nlohmann::json serializeCurrent() const;
-    void applyDocument(const nlohmann::json& document);
+    bool applyDocument(const nlohmann::json& document);
+    std::string defaults_;
     [[nodiscard]] std::filesystem::path fileFor(const std::string& name) const;
     [[nodiscard]] Profile* findMutable(const std::string& name);
     [[nodiscard]] std::string uniqueName(const std::string& wanted) const;

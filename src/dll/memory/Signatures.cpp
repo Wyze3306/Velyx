@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <fstream>
@@ -198,11 +199,22 @@ void readSection(const nlohmann::json& document,
 bool Signatures::loadPatterns() {
     const std::string key = gameVersionKey();
 
-    const std::vector<std::filesystem::path> candidates{
+    std::vector<std::filesystem::path> candidates{
         moduleDirectory() / "assets" / "signatures" / (key + ".json"),
         Paths::assets() / "signatures" / (key + ".json"),
         Paths::config() / "signatures.json",
     };
+    // Only fall back to the original release data on its four documented
+    // file versions. Never merge an older pack into a custom one.
+    const std::string& build = gameVersion();
+    if ((build == "1.26.44.3" || build == "1.26.45.1" || build == "1.26.50.27" ||
+         build == "1.26.51.1") &&
+        std::ranges::none_of(candidates, [](const auto& file) {
+            std::error_code ec;
+            return std::filesystem::is_regular_file(file, ec);
+        })) {
+        candidates.push_back(Paths::assets() / "compat" / "1.26.json");
+    }
 
     bool loadedAny = false;
 

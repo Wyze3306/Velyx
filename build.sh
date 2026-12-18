@@ -25,12 +25,18 @@ if ! command -v x86_64-w64-mingw32-g++ >/dev/null; then
     exit 1
 fi
 
+if ! command -v cargo >/dev/null; then
+    echo "Install Rust stable, then run rustup target add x86_64-pc-windows-gnu" >&2
+    exit 1
+fi
+
 cmake -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+    -DVELYX_PACK_126="${VELYX_PACK_126:-ON}" \
     -DVELYX_CONSOLE="$CONSOLE"
 
-cmake --build "$BUILD_DIR" -j"$(nproc)"
+cmake --build "$BUILD_DIR" -j"${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc)}"
 
 echo
 echo "  $BUILD_DIR/bin/Velyx.exe   everything, in one file"

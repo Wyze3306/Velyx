@@ -44,3 +44,15 @@ if (NOT MSVC)
     target_link_options(Velyx PRIVATE -static -static-libgcc -static-libstdc++
             -Wl,--exclude-all-symbols)
 endif ()
+
+target_link_libraries(Velyx PRIVATE velyx_client_core)
+
+option(VELYX_TESTS "Build standalone module tests without starting Minecraft" OFF)
+if (VELYX_TESTS)
+    add_executable(velyx_modules_test
+        "${CMAKE_SOURCE_DIR}/tests/modules.cpp" $<TARGET_OBJECTS:Velyx>)
+    target_link_libraries(velyx_modules_test PRIVATE $<TARGET_PROPERTY:Velyx,LINK_LIBRARIES>)
+    if (NOT MSVC)
+        target_link_options(velyx_modules_test PRIVATE -static)
+    endif ()
+endif ()
