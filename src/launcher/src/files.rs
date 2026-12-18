@@ -37,6 +37,26 @@ pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     Ok(meta)
 }
 
+// Bound peak memory across concurrent installs. Check every byte even for
+// same-length updates and detect an append during comparison.
+#[cfg(any(bundled, test))]
+pub fn same_contents(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
+    use std::io::Read;
+    let mut input = fs::File::open(path)?;
+    if input.metadata()?.len() != expected.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = [0; 64 * 1024];
+    for block in expected.chunks(buffer.len()) {
+        let data = &mut buffer[..block.len()];
+        input.read_exact(data)?;
+        if data != block {
+            return Ok(false);
+        }
+    }
+    Ok(input.read(&mut buffer[..1])? == 0)
+}
+
 pub fn managed(path: &Path) -> Result<()> {
     for p in [path.parent().context("Dossier parent absent")?, path] {
         if p.try_exists()? {
@@ -338,6 +358,21 @@ pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_asset_checks_include_final_bytes_and_length() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("local.dat");
+        let mut bytes = vec![42u8; 3 * 65536 + 15];
+        fs::write(&path, &bytes)?;
+        assert!(same_contents(&path, &bytes)?);
+        assert!(!same_contents(&path, &bytes[1..])?);
+        *bytes.last_mut().unwrap() = 1;
+        assert!(!same_contents(&path, &bytes)?);
+        fs::write(&path, [])?;
+        assert!(same_contents(&path, &[])?);
+        Ok(())
+    }
+
     fn fixture(dir: &Path, executable: &str) -> Source {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(GAME), "fixture").unwrap();

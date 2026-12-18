@@ -801,25 +801,49 @@ impl Launcher {
         let advanced = self.library.advanced;
         let empty = self.sources.is_empty();
         let mut manual = |ui: &mut Ui| {
-            ui.horizontal(|ui| {
-                ui.add(
+            let mut selected = None;
+            ui.horizontal_wrapped(|ui| {
+                #[cfg(windows)]
+                if ui
+                    .button("Parcourir…")
+                    .on_hover_text("Choisir Minecraft.Windows.exe")
+                    .clicked()
+                {
+                    match platform::choose_file(false) {
+                        Ok(Some(exe)) => selected = exe.parent().map(PathBuf::from),
+                        Ok(None) => {}
+                        Err(e) => self.set_status(Err(e)),
+                    }
+                }
+                let response = ui.add(
                     TextEdit::singleline(&mut self.manual)
-                        .desired_width((ui.available_width() - 190.).max(96.))
-                        .hint_text(r"C:\XboxGames\Minecraft for Windows\Content"),
+                        .desired_width((ui.available_width() - 112.).max(96.))
+                        .hint_text("Ou colle le chemin du dossier"),
                 );
-                if ui.button("Utiliser ce dossier").clicked() {
-                    let path = PathBuf::from(self.manual.trim().trim_matches('"'));
-                    let result = (|| {
-                        ensure!(path.is_absolute(), "Saisis le chemin complet du dossier.");
-                        let source = files::inspect(&path)?;
-                        self.source = self.sources.len();
-                        self.sources.push(source);
-                        self.manual.clear();
-                        Ok("Version locale détectée.".into())
-                    })();
-                    self.set_status(result);
+                if ui
+                    .add_enabled(!self.manual.trim().is_empty(), Button::new("Utiliser"))
+                    .clicked()
+                    || (response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+                {
+                    selected = Some(PathBuf::from(self.manual.trim().trim_matches('"')));
                 }
             });
+            if let Some(path) = selected {
+                let result = (|| {
+                    ensure!(path.is_absolute(), "Saisis le chemin complet du dossier.");
+                    let source = files::inspect(&path)?;
+                    if let Some(index) = self.sources.iter().position(|s| s.path == source.path) {
+                        self.source = index;
+                        self.sources[index] = source;
+                    } else {
+                        self.source = self.sources.len();
+                        self.sources.push(source);
+                    }
+                    self.manual.clear();
+                    Ok("Version locale détectée.".into())
+                })();
+                self.set_status(result);
+            }
         };
         if advanced || empty {
             manual(ui);

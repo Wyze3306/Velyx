@@ -27,7 +27,11 @@ fn source(reader: impl Read) -> Result<String> {
 
 // Read only the virtual shader directory. No files are extracted or compiled
 // by the driver. Includes are limited to sibling files in this archive.
-fn archive(data: Vec<u8>) -> Result<Vec<(String, String)>> {
+fn archive(data: impl AsRef<[u8]>) -> Result<Vec<(String, String)>> {
+    read_passes(data.as_ref(), false)
+}
+
+fn read_passes(data: &[u8], final_only: bool) -> Result<Vec<(String, String)>> {
     use std::collections::BTreeMap;
     ensure!(
         data.len() <= ZIP_LIMIT as usize,
@@ -62,6 +66,14 @@ fn archive(data: Vec<u8>) -> Result<Vec<(String, String)>> {
             "Fichier en double dans le pack."
         );
         let (dir, base) = name.rsplit_once('/').unwrap_or(("", name.as_str()));
+        // Partial import is an explicit user choice. Never use a dimension
+        // override or a second archive root as the default final fragment.
+        if final_only
+            && (base != "final.fsh"
+                || !(dir.is_empty() || dir == "shaders" || dir.ends_with("/shaders")))
+        {
+            continue;
+        }
         if base == "shaders.properties" {
             let config = source(zip.by_index(n)?)?;
             ensure!(
@@ -240,7 +252,26 @@ fn bake(name: &str, stages: &[(String, String)]) -> Result<JavaShader> {
     Ok(shader)
 }
 
-fn import(path: &Path) -> Result<JavaShader> {
+enum Import {
+    Complete(JavaShader),
+    FinalOnly(JavaShader, anyhow::Error),
+}
+
+fn inspect_pack(name: &str, data: &[u8]) -> Result<Import> {
+    match archive(data).and_then(|stages| bake(name, &stages)) {
+        Ok(shader) => Ok(Import::Complete(shader)),
+        Err(reason) => {
+            let partial = read_passes(data, true)
+                .and_then(|stages| bake(&format!("Final · {name}"), &stages));
+            match partial {
+                Ok(shader) => Ok(Import::FinalOnly(shader, reason)),
+                Err(_) => Err(reason),
+            }
+        }
+    }
+}
+
+fn import(path: &Path) -> Result<Import> {
     let meta = files::regular(path)?;
     ensure!(
         meta.is_file(),
@@ -261,50 +292,23 @@ fn import(path: &Path) -> Result<JavaShader> {
             );
             let mut data = Vec::new();
             file.take(ZIP_LIMIT + 1).read_to_end(&mut data)?;
-            bake(name, &archive(data)?)
+            inspect_pack(name, &data)
         }
-        "fsh" | "glsl" => parse(name, &source(file)?),
+        "fsh" | "glsl" => parse(name, &source(file)?).map(Import::Complete),
         _ => bail!("Choisis un fichier .fsh, .glsl ou .zip."),
     }
 }
 
 #[cfg(windows)]
 fn choose() -> Result<Option<PathBuf>> {
-    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
-    use windows_sys::Win32::UI::Controls::Dialogs::*;
-    let mut buf = vec![0u16; 32768];
-    let filters: Vec<u16> = "Shader Java (*.fsh, *.glsl, *.zip)\0*.fsh;*.glsl;*.zip\0\0"
-        .encode_utf16()
-        .collect();
-    let mut dialog = OPENFILENAMEW {
-        lStructSize: size_of::<OPENFILENAMEW>() as u32,
-        lpstrFile: buf.as_mut_ptr(),
-        nMaxFile: buf.len() as u32,
-        lpstrFilter: filters.as_ptr(),
-        lpstrTitle: windows_sys::w!("Choisir un shader Java"),
-        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST,
-        ..Default::default()
-    };
-    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
-        let code = unsafe { CommDlgExtendedError() };
-        ensure!(
-            code == 0,
-            "Impossible d’ouvrir le sélecteur Windows ({code})."
-        );
-        return Ok(None);
-    }
-    let size = buf
-        .iter()
-        .position(|&x| x == 0)
-        .context("Chemin trop long")?;
-    Ok(Some(OsString::from_wide(&buf[..size]).into()))
+    crate::platform::choose_file(true)
 }
 #[cfg(not(windows))]
 fn choose() -> Result<Option<PathBuf>> {
     bail!("Sélecteur disponible sous Windows. Tu peux aussi déposer un fichier dans Modules.")
 }
 
-pub fn apply(doc: &mut Value, shader: Option<JavaShader>) -> Result<String> {
+fn apply(doc: &mut Value, shader: Option<&JavaShader>) -> Result<String> {
     let mut next = doc.clone();
     if let Some(shader) = shader {
         let encoded = serde_json::to_string(&shader)?;
@@ -331,8 +335,9 @@ pub fn apply(doc: &mut Value, shader: Option<JavaShader>) -> Result<String> {
 
 #[derive(Default)]
 pub struct Picker {
-    pending: Option<std::sync::mpsc::Receiver<Result<JavaShader>>>,
-    cached: Option<JavaShader>,
+    pending: Option<std::sync::mpsc::Receiver<Result<Import>>>,
+    proposed: Option<JavaShader>,
+    decoded: Option<(String, JavaShader)>,
     images: Option<(egui::TextureHandle, egui::TextureHandle)>,
     dark: bool,
 }
@@ -351,11 +356,12 @@ impl Picker {
             .spawn(move || {
                 let result = match file {
                     Some(path) => import(&path),
-                    None => aurore(),
+                    None => aurore().map(Import::Complete),
                 };
                 let _ = tx.send(result);
                 ctx.request_repaint();
             })?;
+        self.proposed = None;
         self.pending = Some(rx);
         Ok("Préparation des couleurs…".into())
     }
@@ -368,12 +374,18 @@ impl Picker {
             Err(TryRecvError::Disconnected) => Err(anyhow::anyhow!("Import interrompu.")),
         };
         self.pending = None;
-        Some(result.and_then(|s| apply(doc, Some(s))))
+        Some(result.and_then(|item| match item{
+            Import::Complete(shader)=>apply(doc,Some(&shader)),
+            Import::FinalOnly(shader, reason)=>{
+                self.proposed=Some(shader);
+                Err(reason.context("Pack incomplet. Dans Shaders Java, tu peux choisir les couleurs finales seules."))
+            }
+        }))
     }
 
     fn preview(&mut self, ui: &mut Ui, shader: &JavaShader) {
         let dark = ui.visuals().dark_mode;
-        if self.cached.as_ref() != Some(shader) || dark != self.dark {
+        if self.images.is_none() || dark != self.dark {
             let scene = panorama_pixels(dark);
             let mut original = egui::ColorImage::new([110, 44], Color32::BLACK);
             for y in 0..44 {
@@ -382,8 +394,9 @@ impl Picker {
                 }
             }
             let mut image = original.clone();
+            let sample = shader.preview_sampler();
             for pixel in &mut image.pixels {
-                let [r, g, b] = shader.preview([pixel.r(), pixel.g(), pixel.b()]);
+                let [r, g, b] = sample([pixel.r(), pixel.g(), pixel.b()]);
                 *pixel = Color32::from_rgb(r, g, b);
             }
             let tex = |name: &str, image| {
@@ -391,7 +404,6 @@ impl Picker {
                     .load_texture(name, image, egui::TextureOptions::NEAREST)
             };
             self.images = Some((tex("original", original), tex("preview", image)));
-            self.cached = Some(shader.clone());
             self.dark = dark;
         }
         if let Some((before, after)) = &self.images {
@@ -425,9 +437,29 @@ impl Picker {
             ui.set_width(384.);
             ui.spacing_mut().item_spacing=egui::vec2(8.,8.);
             ui.spacing_mut().interact_size.y=34.;
+            if let Some(shader)=&self.proposed {
+                ui.strong(&shader.name);
+                ui.label(dim(ui,"Le pack entier est incompatible. Tu peux reprendre les couleurs de final.fsh sans les autres effets."));
+                ui.horizontal(|ui|{
+                    if ui.button("Couleurs finales seules").clicked(){
+                        result=Some(apply(doc,self.proposed.take().as_ref()));
+                    }
+                    if ui.button("Annuler").clicked(){
+                        self.proposed=None;
+                        result=Some(Ok("Profil inchangé.".into()));
+                    }
+                });
+                ui.separator();
+            }
             let row=&doc["modules"]["screen_filters"];
             let encoded=row["settings"]["javaShader"].as_str().unwrap_or_default();
-            if let Some(mut shader)=JavaShader::from_json(encoded) {
+            // The profile can change outside this menu. Compare the stored
+            // string before decoding a new 29 KiB table or generating textures.
+            let decoded = self.decoded.take().filter(|(src, _)| src == encoded).or_else(|| {
+                self.images = None;
+                JavaShader::from_json(encoded).map(|shader| (encoded.to_owned(), shader))
+            });
+            if let Some((source, mut shader)) = decoded {
                 ui.horizontal(|ui|{
                     ui.strong(&shader.name);
                     let details=if shader.passes>1 {format!("{} passes regroupées",shader.passes)}
@@ -437,8 +469,21 @@ impl Picker {
                 if row["enabled"]!=true{ui.label("Le module Filtres d’écran est désactivé.");}
                 ui.spacing_mut().slider_width=192.;
                 let changed=ui.add(egui::Slider::new(&mut shader.intensity,0..=100).suffix(" %").text("Intensité")).changed();
-                self.preview(ui,&shader);
-                if changed { result=Some(apply(doc,Some(shader))); }
+                let mut source = source;
+                if changed {
+                    let update = apply(doc, Some(&shader));
+                    if update.is_ok() {
+                        source = doc["modules"]["screen_filters"]["settings"]["javaShader"]
+                            .as_str().unwrap_or_default().to_owned();
+                    } else {
+                        result = Some(update);
+                        return;
+                    }
+                    result = Some(update);
+                    self.images = None;
+                }
+                self.preview(ui, &shader);
+                self.decoded = Some((source, shader));
             } else {
                 ui.strong("Couleurs du jeu");
                 ui.label(dim(ui,"Essaie un filtre ou importe ton pack Java. Tu pourras régler l’intensité avant d’enregistrer."));
@@ -446,7 +491,8 @@ impl Picker {
             ui.separator();
             ui.horizontal_wrapped(|ui|{
                 if ui.button("Soleil").on_hover_text("Teintes chaudes").clicked(){
-                    result=Some(parse("Soleil",SOLEIL).and_then(|s|apply(doc,Some(s))));
+                    self.proposed=None;
+                    result=Some(parse("Soleil",SOLEIL).and_then(|s|apply(doc,Some(&s))));
                 }
                 if ui.button("Aurore").on_hover_text("Ombres bleutées et lumière pêche").clicked(){
                     result=Some(self.start(ui,None));
@@ -500,11 +546,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Soleil.zip");
         std::fs::write(&path, &bytes)?;
-        let effect = import(&path)?;
+        let Import::Complete(effect) = import(&path)? else {
+            panic!("incomplete Soleil")
+        };
         assert_eq!(effect, parse("Soleil", SOLEIL)?);
         assert!(effect.matrix[0] > effect.matrix[10]);
         let mut doc = json!({"modules":{"screen_filters":{"settings":{"nightShift":0.1}}}});
-        apply(&mut doc, Some(effect.clone()))?;
+        apply(&mut doc, Some(&effect))?;
         let filters = &doc["modules"]["screen_filters"];
         assert_eq!(filters["enabled"], true);
         assert_eq!(
@@ -554,14 +602,16 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("Aurore.zip");
         std::fs::write(&path, &bytes)?;
-        let shader = import(&path)?;
+        let Import::Complete(shader) = import(&path)? else {
+            panic!("incomplete Aurore")
+        };
         assert_eq!(shader, aurore()?);
         assert_eq!(shader.passes, 2);
         assert_eq!(shader.lut.len(), POINTS * 6);
         assert_eq!(shader.preview([0, 0, 0]), [3, 2, 6]);
         assert_eq!(shader.preview([255, 255, 255]), [255, 244, 234]);
         let mut doc = json!({"modules":{}});
-        apply(&mut doc, Some(shader.clone()))?;
+        apply(&mut doc, Some(&shader))?;
         let value = doc["modules"]["screen_filters"]["settings"]["javaShader"]
             .as_str()
             .unwrap();
@@ -595,6 +645,31 @@ mod tests {
             .is_err()
         );
         assert!(bake("Test", &vec![("stage".into(), second.into()); 9]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn complex_packs_require_confirmation_and_leave_the_profile_intact() -> Result<()> {
+        let data = pack(&[
+            ("shaders/gbuffers_terrain.fsh", "unsupported"),
+            ("shaders/shadow.fsh", "unsupported"),
+        ])?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(inspect_pack("Skies", &data)).unwrap();
+        let mut picker = Picker {
+            pending: Some(rx),
+            ..Default::default()
+        };
+        let mut doc = json!({"modules":{"fps":{"enabled":true}}});
+        let before = doc.clone();
+        assert!(picker.poll(&mut doc).unwrap().is_err());
+        assert_eq!(doc, before);
+        let shader = picker.proposed.take().unwrap();
+        assert_eq!(shader.name, "Final · Skies");
+        apply(&mut doc, Some(&shader))?;
+        assert_eq!(doc["modules"]["screen_filters"]["enabled"], true);
+        assert!(inspect_pack("Skies", &pack(&[("more/shaders/final.fsh", SOLEIL)])?).is_err());
+        assert!(inspect_pack("Skies", &pack(&[("../outside", "")])?).is_err());
         Ok(())
     }
 }

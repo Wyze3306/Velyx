@@ -2,18 +2,22 @@
 
 Velyx utilise une installation de Minecraft Bedrock pour Windows x64 à laquelle tu as déjà accès. Sauvegarde tes mondes avant un changement de version. Pour le premier essai, utilise un monde de test.
 
+[Voir les choix d’interface et les mesures de performance](EXPERIENCE.md)
+
 ## Lancer ta première partie
 
 1. Télécharge [Velyx.exe pour Windows x64](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe). Le client est inclus. Ouvre le lanceur et garde le mode **Simple**.
 2. Choisis **Aventure** pour te repérer dans le monde, **Duel** pour afficher le viseur, les touches et les clics, ou **Minimal** pour garder seulement le compteur de FPS à l’écran.
 3. Choisis **Fluidité** pour jouer sur une fenêtre, **Plusieurs fenêtres** pour limiter les parties en arrière-plan ou **Autonomie** pour économiser la batterie. Les plafonds de FPS sont détaillés [plus bas](#choisir-tes-réglages).
-4. Clique sur **Créer ma première instance**. Vérifie la version détectée puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête. Laisse **Charger Velyx en jeu** activé pour utiliser ton profil.
+4. Clique sur **Continuer**. Tu peux revenir à l’étape précédente avec **Modifier mon profil**. Vérifie la version détectée puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête. Laisse **Charger Velyx en jeu** activé pour utiliser ton profil.
 
 ![Les deux questions du premier lancement](images/welcome.png)
 
 Tu peux choisir **Passer** et créer une instance depuis **Instances**. Pour refaire tes choix, ouvre **Paramètres → Choisir mon profil**. Les prochaines instances en profiteront. Pour une instance existante, ferme la partie, ouvre **Gérer → Utiliser mon profil** puis clique sur **Enregistrer**. Si tu as personnalisé un profil du même nom, Velyx en crée un autre.
 
-Si Velyx ne trouve pas le jeu, colle le chemin du dossier qui contient `Minecraft.Windows.exe` puis clique sur **Utiliser ce dossier**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
+Au clavier, utilise **Tab** pour changer de groupe, les **flèches** pour sélectionner une carte et **Entrée** pour valider le bouton actif.
+
+Si Velyx ne trouve pas le jeu, choisis **Parcourir…** et sélectionne `Minecraft.Windows.exe`. Tu peux aussi coller le chemin du dossier contenant cet exécutable et cliquer sur **Utiliser**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
 
 Le mode **Simple** et le **Mode sombre** se règlent en bas à gauche. Velyx retient tes préférences. Au premier lancement du client en mode Simple, un seul écran rappelle les raccourcis. Clique sur **Jouer** ou sur **Ouvrir le menu**.
 
@@ -54,11 +58,11 @@ Ferme l’instance à modifier puis ouvre **Modules**. En mode Simple, choisis l
 
 | Préréglage | Fenêtre active | Autres fenêtres | Menus |
 | --- | ---: | ---: | ---: |
-| Équilibré | 120 FPS | 30 FPS | 60 FPS |
-| Multi-instance | 90 FPS | 10 FPS | 30 FPS |
-| Portable | 60 FPS | 15 FPS | 30 FPS |
+| Fluidité | 120 FPS | 30 FPS | 60 FPS |
+| Plusieurs fenêtres | 90 FPS | 10 FPS | 30 FPS |
+| Autonomie | 60 FPS | 15 FPS | 30 FPS |
 
-Ce sont des plafonds. Le mode Portable ajoute un plafond de 40 FPS sur batterie. Le client allège les effets du menu lorsque la fréquence baisse. Le préréglage s’applique au profil de démarrage de l’instance choisie. Pour jouer à plusieurs, applique **Multi-instance** à chaque profil concerné. Un profil de serveur peut ensuite prendre le relais.
+Ce sont des plafonds. Le mode Autonomie ajoute un plafond de 40 FPS sur batterie. Le client allège les effets du menu lorsque la fréquence baisse. Le préréglage s’applique au profil de démarrage de l’instance choisie. Pour jouer à plusieurs, applique **Plusieurs fenêtres** à chaque profil concerné. Un profil de serveur peut ensuite prendre le relais.
 
 ![Préréglages et interrupteurs du mode Simple](images/simple.png)
 
@@ -72,15 +76,23 @@ Dans **Modules → Animations Java**, clique sur **Importer le pack**, ou ouvre 
 
 ## Shaders Java
 
-1. Ferme la partie et sélectionne ton instance dans **Modules**. Clique sur **Shaders Java → Essayer Soleil** pour essayer le filtre chaud inclus.
-2. Ajuste **Intensité** en t’aidant de la palette. Clique en dehors du menu, puis sur **Enregistrer**. Relance le jeu avec le client Velyx activé.
-3. Pour revenir aux couleurs précédentes, choisis **Shaders Java → Retirer**, puis **Enregistrer**.
+1. Ferme la partie et sélectionne ton instance dans **Modules → Shaders Java**. Choisis **Soleil** pour des couleurs chaudes, ou **Aurore** pour des ombres bleutées et des tons pêche.
+2. Compare les deux paysages et ajuste **Intensité**. L’aperçu utilise une image d’exemple. Clique en dehors du menu, puis sur **Enregistrer**.
+3. Relance le jeu avec le client Velyx activé. Pour annuler, reviens dans **Shaders Java → Retirer**, puis **Enregistrer**.
 
-![Réglage de l’intensité du filtre Soleil](images/shaders.png)
+![Comparaison des couleurs avant et après le filtre Aurore](images/shaders.png)
 
-Pour ton propre shader, utilise **Importer…** ou dépose un fichier sur la page **Modules**. Velyx accepte un fragment UTF-8 `.fsh` ou `.glsl` de 64 Kio maximum, ou un ZIP de 8 Mio maximum avec une seule passe `shaders/final.fsh`. [Le code de Soleil](../packs/soleil/shaders/final.fsh) montre un exemple compatible.
+### Importer ton propre pack
 
-Velyx traduit les transformations simples de couleur comme la teinte, le contraste et la saturation. Le profil conserve les coefficients et l’intensité. Le code importé n’est jamais exécuté. Les packs Iris ou OptiFine complets, les ombres, les reflets, l’éclairage dynamique et les effets qui lisent la profondeur ne sont pas pris en charge.
+Clique sur **Importer…** ou dépose un fichier sur la page **Modules**. Tu peux charger un fragment UTF-8 `.fsh` ou `.glsl` de 64 Kio maximum, ou un ZIP de 8 Mio maximum contenant au plus 256 entrées. Velyx traite jusqu’à huit passes de couleur, dans l’ordre `composite.fsh`, `composite1.fsh` à `composite99.fsh` puis `final.fsh`. Les fichiers peuvent se trouver à la racine du ZIP ou dans un même dossier `shaders`. Les inclusions simples de fichiers `.glsl` restent dans le pack, sans inclusion imbriquée.
+
+Si d’autres effets sont incompatibles mais que la passe finale fonctionne seule, Velyx te propose **Couleurs finales seules**. Elle prend alors les couleurs de Bedrock comme entrée. L’image peut différer du pack Java d’origine. Ton profil reste intact tant que tu ne confirmes pas ce choix et que tu n’enregistres pas.
+
+### Effets compatibles
+
+- [Soleil](../packs/soleil/shaders/final.fsh) montre une correction simple. [Aurore](../packs/aurore/shaders) combine une courbe de contraste, un réglage gamma et un mélange de couleurs.
+- Les effets lisent la couleur du pixel courant. Les calculs complexes sont échantillonnés sur une grille de 17 × 17 × 17 couleurs. Les transitions très abruptes peuvent s’adoucir. Le client réutilise la table en jeu. Sur un appareil sans prise en charge des tables 3D Direct2D, les filtres à matrice restent disponibles.
+- Les packs Iris ou OptiFine complets ne peuvent pas être exécutés tels quels. L’éclairage dynamique, les ombres portées, l’eau, les reflets, le flou, les effets animés et la profondeur demandent des données supplémentaires du moteur. Le code importé n’est jamais envoyé au pilote graphique.
 
 ## Vérifier les modules dans le jeu
 
@@ -96,7 +108,7 @@ Le bouton **Profil** permet de dupliquer le profil affiché et de choisir les se
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
-Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.3.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
+Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.4.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
 
 ## Si tu utilises Patcher
 

@@ -276,7 +276,11 @@ public:
             shaderMode_ = velyx_shader_load(encoded.data(), encoded.size(), shader_.data(),
                                             cube_.data());
             ++revision_;
+            dirty_ = true;
         };
+        for (const char* id : {"nightShift", "saturation", "contrast", "colourBlind"}) {
+            settings.find(id)->onChange = [this] { dirty_ = true; };
+        }
 
         on(&ScreenFilters::onRender, EventPriority::First);
         addKeywords({"filter", "night", "saturation", "contrast", "colour blind", "gamma"});
@@ -288,18 +292,33 @@ private:
     std::uint64_t revision_ = 0;
     std::uint8_t shaderMode_ = 0;
 
-    void onRender(ColourPassEvent& event) {
-        if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
+    ColorMatrix combined_ = kIdentityMatrix;
+    bool dirty_ = true;
+    bool applyMatrix_ = false;
+
+    // Several settings can change together when switching profiles. Compose
+    // them lazily on the next visible frame and keep the result until edited.
+    void updateMatrix() {
         const auto grade = utility::velyx_screen_grade(
             settings.value<float>("nightShift", 0.f), settings.value<float>("saturation", 1.f),
             settings.value<float>("contrast", 1.f),
             settings.value<std::string>("colourBlind", "None").c_str());
-        if (shaderMode_ == 1) event.append(shader_.data());
+        ColourPassEvent pass;
+        if (shaderMode_ == 1) pass.append(shader_.data());
+        if (grade.active) pass.append(grade.matrix);
+        combined_ = pass.matrix;
+        applyMatrix_ = combined_ != kIdentityMatrix;
+        dirty_ = false;
+    }
+
+    void onRender(ColourPassEvent& event) {
+        if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
+        if (dirty_) updateMatrix();
+        if (applyMatrix_) event.append(combined_.data());
         if (shaderMode_ == 2) {
             event.lut = cube_.data();
             event.revision = revision_;
         }
-        if (grade.active) event.append(grade.matrix);
     }
 };
 

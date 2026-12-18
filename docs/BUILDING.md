@@ -4,7 +4,7 @@ Use stable Rust with Cargo, CMake 3.24 or newer, and a Windows x64 C++23 toolcha
 
 ## Linux to Windows
 
-Install Rust through rustup. Use a recent MinGW-w64 distribution with the POSIX threading model and C++23 support.
+Install Rust through rustup. Use MinGW-w64 12 or later with POSIX threads, C++23 support and the Direct2D 1.3 headers. Older SDKs build the matrix path only.
 
 ```bash
 sudo apt install mingw-w64 cmake ninja-build
@@ -44,17 +44,24 @@ On Windows, run the following after building with `VELYX_TESTS=ON`.
 python tools/package_release.py build/bin/Release build dist
 ```
 
-The script compiles the game fixture, runs the Windows tests including the process benchmark, exports both packs and checks the native registry. Set `VELYX_EXPORT_JAVA_PACK` and `VELYX_EXPORT_SHADER` to file paths to export the samples when running Cargo tests separately. The packager needs an empty destination. It checks both PE headers, matches the embedded client to the DLL, verifies each pack against its source, and writes license notices and SHA-256 sums.
+The script compiles the game fixture, runs the Windows tests including the process benchmark, exports the three packs, checks the native registry and runs a Direct2D pixel test on the WARP software device. The latter prints a skip reason on unsupported devices. Set `VELYX_EXPORT_JAVA_PACK`, `VELYX_EXPORT_SHADER` and `VELYX_EXPORT_AURORE` to file paths to export the samples when running Cargo tests separately. The packager needs an empty destination. It checks both PE headers, matches the embedded client to the DLL, verifies each pack against its source, and writes license notices and SHA-256 sums.
 
 The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. Two start together and a third goes through the secondary launcher protocol using the test user. The fixture checks rejected identities, concurrent process lifetimes and version-independent selection. No secondary logon or Xbox authentication occurs in CI. The resource pack test writes the standalone import next to the fixture when the export variable is set. The registry test loads real modules into a separate test process. It covers 64 module lifecycles, 24 HUD layouts, manual test reports, profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
 
-The Rust pacing suite uses a synthetic clock to cover focus switches, power limits, sleeping and missed deadlines. To compare process matching on synthetic paths for 4, 16 and 64 instances, run the following command.
+The Rust pacing suite uses a synthetic clock to cover focus switches, power limits, sleeping and missed deadlines. To compare process matching on synthetic paths for 4, 16, 64 and 256 instances, run the following command.
 
 ```bash
 cargo test --release -p velyx-launcher benchmark_process_matching -- --ignored --nocapture
 ```
 
 The benchmark covers path and package matching only. It excludes Windows process enumeration, launching, graphics and in-game FPS.
+
+To measure dispatch separately, build the benchmark twice with the same compiler options. Use the same source with each revision of the event bus. Compare medians on an idle machine. The benchmark checks callback counts, cancellation and pending registration.
+
+```bash
+g++ -O3 -std=c++23 -pthread -Isrc tests/event_bench.cpp -o /tmp/velyx-event-bench
+/tmp/velyx-event-bench
+```
 
 For interface development, `cargo run -p velyx-launcher` builds an unbundled launcher. On Linux set `VELYX_HOME` to a disposable directory. Windows client integration and UWP activation require the CMake build.
 

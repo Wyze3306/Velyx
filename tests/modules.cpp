@@ -139,16 +139,36 @@ void checkColourPass(ModuleManager& registry) {
     ColourPassEvent cached;
     events().emit(cached);
     require(cached.lut == cube.lut && cached.revision == cube.revision, "cube rebuilt mid-profile");
+    filters->settings.set("contrast", 1.5f);
+    ColourPassEvent contrast;
+    events().emit(contrast);
+    require(contrast.matrix[0] == 1.5f && contrast.matrix[16] == -0.25f &&
+            contrast.revision == cube.revision, "contrast edit did not reuse the cube");
+    filters->settings.load(nlohmann::json{{"contrast", 1.f}, {"saturation", 0.f}});
+    ColourPassEvent grey;
+    events().emit(grey);
+    require(grey.matrix[0] == grey.matrix[1] && grey.matrix[1] > 0.f &&
+            grey.revision == cube.revision, "profile changes did not refresh the colour matrix");
+    filters->settings.set("saturation", 1.f);
     table["intensity"] = 100;
     filters->settings.set("javaShader", table.dump());
     ColourPassEvent changed;
     events().emit(changed);
-    require(changed.lut && changed.lut[0] == 255 && changed.revision != cube.revision,
+    require(changed.lut && changed.lut[0] == 255 && changed.revision != cube.revision &&
+            changed.matrix == kIdentityMatrix,
             "cached intensity leaked");
     filters->settings.set("javaShader", std::string("malformed"));
     ColourPassEvent broken;
     events().emit(broken);
     require(!broken.lut && broken.matrix == kIdentityMatrix, "invalid shader retained");
+    filters->settings.set("nightShift", 0.6f);
+    ColourPassEvent warm;
+    events().emit(warm);
+    require(warm.matrix[10] < 1.f, "night filter edit did not reach renderer");
+    filters->settings.resetAll();
+    ColourPassEvent clean;
+    events().emit(clean);
+    require(clean.matrix == kIdentityMatrix && !clean.lut, "reset retained cached grade");
     filters->setEnabled(false);
     filters->load(before);
     bright->load(initial);

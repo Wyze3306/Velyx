@@ -253,21 +253,21 @@ struct Setup {
 }
 const SETUPS: [Setup; 3] = [
     Setup {
-        title: "Équilibré",
+        title: "Fluidité",
         active: 120,
         background: 30,
         menu: 60,
         battery: false,
     },
     Setup {
-        title: "Multi-instance",
+        title: "Plusieurs fenêtres",
         active: 90,
         background: 10,
         menu: 30,
         battery: false,
     },
     Setup {
-        title: "Portable",
+        title: "Autonomie",
         active: 60,
         background: 15,
         menu: 30,
@@ -425,7 +425,7 @@ impl Editor {
         egui::ScrollArea::vertical().id_salt("simple").show(ui, |ui| {
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Fluidité");
+                ui.heading("Performances");
                 ui.label(dim(ui, "Choisis tes limites de FPS. Les effets du menu s’adaptent quand le jeu ralentit."));
                 let row = &self.document["modules"]["frame_limiter"];
                 let current = &row["settings"];
@@ -663,8 +663,8 @@ impl Editor {
                     }
                 });
             ui.menu_button("Profil", |ui| {
-                ui.set_width(290.);
-                ui.strong("Fluidité");
+                ui.set_width(338.);
+                ui.strong("Performances");
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding.x = 6.;
                     for setup in SETUPS {

@@ -97,6 +97,27 @@ impl JavaShader {
                 byte(v)
             });
         }
+        Self::interpolate(rgb, |i| self.sample(i))
+    }
+
+    /// Decode the colour grid once per image instead of parsing eight
+    /// hexadecimal samples for every pixel while dragging the slider.
+    pub fn preview_sampler(&self) -> impl Fn([u8; 3]) -> [u8; 3] + '_ {
+        let table = if self.lut.is_empty() || self.intensity == 0 {
+            Vec::new()
+        } else {
+            (0..POINTS).map(|i| self.sample(i)).collect()
+        };
+        move |rgb| {
+            if table.is_empty() {
+                self.preview(rgb)
+            } else {
+                Self::interpolate(rgb, |i| table[i])
+            }
+        }
+    }
+
+    fn interpolate(rgb: [u8; 3], sample: impl Fn(usize) -> [u8; 3]) -> [u8; 3] {
         let p = rgb.map(|x| f32::from(x) * (EDGE - 1) as f32 / 255.);
         let mut result = [0.; 3];
         for corner in 0..8 {
@@ -111,7 +132,7 @@ impl JavaShader {
                 };
                 index += ((p[j] as usize + high).min(EDGE - 1)) * stride;
             }
-            for (v, c) in result.iter_mut().zip(self.sample(index)) {
+            for (v, c) in result.iter_mut().zip(sample(index)) {
                 *v += weight * f32::from(c);
             }
         }
@@ -175,6 +196,25 @@ mod tests {
         let doc = serde_json::to_string(s).unwrap();
         unsafe { velyx_shader_load(doc.as_ptr().cast(), doc.len(), out, cube) }
     }
+    #[test]
+    fn image_sampler_matches_individual_pixels() {
+        let mut shader = blue();
+        for nonlinear in [false, true] {
+            if nonlinear {
+                shader.matrix = IDENTITY;
+                shader.lut = "ff00800070af".repeat(POINTS / 2) + "f0f0f0";
+            }
+            for intensity in [0, 25, 100] {
+                shader.intensity = intensity;
+                let sample = shader.preview_sampler();
+                for a in 0..=255 {
+                    let rgb = [a, 255 - a, 213];
+                    assert_eq!(sample(rgb), shader.preview(rgb));
+                }
+            }
+        }
+    }
+
     #[test]
     fn disabled_and_broken_effects_never_reuse_the_previous_profile() {
         let mut shader = blue();

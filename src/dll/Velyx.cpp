@@ -310,6 +310,10 @@ void Velyx::presentFrame(IDXGISwapChain* swapChain) {
 
     modules().applyPendingToggles();
 
+    // Preserve frame pacing and state updates while avoiding all overlay
+    // drawing and colour copies for a minimised game. A visible background
+    // instance must still draw (including when another window has focus).
+    if (const HWND window = graphics.window(); window && IsIconic(window)) return;
     if (!graphics.beginFrame()) return;
 
     if (renderer_.begin(graphics.d2d(), screenSize_, delta_)) {

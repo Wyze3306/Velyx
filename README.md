@@ -19,7 +19,7 @@
 
 1. Install and sign in to a licensed copy of Minecraft Bedrock on Windows. Back up your worlds before changing game versions.
 2. Open **Velyx.exe**. The matching client is included. Pick a play style and a performance priority, or click **Passer** to skip.
-3. Choose **Créer ma première instance**, check the detected game folder, then **Créer l’instance → Jouer**. Leave **Charger Velyx en jeu** on to use your profile.
+3. Choose **Continuer**, check the detected game folder, then **Créer l’instance → Jouer**. Leave **Charger Velyx en jeu** on to use your profile.
 
 **Aventure** adds coordinates, a compass, a clock and waypoints. **Duel** shows your crosshair, clicks and keys. **Minimal** keeps the FPS counter. Each style works with all three frame limits.
 
@@ -29,7 +29,7 @@
 | Plusieurs fenêtres | 90 FPS | 10 FPS | 30 FPS |
 | Autonomie | 60 FPS | 15 FPS | 30 FPS |
 
-Autonomie also caps the game at 40 FPS on battery. Actual performance varies by hardware and world. Change your choices in **Paramètres → Choisir mon profil**. Existing instances keep their profiles until you choose **Gérer → Utiliser mon profil → Enregistrer**.
+Autonomie also caps the game at 40 FPS on battery. A minimised window skips Velyx overlay rendering while retaining the frame limiter. Actual performance varies by hardware and world. Change your choices in **Paramètres → Choisir mon profil**. Existing instances keep their profiles until you choose **Gérer → Utiliser mon profil → Enregistrer**.
 
 ## Make it yours
 
@@ -42,7 +42,13 @@ In game, press **Insert** for the menu, **Ctrl+K** to search and **F6** to arran
 ### Java animations and colours
 
 - **Modules → Animations Java** imports [Java Motion](packs/velyx-java). Enable it in Minecraft’s global resources for first-person walking, hand and item animations. The optional click timer is visual.
-- **Modules → Shaders Java → Essayer Soleil** previews the bundled [warm colour filter](packs/soleil). Adjust the intensity and save. You can also drop a `.fsh`, `.glsl` or `.zip` file onto Modules. Velyx translates supported single-pass colour operations into a matrix applied before the HUD. Full Iris and OptiFine packs, depth effects, dynamic shadows, reflections and multipass rendering are unsupported.
+- **Modules → Shaders Java** previews [Soleil](packs/soleil) and [Aurore](packs/aurore) side by side with the original colours. Adjust the intensity and save. Drop a `.fsh`, `.glsl` or `.zip` onto Modules to try your own effect.
+
+![Comparison of original and Aurore colours](docs/images/shaders.png)
+
+Velyx can combine up to eight compatible Java colour passes, including curves, gamma and saturation. Simple effects use a matrix. More complex ones use a sampled 3D colour table on Windows 10 and 11. When a pack contains unsupported stages, you can import the final colour pass alone if it works independently.
+
+This covers a subset of Iris and OptiFine shader packs. Lighting, geometry, depth, time, shadows, reflections and neighbouring pixels are outside the colour importer’s scope. See the [supported inputs and limits](docs/DEMARRAGE.md#shaders-java).
 
 ## Play in several windows
 
@@ -64,7 +70,7 @@ Create one instance per session. Select the instances and click **Lancer la sél
 
 ## Development
 
-[Build and test](docs/BUILDING.md) · [Architecture](docs/ARCHITECTURE.md) · [Historical roadmap](docs/ROADMAP.md)
+[Build and test](docs/BUILDING.md) · [Interface and performance measurements (FR)](docs/EXPERIENCE.md) · [Architecture](docs/ARCHITECTURE.md) · [Historical roadmap](docs/ROADMAP.md)
 
 Rust powers the desktop UI, launch and profile logic, frame pacing, HUD calculations, animation, shader translation and client services. The in-game client still uses C++23 for native integration, DirectX rendering, input, and parts of its UI and modules.
 

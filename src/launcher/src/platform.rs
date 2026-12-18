@@ -135,6 +135,46 @@ fn game_executable(name: &[u16]) -> bool {
     }) && words.next() == Some(0)
 }
 
+#[cfg(windows)]
+pub fn choose_file(shader: bool) -> Result<Option<PathBuf>> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+    let mut buf = vec![0u16; 32768];
+    let (filters, title) = if shader {
+        (
+            windows_sys::w!("Shader Java (*.fsh, *.glsl, *.zip)\0*.fsh;*.glsl;*.zip\0"),
+            windows_sys::w!("Choisir un shader Java"),
+        )
+    } else {
+        (
+            windows_sys::w!("Minecraft Bedrock\0Minecraft.Windows.exe\0"),
+            windows_sys::w!("Sélectionner Minecraft.Windows.exe dans l’installation Bedrock"),
+        )
+    };
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32,
+        lpstrFile: buf.as_mut_ptr(),
+        nMaxFile: buf.len() as u32,
+        lpstrFilter: filters,
+        lpstrTitle: title,
+        Flags: OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST,
+        ..Default::default()
+    };
+    if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+        let code = unsafe { CommDlgExtendedError() };
+        ensure!(
+            code == 0,
+            "Impossible d’ouvrir le sélecteur Windows ({code})."
+        );
+        return Ok(None);
+    }
+    let size = buf
+        .iter()
+        .position(|&x| x == 0)
+        .context("Chemin trop long")?;
+    Ok(Some(OsString::from_wide(&buf[..size]).into()))
+}
+
 pub fn local_sources(root: &Path) -> Vec<files::Source> {
     let mut list = Vec::new();
     if let Ok(entries) = root.join("versions").read_dir() {
@@ -545,7 +585,7 @@ mod native {
         Ok(())
     }
     fn unpack(path: &Path, data: &[u8]) -> Result<()> {
-        if std::fs::read(path).is_ok_and(|bytes| bytes == data) {
+        if files::same_contents(path, data).unwrap_or(false) {
             return Ok(());
         }
         crate::model::write(path, data)
