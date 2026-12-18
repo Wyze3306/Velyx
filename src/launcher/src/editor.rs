@@ -1,5 +1,6 @@
 use crate::{
     files,
+    i18n::t,
     model::{Instance, read, write},
     platform,
     style::*,
@@ -50,37 +51,54 @@ static CATALOG: LazyLock<Vec<Module>> =
 static FR: LazyLock<HashMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(include_str!("../../../assets/lang/fr.json")).unwrap());
 fn tr(s: &str) -> &str {
-    FR.get(s).map(String::as_str).unwrap_or(s)
+    if crate::i18n::english() {
+        s
+    } else {
+        FR.get(s).map(String::as_str).unwrap_or(s)
+    }
 }
 
 impl Module {
     fn requirement(&self) -> Option<&str> {
         if self.unavailable {
-            return Some(
+            return Some(t(
+                "Unavailable in this version because player states are missing.",
                 "Indisponible sur cette version du client. Les états du joueur ne sont pas fournis.",
-            );
+            ));
         }
         match self.dependency.as_str() {
-            "the mouse hook" => Some("Nécessite la prise en charge de la souris en jeu."),
-            "the damage hook" => {
-                Some("Nécessite la détection des dégâts par le pack de compatibilité.")
-            }
-            "the attack hook" => {
-                Some("Nécessite la détection des attaques par le pack de compatibilité.")
-            }
-            "the FOV hook" => Some(
+            "the mouse hook" => Some(t(
+                "Requires in-game mouse support.",
+                "Nécessite la prise en charge de la souris en jeu.",
+            )),
+            "the damage hook" => Some(t(
+                "Requires a compatibility pack that detects damage.",
+                "Nécessite la détection des dégâts par le pack de compatibilité.",
+            )),
+            "the attack hook" => Some(t(
+                "Requires a compatibility pack that detects attacks.",
+                "Nécessite la détection des attaques par le pack de compatibilité.",
+            )),
+            "the FOV hook" => Some(t(
+                "Requires a compatibility pack that supports field of view changes.",
                 "Nécessite la prise en charge du champ de vision par le pack de compatibilité.",
-            ),
-            "the perspective hook" => {
-                Some("Nécessite la prise en charge de la caméra par le pack de compatibilité.")
-            }
-            "the player or Always on mode" => {
-                Some("Sans données du joueur, utilise le mode toujours actif.")
-            }
-            "" if self.needs_entities => Some("Nécessite les données des entités et du joueur."),
-            "" if self.needs_game => {
-                Some("Nécessite un pack de compatibilité et une partie en cours.")
-            }
+            )),
+            "the perspective hook" => Some(t(
+                "Requires a compatibility pack with camera support.",
+                "Nécessite la prise en charge de la caméra par le pack de compatibilité.",
+            )),
+            "the player or Always on mode" => Some(t(
+                "Choose Always on if player data is unavailable.",
+                "Sans données du joueur, utilise le mode toujours actif.",
+            )),
+            "" if self.needs_entities => Some(t(
+                "Requires entity and player data.",
+                "Nécessite les données des entités et du joueur.",
+            )),
+            "" if self.needs_game => Some(t(
+                "Requires a compatibility pack and an active game.",
+                "Nécessite un pack de compatibilité et une partie en cours.",
+            )),
             "" => None,
             other => Some(other),
         }
@@ -89,33 +107,45 @@ impl Module {
 
 fn key_name(code: i64) -> String {
     match code {
-        0 => "Aucune".into(),
-        1 => "Clic gauche".into(),
-        2 => "Clic droit".into(),
-        4 => "Clic milieu".into(),
-        5 | 6 => format!("Souris {}", code - 1),
-        8 => "Retour".into(),
+        0 => t("None", "Aucune").into(),
+        1 => t("Left click", "Clic gauche").into(),
+        2 => t("Right click", "Clic droit").into(),
+        4 => t("Middle click", "Clic milieu").into(),
+        5 | 6 => crate::trf!("Mouse {}", "Souris {}", code - 1),
+        8 => t("Backspace", "Retour").into(),
         9 => "Tab".into(),
-        13 => "Entrée".into(),
-        16 => "Maj".into(),
+        13 => t("Enter", "Entrée").into(),
+        16 => t("Shift", "Maj").into(),
         17 => "Ctrl".into(),
         18 => "Alt".into(),
-        20 => "Verr. maj".into(),
-        27 => "Échap".into(),
-        32 => "Espace".into(),
-        33 => "Page préc.".into(),
-        34 => "Page suiv.".into(),
-        35 => "Fin".into(),
-        36 => "Début".into(),
-        37..=40 => ["Gauche", "Haut", "Droite", "Bas"][(code - 37) as usize].into(),
-        45 => "Inser".into(),
-        46 => "Suppr".into(),
+        20 => t("Caps Lock", "Verr. maj").into(),
+        27 => t("Esc", "Échap").into(),
+        32 => t("Space", "Espace").into(),
+        33 => t("Page Up", "Page préc.").into(),
+        34 => t("Page Down", "Page suiv.").into(),
+        35 => t("End", "Fin").into(),
+        36 => t("Home", "Début").into(),
+        37..=40 => [
+            t("Left", "Gauche"),
+            t("Up", "Haut"),
+            t("Right", "Droite"),
+            t("Down", "Bas"),
+        ][(code - 37) as usize]
+            .into(),
+        45 => t("Insert", "Inser").into(),
+        46 => t("Delete", "Suppr").into(),
         48..=57 | 65..=90 => (code as u8 as char).to_string(),
-        96..=105 => format!("Pavé {}", code - 96),
+        96..=105 => crate::trf!("Numpad {}", "Pavé {}", code - 96),
         112..=135 => format!("F{}", code - 111),
-        160..=165 => {
-            ["Maj G", "Maj D", "Ctrl G", "Ctrl D", "Alt G", "Alt D"][(code - 160) as usize].into()
-        }
+        160..=165 => [
+            t("Left Shift", "Maj G"),
+            t("Right Shift", "Maj D"),
+            t("Left Ctrl", "Ctrl G"),
+            t("Right Ctrl", "Ctrl D"),
+            t("Left Alt", "Alt G"),
+            t("Right Alt", "Alt D"),
+        ][(code - 160) as usize]
+            .into(),
         _ => format!("VK {code}"),
     }
 }
@@ -140,12 +170,19 @@ fn bind(ui: &mut Ui, v: &mut Value) {
                 ui.selectable_value(&mut key, code, key_name(code));
             }
             ui.add(egui::DragValue::new(&mut key).range(0..=255).prefix("VK "))
-                .on_hover_text("Code de touche Windows personnalisé");
+                .on_hover_text(t(
+                    "Custom Windows virtual key code",
+                    "Code de touche Windows personnalisé",
+                ));
         });
     if key != before {
         v["key"] = json!(key);
     }
-    for (id, text) in [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Maj")] {
+    for (id, text) in [
+        ("ctrl", "Ctrl"),
+        ("alt", "Alt"),
+        ("shift", t("Shift", "Maj")),
+    ] {
         let mut state = v[id].as_bool().unwrap_or(false);
         if ui.checkbox(&mut state, text).changed() {
             v[id] = json!(state);
@@ -251,54 +288,81 @@ struct Setup {
     menu: u16,
     battery: bool,
 }
-const SETUPS: [Setup; 3] = [
-    Setup {
-        title: "Fluidité",
-        active: 120,
-        background: 30,
-        menu: 60,
-        battery: false,
-    },
-    Setup {
-        title: "Plusieurs fenêtres",
-        active: 90,
-        background: 10,
-        menu: 30,
-        battery: false,
-    },
-    Setup {
-        title: "Autonomie",
-        active: 60,
-        background: 15,
-        menu: 30,
-        battery: true,
-    },
-];
+fn setups() -> [Setup; 3] {
+    [
+        Setup {
+            title: t("Smooth", "Fluidité"),
+            active: 120,
+            background: 30,
+            menu: 60,
+            battery: false,
+        },
+        Setup {
+            title: t("Multi-window", "Plusieurs fenêtres"),
+            active: 90,
+            background: 10,
+            menu: 30,
+            battery: false,
+        },
+        Setup {
+            title: t("Battery saver", "Autonomie"),
+            active: 60,
+            background: 15,
+            menu: 30,
+            battery: true,
+        },
+    ]
+}
 
-const QUICK: [(&str, &str, &str); 6] = [
-    ("fps", "Compteur de FPS", "Affiche la fluidité du jeu."),
-    (
-        "crosshair",
-        "Viseur",
-        "Ajoute un repère au centre de l’écran.",
-    ),
-    (
-        "keystrokes",
-        "Touches",
-        "Montre les touches que tu utilises.",
-    ),
-    ("fullbright", "Clarté", "Éclaircit les zones sombres."),
-    (
-        "streamer_mode",
-        "Mode streamer",
-        "Masque les infos personnelles du HUD.",
-    ),
-    (
-        "accessibility",
-        "Lecture facile",
-        "Agrandit le texte du client.",
-    ),
-];
+fn quick() -> [(&'static str, &'static str, &'static str); 6] {
+    [
+        (
+            "fps",
+            t("FPS counter", "Compteur de FPS"),
+            t(
+                "See your frame rate as you play.",
+                "Affiche la fluidité du jeu.",
+            ),
+        ),
+        (
+            "crosshair",
+            t("Crosshair", "Viseur"),
+            t(
+                "Add a marker to the center of the screen.",
+                "Ajoute un repère au centre de l’écran.",
+            ),
+        ),
+        (
+            "keystrokes",
+            t("Keystrokes", "Touches"),
+            t(
+                "Show which keys you press.",
+                "Montre les touches que tu utilises.",
+            ),
+        ),
+        (
+            "fullbright",
+            t("Fullbright", "Clarté"),
+            t("Brighten dark areas.", "Éclaircit les zones sombres."),
+        ),
+        (
+            "streamer_mode",
+            t("Streamer mode", "Mode streamer"),
+            t(
+                "Hide personal details on the HUD.",
+                "Masque les infos personnelles du HUD.",
+            ),
+        ),
+        (
+            "accessibility",
+            t("Large text", "Lecture facile"),
+            t(
+                "Make text in the client easier to read.",
+                "Agrandit le texte du client.",
+            ),
+        ),
+    ]
+}
 
 pub(super) fn patch_module(
     doc: &mut Value,
@@ -309,16 +373,25 @@ pub(super) fn patch_module(
     let row = &mut doc["modules"][id];
     ensure!(
         row.is_object() || row.is_null(),
-        "Module {id} illisible. Ouvre le mode Avancé."
+        crate::trf!(
+            "Can’t read module {id}. Switch to Advanced mode.",
+            "Module {id} illisible. Ouvre le mode Avancé."
+        )
     );
     ensure!(
         row["keybind"]["mode"].as_i64().unwrap_or_default() == 0,
-        "Le module {id} utilise un raccourci temporaire. Choisis « Basculer » en mode Avancé."
+        crate::trf!(
+            "Module {id} uses a temporary keybind. Choose Toggle in Advanced mode.",
+            "Le module {id} utilise un raccourci temporaire. Choisis « Basculer » en mode Avancé."
+        )
     );
     if let Some(fields) = settings.as_object() {
         ensure!(
             row["settings"].is_object() || row["settings"].is_null(),
-            "Réglages de {id} illisibles."
+            crate::trf!(
+                "Can’t read settings for {id}.",
+                "Réglages de {id} illisibles."
+            )
         );
         for (k, v) in fields {
             row["settings"][k] = v.clone();
@@ -343,13 +416,20 @@ fn java_motion(doc: &mut Value) -> Result<String> {
         json!({"javaTiming": true}),
     )?;
     *doc = next;
-    Ok("Viseur et sprint Java prêts. Enregistre le profil pour les appliquer.".into())
+    Ok(t(
+        "Java-style crosshair and sprint are ready. Save the profile to apply them.",
+        "Viseur et sprint Java prêts. Enregistre le profil pour les appliquer.",
+    )
+    .into())
 }
 
 pub(super) fn apply_setup(doc: &mut Value, index: usize) -> Result<()> {
-    SETUPS
+    setups()
         .get(index)
-        .context("Profil de performances inconnu")?
+        .context(t(
+            "Unknown performance preset",
+            "Profil de performances inconnu",
+        ))?
         .apply(doc)
 }
 
@@ -392,12 +472,12 @@ impl Setup {
 impl Editor {
     fn java_controls(&mut self, ui: &mut Ui, root: &Path) -> Option<Result<String>> {
         let mut result = None;
-        ui.label(dim(ui, "Main, objet tenu et marche en vue subjective. Active le pack dans les ressources globales du jeu.").small());
+        ui.label(dim(ui, t("Animate your hand, held items and steps in first person. Enable the pack in Global Resources in Minecraft.", "Main, objet tenu et marche en vue subjective. Active le pack dans les ressources globales du jeu.")).small());
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Importer le pack").clicked() {
+            if ui.button(t("Import pack", "Importer le pack")).clicked() {
                 result = Some(crate::java::export(root));
             }
-            if ui.button("Activer le viseur et le sprint").on_hover_text("Repère visuel après un clic et champ de vision dynamique si ta version est compatible.").clicked() {
+            if ui.button(t("Enable crosshair and sprint", "Activer le viseur et le sprint")).on_hover_text(t("Show a marker after each click and enable dynamic FOV on supported versions.", "Repère visuel après un clic et champ de vision dynamique si ta version est compatible.")).clicked() {
                 result = Some(java_motion(&mut self.document));
             }
         });
@@ -409,15 +489,22 @@ impl Editor {
         ui.horizontal(|ui| {
             ui.label(dim(
                 ui,
-                format!("Profil de démarrage   ·   {}", self.profile),
+                crate::trf!(
+                    "Startup profile   ·   {}",
+                    "Profil de démarrage   ·   {}",
+                    self.profile
+                ),
             ));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_enabled_ui(self.dirty(), |ui| {
-                    if primary(ui, "Enregistrer").clicked() {
-                        result = Some(
-                            self.save(root, i)
-                                .map(|_| "C’est prêt pour ta prochaine partie.".into()),
-                        );
+                    if primary(ui, t("Save", "Enregistrer")).clicked() {
+                        result = Some(self.save(root, i).map(|_| {
+                            t(
+                                "Ready for your next game.",
+                                "C’est prêt pour ta prochaine partie.",
+                            )
+                            .into()
+                        }));
                     }
                 });
             });
@@ -425,25 +512,25 @@ impl Editor {
         egui::ScrollArea::vertical().id_salt("simple").show(ui, |ui| {
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Performances");
-                ui.label(dim(ui, "Choisis tes limites de FPS. Les effets du menu s’adaptent quand le jeu ralentit."));
+                ui.heading(t("Performance", "Performances"));
+                ui.label(dim(ui, t("Choose your FPS limits. Menu effects adjust when the game slows down.", "Choisis tes limites de FPS. Les effets du menu s’adaptent quand le jeu ralentit.")));
                 let row = &self.document["modules"]["frame_limiter"];
                 let current = &row["settings"];
                 let limit = if row["enabled"]==true && current["matchDisplay"]!=true && current["capUnfocused"]!=false {
                     Some((current["limit"].as_u64().unwrap_or(120),current["unfocusedLimit"].as_u64().unwrap_or(20)))
                 } else {None};
                 ui.columns(3,|columns| {
-                    for (col, setup) in columns.iter_mut().zip(SETUPS) {
+                    for (col, setup) in columns.iter_mut().zip(setups()) {
                         let selected = limit == Some((setup.active as u64, setup.background as u64));
                         let c = colors(col);
                         let name = RichText::new(setup.title).size(16.).color(if selected {c.accent} else {c.text});
                         let response = col.add_sized([col.available_width(),40.],egui::Button::new(name).selected(selected).corner_radius(10))
-                            .on_hover_text(if setup.battery {"40 FPS sur batterie et 30 dans les menus."}else if setup.background==10 {"30 FPS dans les menus. Idéal pour plusieurs fenêtres."} else {"60 FPS dans les menus."});
+                            .on_hover_text(if setup.battery {t("40 FPS on battery and 30 in menus.", "40 FPS sur batterie et 30 dans les menus.")}else if setup.background==10 {t("30 FPS in menus. Ideal for running multiple windows.", "30 FPS dans les menus. Idéal pour plusieurs fenêtres.")} else {t("60 FPS in menus.", "60 FPS dans les menus.")});
                         if response.clicked() {
-                            result = Some(setup.apply(&mut self.document).map(|_| format!("{} · Enregistre pour appliquer tes changements.", setup.title)));
+                            result = Some(setup.apply(&mut self.document).map(|_| crate::trf!("{} · Save to apply your changes.", "{} · Enregistre pour appliquer tes changements.", setup.title)));
                         }
                         col.vertical_centered(|ui| {
-                            ui.label(dim(ui, format!("{} en jeu  ·  {} en fond",setup.active,setup.background)).size(13.));
+                            ui.label(dim(ui, crate::trf!("{} in game  ·  {} in the background", "{} en jeu  ·  {} en fond",setup.active,setup.background)).size(13.));
                         });
                     }
                 });
@@ -452,8 +539,8 @@ impl Editor {
             ui.add_space(3.);
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Mes essentiels");
-                for pair in QUICK.as_chunks::<2>().0 {
+                ui.heading(t("My essentials", "Mes essentiels"));
+                for pair in quick().as_chunks::<2>().0 {
                     ui.columns(2, |cols| {
                         for (col,&(id,title,hint)) in cols.iter_mut().zip(pair) {
                             col.push_id(id, |ui| {
@@ -482,10 +569,10 @@ impl Editor {
             });
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Animations Java");
+                ui.heading(t("Java animations", "Animations Java"));
                 if let Some(action) = self.java_controls(ui, root) { result = Some(action); }
             });
-            ui.label(dim(ui, "Pour régler chaque détail ou créer d’autres profils, passe en mode Avancé.").small());
+            ui.label(dim(ui, t("Switch to Advanced mode to fine-tune settings or create more profiles.", "Pour régler chaque détail ou créer d’autres profils, passe en mode Avancé.")).small());
         });
         result
     }
@@ -507,11 +594,11 @@ impl Editor {
     pub fn open(root: &Path, i: &Instance, name: &str) -> Result<Self> {
         ensure!(
             profiles(root, i).iter().any(|n| n == name),
-            "Profil inconnu"
+            t("Unknown profile", "Profil inconnu")
         );
         ensure!(
             platform::pid(root, i, &platform::processes()?).is_none(),
-            "Instance ouverte"
+            t("This instance is running.", "Instance ouverte")
         );
         files::seed_client(root, i)?;
         let file = i
@@ -519,12 +606,18 @@ impl Editor {
             .join("profiles")
             .join(name)
             .join("profile.json");
-        files::managed(file.parent().context("Profil invalide")?)?;
+        files::managed(
+            file.parent()
+                .context(t("Invalid profile", "Profil invalide"))?,
+        )?;
         let original = read::<Value>(&file)?;
         let document = original.clone().unwrap_or_else(|| STARTERS[name].clone());
         ensure!(
             document["modules"].is_object(),
-            "Le fichier du profil est endommagé."
+            t(
+                "The profile file is damaged.",
+                "Le fichier du profil est endommagé."
+            )
         );
         Ok(Self {
             id: i.id.clone(),
@@ -534,7 +627,7 @@ impl Editor {
             document,
             selected: 1,
             query: String::new(),
-            category: "Tous".into(),
+            category: "All".into(),
             new_name: String::new(),
             picker: Default::default(),
         })
@@ -570,7 +663,10 @@ impl Editor {
                 && name
                     .chars()
                     .all(|c| c.is_alphanumeric() || " _-()".contains(c)),
-            "Utilise un nom de 1 à 48 caractères, sans ponctuation spéciale."
+            t(
+                "Use 1 to 48 letters, numbers, spaces, underscores, hyphens or parentheses.",
+                "Utilise un nom de 1 à 48 caractères, sans ponctuation spéciale."
+            )
         );
         let upper = name.to_ascii_uppercase();
         ensure!(
@@ -578,23 +674,29 @@ impl Editor {
                 && !(upper.len() == 4
                     && (upper.starts_with("COM") || upper.starts_with("LPT"))
                     && upper.as_bytes()[3].is_ascii_digit()),
-            "Nom réservé par Windows."
+            t("Windows reserves this name.", "Nom réservé par Windows.")
         );
         ensure!(
             !profiles(root, i)
                 .iter()
                 .any(|p| p.to_lowercase() == name.to_lowercase()),
-            "Ce profil existe déjà."
+            t("This profile already exists.", "Ce profil existe déjà.")
         );
         ensure!(
             i.id == self.id && platform::pid(root, i, &platform::processes()?).is_none(),
-            "Ferme cette instance avant de dupliquer le profil."
+            t(
+                "Close this instance before copying the profile.",
+                "Ferme cette instance avant de dupliquer le profil."
+            )
         );
         let mut document = self.document.clone();
         let meta = document
             .get_mut("profile")
             .filter(|p| p.is_object())
-            .context("Métadonnées de profil invalides")?;
+            .context(t(
+                "Invalid profile metadata",
+                "Métadonnées de profil invalides",
+            ))?;
         meta["name"] = json!(name);
         meta["isDefault"] = json!(false);
         meta["autoSwitch"] = json!(false);
@@ -609,24 +711,40 @@ impl Editor {
             &temp.path().join("profile.json"),
             &serde_json::to_vec_pretty(&document)?,
         )?;
-        ensure!(!dest.try_exists()?, "Dossier de profil déjà utilisé.");
+        ensure!(
+            !dest.try_exists()?,
+            t(
+                "This profile folder is already in use.",
+                "Dossier de profil déjà utilisé."
+            )
+        );
         std::fs::rename(temp.path(), &dest)?;
         self.file = dest.join("profile.json");
         self.original = Some(document.clone());
         self.document = document;
         self.profile = name;
         self.new_name.clear();
-        Ok("Copie créée. Choisis-la dans Gérer pour la charger au lancement.".into())
+        Ok(t(
+            "Copy created. Select it in Manage to load it at launch.",
+            "Copie créée. Choisis-la dans Gérer pour la charger au lancement.",
+        )
+        .into())
     }
 
     fn save(&mut self, root: &Path, i: &Instance) -> Result<()> {
         ensure!(
             i.id == self.id && platform::pid(root, i, &platform::processes()?).is_none(),
-            "Ferme cette instance avant d’enregistrer."
+            t(
+                "Close this instance before saving.",
+                "Ferme cette instance avant d’enregistrer."
+            )
         );
         ensure!(
             read::<Value>(&self.file)? == self.original,
-            "Le profil a changé sur le disque. Rouvre-le pour récupérer les modifications."
+            t(
+                "The profile changed on disk. Reopen it to load the latest changes.",
+                "Le profil a changé sur le disque. Rouvre-le pour récupérer les modifications."
+            )
         );
         if let Some(old) = &self.original {
             write(
@@ -638,7 +756,10 @@ impl Editor {
             .document
             .get_mut("profile")
             .filter(|p| p.is_object())
-            .context("Métadonnées de profil invalides")?;
+            .context(t(
+                "Invalid profile metadata",
+                "Métadonnées de profil invalides",
+            ))?;
         profile["modifiedAt"] = json!(crate::model::now());
         write(&self.file, &serde_json::to_vec_pretty(&self.document)?)?;
         self.original = Some(self.document.clone());
@@ -651,74 +772,107 @@ impl Editor {
             ui.add(
                 egui::TextEdit::singleline(&mut self.query)
                     .desired_width(220.)
-                    .hint_text("Module ou réglage…"),
+                    .hint_text(t("Module or setting…", "Module ou réglage…")),
             );
             egui::ComboBox::from_id_salt("category")
                 .selected_text(tr(&self.category))
                 .show_ui(ui, |ui| {
                     for cat in [
-                        "Tous", "HUD", "Movement", "Combat", "Render", "Utility", "Client",
+                        "All", "HUD", "Movement", "Combat", "Render", "Utility", "Client",
                     ] {
                         ui.selectable_value(&mut self.category, cat.to_owned(), tr(cat));
                     }
                 });
-            ui.menu_button("Profil", |ui| {
+            ui.menu_button(t("Profile", "Profil"), |ui| {
                 ui.set_width(338.);
-                ui.strong("Performances");
+                ui.strong(t("Performance", "Performances"));
                 ui.horizontal(|ui| {
                     ui.spacing_mut().button_padding.x = 6.;
-                    for setup in SETUPS {
+                    for setup in setups() {
                         if ui.button(setup.title).clicked() {
                             result = Some(setup.apply(&mut self.document).map(|_| {
-                                format!("{} · Pense à enregistrer le profil.", setup.title)
+                                crate::trf!(
+                                    "{} · Remember to save your profile.",
+                                    "{} · Pense à enregistrer le profil.",
+                                    setup.title
+                                )
                             }));
                             ui.close_menu();
                         }
                     }
                 });
                 ui.separator();
-                ui.strong("Animations Java");
+                ui.strong(t("Java animations", "Animations Java"));
                 if let Some(action) = self.java_controls(ui, root) {
                     result = Some(action);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Importer Fullbright depuis Patcher").clicked() {
+                if ui
+                    .button(t(
+                        "Import Fullbright from Patcher",
+                        "Importer Fullbright depuis Patcher",
+                    ))
+                    .clicked()
+                {
                     result = Some((|| {
                         let source = crate::patcher::Patcher::open(root)?;
-                        ensure!(source.exists(), "Aucun fichier Patcher à importer.");
+                        ensure!(
+                            source.exists(),
+                            t(
+                                "No Patcher file to import.",
+                                "Aucun fichier Patcher à importer."
+                            )
+                        );
                         let on = source.fullbright()?;
                         patch_module(&mut self.document, "fullbright", on, Value::Null)?;
-                        Ok(format!(
+                        Ok(crate::trf!(
+                            "Fullbright is {} in this profile. Save to confirm.",
                             "Clarté {} dans le profil. Enregistre pour confirmer.",
-                            if on { "activée" } else { "désactivée" }
+                            if on {
+                                t("enabled", "activée")
+                            } else {
+                                t("disabled", "désactivée")
+                            }
                         ))
                     })());
                     ui.close_menu();
                 }
                 ui.separator();
-                ui.strong("Dupliquer ce profil");
+                ui.strong(t("Duplicate this profile", "Dupliquer ce profil"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_name)
                         .char_limit(48)
-                        .hint_text("Nom de la copie"),
+                        .hint_text(t("Name for the copy", "Nom de la copie")),
                 );
-                if ui.button("Créer une copie").clicked() {
+                if ui.button(t("Create a copy", "Créer une copie")).clicked() {
                     result = Some(self.duplicate(root, i));
                     ui.close_menu();
                 }
                 ui.separator();
-                ui.strong("Changement automatique");
+                ui.strong(t("Auto-switch", "Changement automatique"));
                 if let Some(meta) = self.document.get_mut("profile").filter(|p| p.is_object()) {
                     let mut enabled = meta["autoSwitch"].as_bool().unwrap_or(true);
                     if ui
-                        .checkbox(&mut enabled, "Activer sur certains serveurs")
+                        .checkbox(
+                            &mut enabled,
+                            t(
+                                "Enable on specific servers",
+                                "Activer sur certains serveurs",
+                            ),
+                        )
                         .changed()
                     {
                         meta["autoSwitch"] = json!(enabled);
                     }
                     if enabled {
-                        ui.label(dim(ui, "Un nom ou une adresse par ligne"));
+                        ui.label(dim(
+                            ui,
+                            t(
+                                "One server name or address per line",
+                                "Un nom ou une adresse par ligne",
+                            ),
+                        ));
                         let mut servers = meta["serverMatches"]
                             .as_array()
                             .into_iter()
@@ -739,17 +893,20 @@ impl Editor {
                 if primary(
                     ui,
                     if self.dirty() {
-                        "Enregistrer •"
+                        t("Save •", "Enregistrer •")
                     } else {
-                        "Enregistrer"
+                        t("Save", "Enregistrer")
                     },
                 )
                 .clicked()
                 {
-                    result = Some(
-                        self.save(root, i)
-                            .map(|_| "Profil enregistré pour le prochain lancement.".into()),
-                    );
+                    result = Some(self.save(root, i).map(|_| {
+                        t(
+                            "Profile saved for the next launch.",
+                            "Profil enregistré pour le prochain lancement.",
+                        )
+                        .into()
+                    }));
                 }
             });
         });
@@ -763,7 +920,7 @@ impl Editor {
             .iter()
             .enumerate()
             .filter(|(_, m)| {
-                (self.category == "Tous" || self.category == m.category)
+                (self.category == "All" || self.category == m.category)
                     && (query.is_empty()
                         || found(&m.name)
                         || found(&m.id)
@@ -771,7 +928,10 @@ impl Editor {
             })
             .collect();
         if hits.is_empty() {
-            ui.label("Aucun résultat pour cette recherche.");
+            ui.label(t(
+                "No matches found.",
+                "Aucun résultat pour cette recherche.",
+            ));
             return result;
         }
         if !hits.iter().any(|(idx, _)| *idx == self.selected) {
@@ -805,7 +965,7 @@ impl Editor {
                         ui.horizontal_wrapped(|ui| {
                             ui.heading(tr(&m.name));
                             ui.add_enabled(!transient && (!m.unavailable || active),
-                                egui::Checkbox::new(&mut active, "Activé"));
+                                egui::Checkbox::new(&mut active, t("Enabled", "Activé")));
                         });
                         ui.label(dim(ui, tr(&m.description)));
                         if let Some(hint) = m.requirement() {
@@ -817,13 +977,13 @@ impl Editor {
                         ui.separator();
                         let compact = ui.available_width() < 480.;
                         if compact {
-                            ui.label("Raccourci");
+                            ui.label(t("Keybind", "Raccourci"));
                         }
                         ui.horizontal_wrapped(|ui| {
-                            if !compact { ui.label("Raccourci"); }
+                            if !compact { ui.label(t("Keybind", "Raccourci")); }
                             bind(ui, &mut key);
                             let mut mode = key["mode"].as_u64().unwrap_or(0).min(2) as usize;
-                            let modes = ["Basculer", "Maintenir", "Une fois"];
+                            let modes = [t("Toggle", "Basculer"), t("Hold", "Maintenir"), t("Once", "Une fois")];
                             egui::ComboBox::from_id_salt("mode").selected_text(modes[mode]).show_ui(ui, |ui| {
                                 for (n, label) in modes.iter().enumerate() {
                                     ui.selectable_value(&mut mode, n, *label);
@@ -834,7 +994,7 @@ impl Editor {
                             }
                         });
                         if key["mode"].as_u64().unwrap_or(0) != 0 {
-                            ui.label(dim(ui, "Ce raccourci active le module uniquement pendant son utilisation."));
+                            ui.label(dim(ui, t("The keybind activates this module temporarily.", "Ce raccourci active le module uniquement pendant son utilisation.")));
                             active = false;
                         }
                         let changed_key = key != key_before;
@@ -847,7 +1007,7 @@ impl Editor {
                         ui.separator();
                         for s in &m.settings {
                             if m.id=="screen_filters" && s.id=="javaShader" {
-                                ui.label(dim(ui,"Utilise Shaders Java en haut de la page pour modifier les couleurs importées.").small());
+                                ui.label(dim(ui,t("Use Java Shaders at the top of the page to adjust imported colors.", "Utilise Shaders Java en haut de la page pour modifier les couleurs importées.")).small());
                                 continue;
                             }
                             let mut v = row["settings"].get(&s.id).cloned().unwrap_or_else(|| s.value.clone());
@@ -871,7 +1031,7 @@ impl Editor {
                             }
                         }
                         ui.add_space(10.);
-                        if ui.button("Réinitialiser les paramètres").clicked() {
+                        if ui.button(t("Reset settings", "Réinitialiser les paramètres")).clicked() {
                             row["settings"] = json!({});
                             row["keybind"] = m.keybind.clone();
                         }
@@ -890,6 +1050,26 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::model::Kind;
+
+    #[test]
+    fn editor_language_changes_labels_but_preserves_profile_values() {
+        let mut french = json!({"modules": {}});
+        let mut english = french.clone();
+        assert_eq!(tr("Crosshair"), "Viseur");
+        assert_eq!(tr("All"), "Tous");
+        assert_eq!(key_name(16), "Maj");
+        assert_eq!(setups()[1].title, "Plusieurs fenêtres");
+        apply_setup(&mut french, 1).unwrap();
+        crate::i18n::set_english(true);
+        assert_eq!(tr("Crosshair"), "Crosshair");
+        assert_eq!(tr("All"), "All");
+        assert_eq!(key_name(16), "Shift");
+        assert_eq!(setups()[1].title, "Multi-window");
+        apply_setup(&mut english, 1).unwrap();
+        assert_eq!(french, english);
+        crate::i18n::set_english(false);
+    }
+
     #[test]
     fn java_preset_preserves_custom_duration_and_is_atomic() {
         let mut doc = json!({"modules":{"crosshair":{"settings":{"attackDuration":0.4}}}});
@@ -913,7 +1093,7 @@ mod tests {
 
     #[test]
     fn quick_setups_are_reversible_partial_and_match_the_client_schema() {
-        for setup in SETUPS {
+        for setup in setups() {
             let mut profile = json!({"modules":{"frame_limiter":{"settings":{"showTarget":true}}, "clock":{"enabled":true}}});
             setup.apply(&mut profile).unwrap();
             assert_eq!(profile["modules"]["clock"]["enabled"], true);
@@ -935,10 +1115,10 @@ mod tests {
             }
             profile["modules"]["battery_mode"]["keybind"]["mode"] = json!(1);
             let old = profile.clone();
-            assert!(SETUPS[0].apply(&mut profile).is_err());
+            assert!(setups()[0].apply(&mut profile).is_err());
             assert_eq!(old, profile);
         }
-        for (id, _, _) in QUICK {
+        for (id, _, _) in quick() {
             assert!(
                 CATALOG
                     .iter()

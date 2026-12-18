@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::model::{Instance, Kind, read, valid_id, write};
 use anyhow::{Context, Result, bail, ensure};
 use roxmltree::Document;
@@ -25,14 +26,20 @@ pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
         // out of the selected directory.
         ensure!(
             meta.file_attributes() & 0x400 == 0,
-            "Point de redirection refusé ({})",
-            path.display()
+            crate::trf!(
+                "Reparse points are not supported ({})",
+                "Point de redirection refusé ({})",
+                path.display()
+            )
         );
     }
     ensure!(
         meta.is_file() || meta.is_dir(),
-        "Lien ou fichier spécial refusé ({})",
-        path.display()
+        crate::trf!(
+            "Links and special files are not supported ({})",
+            "Lien ou fichier spécial refusé ({})",
+            path.display()
+        )
     );
     Ok(meta)
 }
@@ -58,9 +65,16 @@ pub fn same_contents(path: &Path, expected: &[u8]) -> std::io::Result<bool> {
 }
 
 pub fn managed(path: &Path) -> Result<()> {
-    for p in [path.parent().context("Dossier parent absent")?, path] {
+    for p in [
+        path.parent()
+            .context(t("Parent folder not found", "Dossier parent absent"))?,
+        path,
+    ] {
         if p.try_exists()? {
-            ensure!(regular(p)?.is_dir(), "Dossier invalide ({})", p.display());
+            ensure!(
+                regular(p)?.is_dir(),
+                crate::trf!("Invalid folder ({})", "Dossier invalide ({})", p.display())
+            );
         }
     }
     Ok(())
@@ -70,21 +84,37 @@ pub fn inspect(path: &Path) -> Result<Source> {
     ensure!(
         regular(path)?.is_dir()
             && regular(&path.join(GAME))
-                .with_context(|| format!("{GAME} absent dans {}", path.display()))?
+                .with_context(|| crate::trf!(
+                    "{GAME} was not found in {}",
+                    "{GAME} absent dans {}",
+                    path.display()
+                ))?
                 .len()
                 > 0,
-        "Exécutable Minecraft absent ou vide"
+        t(
+            "The Minecraft executable is missing or empty",
+            "Exécutable Minecraft absent ou vide"
+        )
     );
     let gdk = path.join("MicrosoftGame.Config");
     let appx = path.join(MANIFEST);
     let config = if gdk.is_file() { &gdk } else { &appx };
-    regular(config).context("AppxManifest.xml ou MicrosoftGame.Config requis")?;
+    regular(config).context(t(
+        "AppxManifest.xml or MicrosoftGame.Config is required",
+        "AppxManifest.xml ou MicrosoftGame.Config requis",
+    ))?;
     let xml = fs::read_to_string(config)?;
-    let doc = Document::parse(&xml).context("Manifeste Minecraft illisible")?;
+    let doc = Document::parse(&xml).context(t(
+        "Could not read the Minecraft manifest",
+        "Manifeste Minecraft illisible",
+    ))?;
     let id = doc
         .descendants()
         .find(|n| n.has_tag_name("Identity"))
-        .context("Identity manquante")?;
+        .context(t(
+            "The manifest is missing its Identity element",
+            "Identity manquante",
+        ))?;
     let version = id.attribute("Version").unwrap_or("local").to_string();
     // AppX package and executable version numbers can differ. The client
     // selects its compatibility pack using the executable's file version.
@@ -118,16 +148,23 @@ fn escape(s: &str) -> String {
 /// Rewrite only the identity and visible name of a loose UWP package.
 /// Preserve namespaces, comments, application IDs and the publisher verbatim.
 fn patch(xml: &str, id: &str, label: &str) -> Result<String> {
-    ensure!(valid_id(id), "Identifiant invalide");
+    ensure!(
+        valid_id(id),
+        t("Invalid instance ID", "Identifiant invalide")
+    );
     let doc = Document::parse(xml)?;
     let pkg = doc.root_element();
     let identity = pkg
         .children()
         .find(|n| n.has_tag_name("Identity"))
-        .context("Identity absente")?;
-    let name = identity
-        .attribute_node("Name")
-        .context("Identity.Name absent")?;
+        .context(t(
+            "The manifest is missing its Identity element",
+            "Identity absente",
+        ))?;
+    let name = identity.attribute_node("Name").context(t(
+        "The manifest is missing Identity.Name",
+        "Identity.Name absent",
+    ))?;
     let mut edits = vec![(name.range_value(), format!("Velyx.{id}"))];
     let display = escape(&format!("Minecraft - {label}"));
     for node in pkg.descendants() {
@@ -160,7 +197,10 @@ pub fn validate_package(dir: &Path, id: &str) -> Result<()> {
         doc.root_element()
             .children()
             .any(|n| n.has_tag_name("Identity") && n.attribute("Name") == Some(&expected)),
-        "Identité UWP incorrecte. Réinstalle la version de cette instance."
+        t(
+            "The UWP package identity is incorrect. Reinstall this instance’s version.",
+            "Identité UWP incorrecte. Réinstalle la version de cette instance."
+        )
     );
     Ok(())
 }
@@ -189,8 +229,9 @@ fn mirror(
                     .iter()
                     .any(|suffix| name.ends_with(suffix));
             if !shared_asset || fs::hard_link(&from, &to).is_err() {
-                fs::copy(&from, &to)
-                    .with_context(|| format!("Copie impossible ({})", from.display()))?;
+                fs::copy(&from, &to).with_context(|| {
+                    crate::trf!("Could not copy {}", "Copie impossible ({})", from.display())
+                })?;
             }
             *done += 1;
             if (*done).is_multiple_of(128) {
@@ -208,7 +249,10 @@ pub fn stage(
     links: bool,
     progress: &mut dyn FnMut(usize),
 ) -> Result<TempDir> {
-    ensure!(valid_id(&instance.id), "Identifiant invalide");
+    ensure!(
+        valid_id(&instance.id),
+        t("Invalid instance ID", "Identifiant invalide")
+    );
     let parent = root.join("instances");
     managed(&instance.dir(root))?;
     fs::create_dir_all(&parent)?;
@@ -216,12 +260,18 @@ pub fn stage(
     let parent_path = parent.canonicalize()?;
     ensure!(
         !parent_path.starts_with(&source_path) && !source_path.starts_with(&parent_path),
-        "Choisis une installation en dehors du dossier des instances."
+        t(
+            "Choose an installation outside the instances folder.",
+            "Choisis une installation en dehors du dossier des instances."
+        )
     );
     let actual = inspect(&source.path)?;
     ensure!(
         actual.kind == source.kind && actual.version == source.version,
-        "La source a changé. Actualise les versions."
+        t(
+            "The source has changed. Refresh the version list.",
+            "La source a changé. Actualise les versions."
+        )
     );
     let stage = tempfile::Builder::new()
         .prefix(".install-")
@@ -245,7 +295,7 @@ pub fn stage(
     }
     ensure!(
         inspect(stage.path())?.kind == source.kind,
-        "Copie incomplète"
+        t("Incomplete copy", "Copie incomplète")
     );
     Ok(stage)
 }
@@ -273,12 +323,15 @@ pub fn replace(stage: TempDir, dest: &Path, commit: impl FnOnce() -> Result<()>)
     ));
     ensure!(
         !old.try_exists()?,
-        "Une installation à récupérer existe dans {}",
-        old.display()
+        crate::trf!(
+            "A previous installation is waiting to be recovered in {}",
+            "Une installation à récupérer existe dans {}",
+            old.display()
+        )
     );
     let existed = dest.try_exists()?;
     if existed {
-        inspect(dest).context("Le dossier existant ne contient pas une installation reconnue. Sauvegarde-le avant de le remplacer.")?;
+        inspect(dest).context(t("Velyx can’t identify the installation in this folder. Back it up before replacing it.", "Le dossier existant ne contient pas une installation reconnue. Sauvegarde-le avant de le remplacer."))?;
         fs::rename(dest, &old)?;
     }
     if let Err(e) = fs::rename(stage.path(), dest) {
@@ -288,7 +341,10 @@ pub fn replace(stage: TempDir, dest: &Path, commit: impl FnOnce() -> Result<()>)
         return Err(e.into());
     }
     if let Err(error) = commit() {
-        fs::rename(dest, stage.path()).context("Échec du retour à la version précédente")?;
+        fs::rename(dest, stage.path()).context(t(
+            "Could not restore the previous version",
+            "Échec du retour à la version précédente",
+        ))?;
         if existed {
             fs::rename(&old, dest)?;
         }
@@ -296,7 +352,8 @@ pub fn replace(stage: TempDir, dest: &Path, commit: impl FnOnce() -> Result<()>)
     }
     if existed {
         fs::remove_dir_all(&old).with_context(|| {
-            format!(
+            crate::trf!(
+                "Version installed. The previous copy still needs to be removed from {}",
                 "Version installée. Ancienne copie à retirer dans {}",
                 old.display()
             )
@@ -310,7 +367,10 @@ pub fn seed_client(root: &Path, i: &Instance) -> Result<()> {
     let payload = i.payload(root);
     managed(&payload)?;
     if base != payload {
-        managed(base.parent().context("Dossier LocalState absent")?)?;
+        managed(base.parent().context(t(
+            "LocalState folder not found",
+            "Dossier LocalState absent",
+        ))?)?;
     }
     managed(&base)?;
     fs::create_dir_all(&base)?;
@@ -339,7 +399,10 @@ pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> 
     let file = i.client(root).join("config/client.json");
     let mut config = read::<Value>(&file)?.unwrap_or_else(|| json!({}));
     if !config.is_object() {
-        bail!("Configuration du client invalide")
+        bail!(t(
+            "Invalid client configuration",
+            "Configuration du client invalide"
+        ))
     }
     config["formatVersion"] = json!(1);
     config["simpleMode"] = json!(simple);

@@ -2,6 +2,7 @@
 //! as (r, g, b, a, offset) coefficients. Later operations may only refer to
 //! previously assigned slots, so repeated use never re-evaluates a subtree.
 use super::Value;
+use crate::i18n::t;
 use anyhow::{Result, bail, ensure};
 
 const LIMIT: usize = 512;
@@ -108,7 +109,10 @@ impl Op {
             "cos" => (Self::Cos, 1),
             "tan" => (Self::Tan, 1),
             "tanh" => (Self::Tanh, 1),
-            _ => bail!("Fonction de couleur « {name} » incompatible."),
+            _ => bail!(crate::trf!(
+                "Unsupported color function “{name}”.",
+                "Fonction de couleur « {name} » incompatible."
+            )),
         })
     }
 
@@ -156,11 +160,17 @@ impl Op {
             Self::Cos => x.cos(),
             Self::Tan => x.tan(),
             Self::Tanh => x.tanh(),
-            _ => bail!("Domaine ou bornes invalides dans la correction de couleur."),
+            _ => bail!(t(
+                "Invalid input range or limits in color correction.",
+                "Domaine ou bornes invalides dans la correction de couleur."
+            )),
         };
         ensure!(
             result.is_finite(),
-            "Une couleur entraîne un résultat non fini."
+            t(
+                "A color produced a non-finite result.",
+                "Une couleur entraîne un résultat non fini."
+            )
         );
         Ok(result)
     }
@@ -199,21 +209,24 @@ impl Program {
     pub fn eval(&self, rgb: [f32; 3]) -> Result<[f32; 3]> {
         ensure!(
             rgb.iter().all(|v| v.is_finite()),
-            "Entrée couleur non finie."
+            t("Non-finite color input.", "Entrée couleur non finie.")
         );
         let mut slots = [0.; LIMIT];
         for (index, inst) in self.ops.iter().enumerate() {
             let args = inst.args.map(|expr| expr.read(rgb, &slots));
             ensure!(
                 args.iter().all(|v| v.is_finite()),
-                "Couleur intermédiaire non finie."
+                t(
+                    "Non-finite intermediate color.",
+                    "Couleur intermédiaire non finie."
+                )
             );
             slots[index] = inst.op.apply(args)?;
         }
         let out = self.rgb.map(|expr| expr.read(rgb, &slots));
         ensure!(
             out.iter().all(|v| v.is_finite()),
-            "Sortie couleur non finie."
+            t("Non-finite color output.", "Sortie couleur non finie.")
         );
         Ok(out)
     }
@@ -226,7 +239,10 @@ impl Graph {
     pub(super) fn finish(mut self, pixel: &[Channel]) -> Result<Program> {
         ensure!(
             pixel[3] == PIXEL[3] || pixel[3] == ONE,
-            "La modification de la transparence est incompatible."
+            t(
+                "Changing transparency is not supported.",
+                "La modification de la transparence est incompatible."
+            )
         );
         let mut rgb = [pixel[0], pixel[1], pixel[2]];
         // Ignore unused channels such as the fourth component of pow(vec4,...).rgb.
@@ -236,7 +252,10 @@ impl Graph {
                 Channel::Slot(i) => live[i] = true,
                 Channel::Linear(c) => ensure!(
                     c[3] == 0.,
-                    "La couleur ne peut pas dépendre de la transparence."
+                    t(
+                        "Color cannot depend on transparency.",
+                        "La couleur ne peut pas dépendre de la transparence."
+                    )
                 ),
             }
             Ok(())
@@ -276,7 +295,10 @@ impl Graph {
         if let Some(matrix) = result.affine() {
             ensure!(
                 matrix.iter().all(|x| x.abs() <= 16.),
-                "Correction des couleurs trop forte."
+                t(
+                    "Color correction exceeds the supported range.",
+                    "Correction des couleurs trop forte."
+                )
             );
         }
         Ok(result)
@@ -288,7 +310,10 @@ impl Graph {
         }
         ensure!(
             self.0.len() < LIMIT,
-            "Le shader dépasse la limite de {LIMIT} opérations de couleur."
+            crate::trf!(
+                "The shader exceeds the limit of {LIMIT} color operations.",
+                "Le shader dépasse la limite de {LIMIT} opérations de couleur."
+            )
         );
         let id = self.0.len();
         self.0.push(Instruction { op, args });
@@ -297,7 +322,7 @@ impl Graph {
 
     fn pair(&mut self, op: Op, a: Channel, b: Channel) -> Result<Channel> {
         if matches!(op, Op::Div) {
-            ensure!(b != ZERO, "Division par zéro.");
+            ensure!(b != ZERO, t("Division by zero.", "Division par zéro."));
         }
         if let (Channel::Linear(x), Channel::Linear(y)) = (a, b) {
             let result = match op {
@@ -310,7 +335,10 @@ impl Graph {
             };
             ensure!(
                 result.iter().all(|v| v.is_finite()),
-                "Correction de couleur non finie."
+                t(
+                    "Color correction produced a non-finite value.",
+                    "Correction de couleur non finie."
+                )
             );
             return Ok(Channel::Linear(result));
         }
@@ -321,7 +349,10 @@ impl Graph {
         let (op, arity) = Op::function(name)?;
         ensure!(
             args.len() == arity,
-            "Nombre d’arguments incompatible pour {name}."
+            crate::trf!(
+                "Incorrect number of arguments for {name}.",
+                "Nombre d’arguments incompatible pour {name}."
+            )
         );
         let width = if matches!(op, Op::Smooth | Op::Step) {
             args[arity - 1].len()
@@ -330,18 +361,27 @@ impl Graph {
         };
         ensure!(
             width <= 4 && args.iter().all(|a| a.len() == 1 || a.len() == width),
-            "Dimensions incompatibles pour {name}."
+            crate::trf!(
+                "Mismatched dimensions for {name}.",
+                "Dimensions incompatibles pour {name}."
+            )
         );
         if matches!(op, Op::Smooth) {
             ensure!(
                 args[0].len() == args[1].len(),
-                "Bornes de tailles différentes."
+                t(
+                    "The lower and upper bounds have different sizes.",
+                    "Bornes de tailles différentes."
+                )
             );
         }
         if matches!(op, Op::Clamp) {
             ensure!(
                 args[1].len() == args[2].len(),
-                "Bornes de tailles différentes."
+                t(
+                    "The lower and upper bounds have different sizes.",
+                    "Bornes de tailles différentes."
+                )
             );
         }
         (0..width)
@@ -358,7 +398,10 @@ impl Graph {
     pub(super) fn dot(&mut self, x: &[Channel], y: &[Channel]) -> Result<Channel> {
         ensure!(
             x.len() == y.len() && x.len() <= 4,
-            "Vecteurs de dimensions incompatibles."
+            t(
+                "Mismatched vector sizes.",
+                "Vecteurs de dimensions incompatibles."
+            )
         );
         let mut sum = ZERO;
         for (&a, &b) in x.iter().zip(y) {
@@ -373,7 +416,10 @@ impl Graph {
             // GLSL constructors supply columns. A vector on the left is a row.
             ensure!(
                 matches!(x.len(), 3 | 9) && matches!(y.len(), 3 | 9),
-                "Produit de matrice incompatible."
+                t(
+                    "Incompatible matrix product.",
+                    "Produit de matrice incompatible."
+                )
             );
             let mut result = Vec::new();
             for column in y.as_chunks::<3>().0 {
@@ -386,7 +432,7 @@ impl Graph {
         }
         ensure!(
             x.len() == y.len() || x.len() == 1 || y.len() == 1,
-            "Dimensions incompatibles."
+            t("Mismatched dimensions.", "Dimensions incompatibles.")
         );
         let mut out = Vec::new();
         for i in 0..x.len().max(y.len()) {
@@ -396,7 +442,10 @@ impl Graph {
                 "-" => Op::Sub,
                 "*" => Op::Mul,
                 "/" => Op::Div,
-                _ => bail!("Opération non prise en charge."),
+                _ => bail!(t(
+                    "Unsupported operation.",
+                    "Opération non prise en charge."
+                )),
             };
             out.push(self.pair(operation, a, b)?);
         }

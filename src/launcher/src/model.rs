@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::HashSet;
@@ -17,7 +18,13 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(
             serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
-                .with_context(|| format!("JSON invalide dans {}", path.display()))?,
+                .with_context(|| {
+                    crate::trf!(
+                        "Invalid JSON in {}",
+                        "JSON invalide dans {}",
+                        path.display()
+                    )
+                })?,
         )),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e).with_context(|| path.display().to_string()),
@@ -25,13 +32,20 @@ pub fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
-    let dir = path.parent().context("Dossier manquant")?;
+    let dir = path
+        .parent()
+        .context(t("Missing folder", "Dossier manquant"))?;
     fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;
-    tmp.persist(path)
-        .with_context(|| format!("Écriture impossible dans {}", path.display()))?;
+    tmp.persist(path).with_context(|| {
+        crate::trf!(
+            "Could not write to {}",
+            "Écriture impossible dans {}",
+            path.display()
+        )
+    })?;
     Ok(())
 }
 
@@ -43,8 +57,10 @@ pub fn lock(root: &Path) -> Result<File> {
         .read(true)
         .write(true)
         .open(root.join("launcher.lock"))?;
-    file.try_lock()
-        .context("Velyx est déjà ouvert pour cet utilisateur Windows.")?;
+    file.try_lock().context(t(
+        "Velyx is already open for this Windows user.",
+        "Velyx est déjà ouvert pour cet utilisateur Windows.",
+    ))?;
     Ok(file)
 }
 
@@ -172,6 +188,8 @@ pub struct Library {
     pub copy_files: bool,
     pub launch_timeout: u32,
     pub language: String,
+    #[serde(default)]
+    pub launcher_language: String,
     pub high_power: bool,
     #[serde(default)]
     pub advanced: bool,
@@ -197,7 +215,8 @@ impl Default for Library {
             accounts: vec![],
             copy_files: false,
             launch_timeout: 35,
-            language: "fr".into(),
+            language: "en".into(),
+            launcher_language: "en".into(),
             high_power: false,
             advanced: false,
             dark: false,
@@ -247,7 +266,10 @@ impl Library {
         let mut lib = if let Some(data) = read::<Self>(&path)? {
             ensure!(
                 data.version == 1,
-                "Format de bibliothèque inconnu. Mise à jour nécessaire."
+                t(
+                    "Update Velyx to read this library format.",
+                    "Format de bibliothèque inconnu. Mise à jour nécessaire."
+                )
             );
             data
         } else {
@@ -271,12 +293,20 @@ impl Library {
             }
             data
         };
+        // Libraries from before the language switch keep the player's existing
+        // preference. Changing the launcher later never mutates their profiles.
+        if !matches!(lib.launcher_language.as_str(), "en" | "fr") {
+            lib.launcher_language = if lib.language == "fr" { "fr" } else { "en" }.into();
+        }
         let mut ids = HashSet::new();
         for i in &lib.instances {
             ensure!(
                 valid_id(&i.id) && ids.insert(i.id.to_ascii_lowercase()),
-                "Identifiant d’instance incorrect ou en double dans la bibliothèque ({})",
-                i.id
+                crate::trf!(
+                    "Invalid or duplicate instance ID in the library ({})",
+                    "Identifiant d’instance incorrect ou en double dans la bibliothèque ({})",
+                    i.id
+                )
             );
         }
         let mut bound = HashSet::new();
@@ -284,7 +314,10 @@ impl Library {
         for a in &mut lib.accounts {
             ensure!(
                 !a.id.is_empty() && accounts.insert(a.id.clone()),
-                "Identifiant de compte vide ou en double."
+                t(
+                    "Missing or duplicate account ID.",
+                    "Identifiant de compte vide ou en double."
+                )
             );
             if !lib.instances.iter().any(|i| i.id == a.instance_id)
                 || !bound.insert(a.instance_id.clone())
@@ -322,9 +355,9 @@ impl Library {
         let mut n = 1;
         loop {
             let name = if n == 1 {
-                "Ma partie".to_string()
+                t("My game", "Ma partie").to_string()
             } else {
-                format!("Ma partie {n}")
+                crate::trf!("My game {n}", "Ma partie {n}")
             };
             if !taken.contains(&name.to_lowercase()) {
                 return name;
@@ -382,10 +415,10 @@ impl Library {
     pub fn bind(&mut self, instance: &str, account: &str) -> Result<()> {
         ensure!(
             self.instances.iter().any(|i| i.id == instance),
-            "Instance inconnue"
+            t("Unknown instance", "Instance inconnue")
         );
         if !account.is_empty() && !self.accounts.iter().any(|a| a.id == account) {
-            bail!("Compte inconnu")
+            bail!(t("Unknown account", "Compte inconnu"))
         }
         for a in &mut self.accounts {
             if a.id == account {
@@ -399,13 +432,19 @@ impl Library {
 
     pub fn add_account(&mut self, label: &str) -> Result<String> {
         let label = label.trim();
-        ensure!(!label.is_empty(), "Saisis un nom de compte.");
+        ensure!(
+            !label.is_empty(),
+            t("Enter an account name.", "Saisis un nom de compte.")
+        );
         ensure!(
             !self
                 .accounts
                 .iter()
                 .any(|a| a.label.to_lowercase() == label.to_lowercase()),
-            "Nom de compte déjà utilisé."
+            t(
+                "That account name is already in use.",
+                "Nom de compte déjà utilisé."
+            )
         );
         let time = now();
         let mut n = 0;
@@ -442,6 +481,28 @@ mod tests {
             lib.instances.push(i);
         }
         assert_eq!(lib.suggested_name(&id), "Ma partie 3");
+    }
+
+    #[test]
+    fn language_migration_preserves_profiles_and_independent_choices() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let fresh = Library::open(root.path())?;
+        assert_eq!(fresh.launcher_language, "en");
+        let mut old = serde_json::to_value(fresh)?;
+        old.as_object_mut().unwrap().remove("launcherLanguage");
+        old["language"] = "fr".into();
+        write(
+            &root.path().join("launcher.json"),
+            &serde_json::to_vec(&old)?,
+        )?;
+        let mut migrated = Library::open(root.path())?;
+        assert_eq!(migrated.launcher_language, "fr");
+        migrated.launcher_language = "en".into();
+        migrated.save(root.path())?;
+        let saved = Library::open(root.path())?;
+        assert_eq!(saved.launcher_language, "en");
+        assert_eq!(saved.language, "fr");
+        Ok(())
     }
 
     #[test]

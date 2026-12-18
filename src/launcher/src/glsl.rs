@@ -1,6 +1,7 @@
 //! Translate single-pixel Java colour passes to Direct2D matrices or sampled
 //! RGB curves. Imported GLSL cannot run on the GPU or open includes.
 mod program;
+use crate::i18n::t;
 use anyhow::{Context, Result, bail, ensure};
 pub use program::Program;
 use program::{Channel, Graph, PIXEL, ZERO, literal};
@@ -10,13 +11,20 @@ type Value = Vec<Channel>; // 1–4 components, or 9 for a column-major mat3
 
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn translate(source: &str) -> Result<[f32; 20]> {
-    compile(source)?
-        .affine()
-        .context("Le shader nécessite une table de couleurs.")
+    compile(source)?.affine().context(t(
+        "This shader requires a color lookup table.",
+        "Le shader nécessite une table de couleurs.",
+    ))
 }
 
 pub fn compile(source: &str) -> Result<Program> {
-    ensure!(source.len() <= 65536, "Le fragment dépasse 64 Kio.");
+    ensure!(
+        source.len() <= 65536,
+        t(
+            "The fragment shader exceeds 64 KiB.",
+            "Le fragment dépasse 64 Kio."
+        )
+    );
     let words = tokenize(source.trim_start_matches('\u{feff}'))?;
     let mut parser = Parser {
         words: &words,
@@ -35,13 +43,18 @@ fn tokenize(mut src: &str) -> Result<Vec<&str>> {
             continue;
         }
         if let Some(comment) = src.strip_prefix("/*") {
-            let (body, rest) = comment.split_once("*/").context("Commentaire non fermé.")?;
+            let (body, rest) = comment
+                .split_once("*/")
+                .context(t("Unclosed comment.", "Commentaire non fermé."))?;
             if let Some((key, buffers)) = body.trim().split_once(':')
                 && matches!(key.trim(), "DRAWBUFFERS" | "RENDERTARGETS")
             {
                 ensure!(
                     buffers.trim() == "0",
-                    "Seule la sortie couleur 0 est prise en charge."
+                    t(
+                        "Only color output 0 is supported.",
+                        "Seule la sortie couleur 0 est prise en charge."
+                    )
                 );
             }
             src = rest;
@@ -53,7 +66,10 @@ fn tokenize(mut src: &str) -> Result<Vec<&str>> {
             let mut fields = line.split_whitespace();
             ensure!(
                 !version && tokens.is_empty() && fields.next() == Some("version"),
-                "Les inclusions, macros et directives conditionnelles sont incompatibles."
+                t(
+                    "Includes, macros, and conditional directives are not supported here.",
+                    "Les inclusions, macros et directives conditionnelles sont incompatibles."
+                )
             );
             ensure!(
                 fields
@@ -61,7 +77,7 @@ fn tokenize(mut src: &str) -> Result<Vec<&str>> {
                     .is_some_and(|s| s.len() == 3 && s.bytes().all(|c| c.is_ascii_digit()))
                     && matches!(fields.next(), None | Some("core" | "compatibility"))
                     && fields.next().is_none(),
-                "Version GLSL non reconnue."
+                t("Unrecognized GLSL version.", "Version GLSL non reconnue.")
             );
             src = &directive[end..];
             version = true;
@@ -111,10 +127,19 @@ fn tokenize(mut src: &str) -> Result<Vec<&str>> {
                 !src.starts_with("++")
                     && !src.starts_with("--")
                     && b"+-*/=;()[]{},.".contains(&first),
-                "Opérateur ou syntaxe GLSL incompatible."
+                t(
+                    "Unsupported GLSL operator or syntax.",
+                    "Opérateur ou syntaxe GLSL incompatible."
+                )
             );
         }
-        ensure!(len <= 128 && tokens.len() < 8192, "Fragment trop complexe.");
+        ensure!(
+            len <= 128 && tokens.len() < 8192,
+            t(
+                "The fragment shader is too complex.",
+                "Fragment trop complexe."
+            )
+        );
         tokens.push(&src[..len]);
         src = &src[len..];
     }
@@ -147,19 +172,28 @@ fn construct(n: usize, args: Vec<Value>) -> Result<Value> {
         }
     }
     let result: Value = args.into_iter().flatten().collect();
-    ensure!(result.len() == n, "Nombre de composantes incorrect.");
+    ensure!(
+        result.len() == n,
+        t(
+            "Incorrect number of components.",
+            "Nombre de composantes incorrect."
+        )
+    );
     Ok(result)
 }
 
 fn channels(pattern: &str, len: usize) -> Result<Vec<usize>> {
     ensure!(
         len <= 4 && (1..=4).contains(&pattern.len()),
-        "Sélection de canaux incorrecte."
+        t(
+            "Invalid channel selection.",
+            "Sélection de canaux incorrecte."
+        )
     );
     let alphabet = ["rgba", "xyzw", "stpq"]
         .into_iter()
         .find(|a| pattern.chars().all(|c| a[..len].contains(c)))
-        .context("Canal de couleur inconnu.")?;
+        .context(t("Unknown color channel.", "Canal de couleur inconnu."))?;
     Ok(pattern.chars().filter_map(|c| alphabet.find(c)).collect())
 }
 
@@ -181,7 +215,10 @@ impl Binding {
     fn read(&self) -> Result<Value> {
         ensure!(
             self.written == (1 << self.data.len()) - 1,
-            "Couleur ou variable incomplète."
+            t(
+                "Incomplete color or variable.",
+                "Couleur ou variable incomplète."
+            )
         );
         Ok(self.data.clone())
     }
@@ -204,10 +241,10 @@ impl<'s> Parser<'s> {
     }
 
     fn take(&mut self) -> Result<&'s str> {
-        let (&head, tail) = self
-            .words
-            .split_first()
-            .context("Fragment GLSL incomplet.")?;
+        let (&head, tail) = self.words.split_first().context(t(
+            "Incomplete GLSL fragment shader.",
+            "Fragment GLSL incomplet.",
+        ))?;
         self.words = tail;
         Ok(head)
     }
@@ -223,7 +260,10 @@ impl<'s> Parser<'s> {
     fn expect(&mut self, word: &str) -> Result<()> {
         ensure!(
             self.eat(word),
-            "Syntaxe incompatible. Élément attendu « {word} »."
+            crate::trf!(
+                "Invalid syntax. Expected “{word}”.",
+                "Syntaxe incompatible. Élément attendu « {word} »."
+            )
         );
         Ok(())
     }
@@ -251,9 +291,15 @@ impl<'s> Parser<'s> {
                 && !self.vars.contains_key(name)
                 && self.sampler != Some(name)
                 && self.coord != Some(name),
-            "Nom de variable incorrect ou déjà déclaré."
+            t(
+                "Invalid or duplicate variable name.",
+                "Nom de variable incorrect ou déjà déclaré."
+            )
         );
-        ensure!(self.vars.len() < 256, "Trop de variables.");
+        ensure!(
+            self.vars.len() < 256,
+            t("Too many variables.", "Trop de variables.")
+        );
         Ok(name)
     }
 
@@ -267,14 +313,20 @@ impl<'s> Parser<'s> {
                 self.expect(")")?;
                 ensure!(
                     self.peek() == "out",
-                    "Seule la sortie couleur 0 est prise en charge."
+                    t(
+                        "Only color output 0 is supported.",
+                        "Seule la sortie couleur 0 est prise en charge."
+                    )
                 );
             }
             match self.take()? {
                 "uniform" => {
                     ensure!(
                         self.eat("sampler2D") && self.sampler.is_none(),
-                        "Un seul sampler2D de couleur est accepté. Profondeur et uniformes dynamiques incompatibles."
+                        t(
+                            "Only one color sampler2D is supported. Depth and dynamic uniforms are unavailable.",
+                            "Un seul sampler2D de couleur est accepté. Profondeur et uniformes dynamiques incompatibles."
+                        )
                     );
                     let name = self.identifier()?;
                     ensure!(
@@ -287,7 +339,10 @@ impl<'s> Parser<'s> {
                                 | "MainSampler"
                                 | "Sampler0"
                         ),
-                        "La texture « {name} » ne correspond pas à la couleur principale."
+                        crate::trf!(
+                            "“{name}” is not the main color texture.",
+                            "La texture « {name} » ne correspond pas à la couleur principale."
+                        )
                     );
                     self.sampler = Some(name);
                 }
@@ -297,7 +352,10 @@ impl<'s> Parser<'s> {
                     ensure!(
                         self.coord.is_none()
                             && matches!(name, "texcoord" | "texCoord" | "uv" | "vTexCoord"),
-                        "Utilise les coordonnées principales texcoord, texCoord, vTexCoord ou uv."
+                        t(
+                            "Use texcoord, texCoord, vTexCoord, or uv for the main texture coordinates.",
+                            "Utilise les coordonnées principales texcoord, texCoord, vTexCoord ou uv."
+                        )
                     );
                     self.coord = Some(name);
                 }
@@ -305,16 +363,20 @@ impl<'s> Parser<'s> {
                     self.expect("vec4")?;
                     ensure!(
                         self.output.is_none(),
-                        "Plusieurs sorties de couleur incompatibles."
+                        t(
+                            "Multiple color outputs are not supported.",
+                            "Plusieurs sorties de couleur incompatibles."
+                        )
                     );
                     let name = self.identifier()?;
                     self.output = Some(name);
                     self.vars.insert(name, Binding::new(4));
                 }
                 "const" => self.declare(true)?,
-                name => bail!(
+                name => bail!(crate::trf!(
+                    "Unsupported GLSL declaration “{name}”. Choose a single final color pass.",
                     "Déclaration GLSL « {name} » incompatible. Choisis une seule passe de couleur finale."
-                ),
+                )),
             }
             self.expect(";")?;
         }
@@ -340,26 +402,46 @@ impl<'s> Parser<'s> {
         }
         ensure!(
             self.words.is_empty(),
-            "Plusieurs fonctions ou passes incompatibles."
+            t(
+                "Multiple functions or passes in one fragment shader are not supported.",
+                "Plusieurs fonctions ou passes incompatibles."
+            )
         );
-        ensure!(self.sampled, "Aucune lecture de la couleur du jeu.");
-        let output = self.output.context("Sortie couleur manquante.")?;
+        ensure!(
+            self.sampled,
+            t(
+                "This shader does not sample the game color.",
+                "Aucune lecture de la couleur du jeu."
+            )
+        );
+        let output = self
+            .output
+            .context(t("Missing color output.", "Sortie couleur manquante."))?;
         self.vars[output].read()
     }
 
     fn declare(&mut self, immutable: bool) -> Result<()> {
-        let n = width(self.take()?).context("Type de variable incompatible.")?;
+        let n = width(self.take()?).context(t(
+            "Unsupported variable type.",
+            "Type de variable incompatible.",
+        ))?;
         let name = self.identifier()?;
         let mut var = Binding::new(n);
         if self.eat("=") {
             var.data = self.expression(0, 0)?;
-            ensure!(var.data.len() == n, "Dimension incorrecte pour « {name} ».");
+            ensure!(
+                var.data.len() == n,
+                crate::trf!(
+                    "Incorrect size for “{name}”.",
+                    "Dimension incorrecte pour « {name} »."
+                )
+            );
             var.written = (1 << n) - 1;
         }
         if immutable {
             ensure!(
                 var.written != 0 && var.data.iter().all(Channel::constant),
-                "Constante GLSL incorrecte."
+                t("Invalid GLSL constant.", "Constante GLSL incorrecte.")
             );
             var.immutable = true;
         }
@@ -374,7 +456,10 @@ impl<'s> Parser<'s> {
                 name,
                 "if" | "else" | "switch" | "while" | "for" | "do" | "discard"
             ),
-            "Les conditions, boucles et suppressions de pixels sont incompatibles."
+            t(
+                "Conditions, loops, and pixel discards are not supported.",
+                "Les conditions, boucles et suppressions de pixels sont incompatibles."
+            )
         );
         if matches!(name, "gl_FragData" | "gl_FragColor") {
             if name == "gl_FragData" {
@@ -382,14 +467,22 @@ impl<'s> Parser<'s> {
             }
             ensure!(
                 *self.output.get_or_insert(name) == name,
-                "Plusieurs sorties de couleur incompatibles."
+                t(
+                    "Multiple color outputs are not supported.",
+                    "Plusieurs sorties de couleur incompatibles."
+                )
             );
             self.vars.entry(name).or_insert_with(|| Binding::new(4));
         }
         let n = self
             .vars
             .get(name)
-            .with_context(|| format!("Variable « {name} » inconnue."))?
+            .with_context(|| {
+                crate::trf!(
+                    "Unknown variable “{name}”.",
+                    "Variable « {name} » inconnue."
+                )
+            })?
             .data
             .len();
         let indices = if self.eat(".") {
@@ -400,25 +493,46 @@ impl<'s> Parser<'s> {
         let op = self.take()?;
         ensure!(
             matches!(op, "=" | "+=" | "-=" | "*=" | "/="),
-            "Affectation incompatible."
+            t("Unsupported assignment.", "Affectation incompatible.")
         );
         let mut value = self.expression(0, 0)?;
-        let var = self.vars.get_mut(name).context("Variable inconnue.")?;
-        ensure!(!var.immutable, "Impossible de modifier une constante.");
+        let var = self
+            .vars
+            .get_mut(name)
+            .context(t("Unknown variable.", "Variable inconnue."))?;
+        ensure!(
+            !var.immutable,
+            t(
+                "Cannot modify a constant.",
+                "Impossible de modifier une constante."
+            )
+        );
         let mut mask = 0u16;
         for &i in &indices {
-            ensure!(mask & (1 << i) == 0, "Même canal modifié plusieurs fois.");
+            ensure!(
+                mask & (1 << i) == 0,
+                t(
+                    "A channel was assigned more than once.",
+                    "Même canal modifié plusieurs fois."
+                )
+            );
             mask |= 1 << i;
         }
         if op != "=" {
-            ensure!(var.written & mask == mask, "Variable non initialisée.");
+            ensure!(
+                var.written & mask == mask,
+                t("Uninitialized variable.", "Variable non initialisée.")
+            );
             let old = indices.iter().map(|&i| var.data[i]).collect();
             value = self.graph.binary(&op[..1], old, value)?;
             finite(&value)?;
         }
         ensure!(
             value.len() == indices.len(),
-            "Dimensions incompatibles pour « {name} »."
+            crate::trf!(
+                "Mismatched dimensions for “{name}”.",
+                "Dimensions incompatibles pour « {name} »."
+            )
         );
         var.written |= mask;
         for (i, c) in indices.into_iter().zip(value) {
@@ -431,7 +545,10 @@ impl<'s> Parser<'s> {
         self.expect("[")?;
         ensure!(
             self.eat("0"),
-            "Seule la première couleur est prise en charge."
+            t(
+                "Only the first color is supported.",
+                "Seule la première couleur est prise en charge."
+            )
         );
         self.expect("]")
     }
@@ -439,7 +556,10 @@ impl<'s> Parser<'s> {
     fn sample(&mut self) -> Result<Value> {
         ensure!(
             Some(self.take()?) == self.sampler,
-            "Texture différente de la couleur principale."
+            t(
+                "Only the main color texture is supported.",
+                "Texture différente de la couleur principale."
+            )
         );
         self.expect(",")?;
         let coord = self.take()?;
@@ -450,7 +570,10 @@ impl<'s> Parser<'s> {
         } else {
             ensure!(
                 Some(coord) == self.coord,
-                "Coordonnées de texture incompatibles."
+                t(
+                    "Unsupported texture coordinates.",
+                    "Coordonnées de texture incompatibles."
+                )
             );
             if self.eat(".") {
                 self.xy()?;
@@ -458,7 +581,10 @@ impl<'s> Parser<'s> {
         }
         ensure!(
             self.eat(")"),
-            "Échantillonnage décalé, flou et niveaux de détail incompatibles."
+            t(
+                "Sampling offsets, blur, and levels of detail are not supported.",
+                "Échantillonnage décalé, flou et niveaux de détail incompatibles."
+            )
         );
         self.sampled = true;
         Ok(PIXEL.to_vec())
@@ -467,7 +593,10 @@ impl<'s> Parser<'s> {
     fn xy(&mut self) -> Result<()> {
         ensure!(
             matches!(self.take()?, "xy" | "st"),
-            "Coordonnées de texture modifiées."
+            t(
+                "Modified texture coordinates are not supported.",
+                "Coordonnées de texture modifiées."
+            )
         );
         Ok(())
     }
@@ -478,7 +607,10 @@ impl<'s> Parser<'s> {
         }
         let mut args = Vec::new();
         loop {
-            ensure!(args.len() < 9, "Trop d’arguments.");
+            ensure!(
+                args.len() < 9,
+                t("Too many arguments.", "Trop d’arguments.")
+            );
             args.push(self.expression(0, depth)?);
             if self.eat(")") {
                 break;
@@ -490,13 +622,18 @@ impl<'s> Parser<'s> {
         }
         match (name, args.as_slice()) {
             ("dot", [x, y]) => Ok(vec![self.graph.dot(x, y)?]),
-            ("mix", [a, b, t]) => {
+            ("mix", [a, b, factor]) => {
                 ensure!(
-                    a.len() == b.len() && a.len() <= 4 && (t.len() == 1 || t.len() == a.len()),
-                    "Dimensions incompatibles pour mix."
+                    a.len() == b.len()
+                        && a.len() <= 4
+                        && (factor.len() == 1 || factor.len() == a.len()),
+                    t(
+                        "Mismatched dimensions for mix.",
+                        "Dimensions incompatibles pour mix."
+                    )
                 );
                 let diff = self.graph.binary("-", b.clone(), a.clone())?;
-                let scaled = self.graph.binary("*", diff, t.clone())?;
+                let scaled = self.graph.binary("*", diff, factor.clone())?;
                 self.graph.binary("+", a.clone(), scaled)
             }
             ("length", [x]) => {
@@ -508,7 +645,13 @@ impl<'s> Parser<'s> {
     }
 
     fn expression(&mut self, min: u8, depth: u8) -> Result<Value> {
-        ensure!(depth < 24, "Expression GLSL trop imbriquée.");
+        ensure!(
+            depth < 24,
+            t(
+                "This GLSL expression is nested too deeply.",
+                "Expression GLSL trop imbriquée."
+            )
+        );
         let mut out = match self.take()? {
             "(" => {
                 let v = self.expression(0, depth + 1)?;
@@ -524,14 +667,19 @@ impl<'s> Parser<'s> {
                 let n = s
                     .trim_end_matches(['f', 'F'])
                     .parse::<f32>()
-                    .context("Nombre GLSL incorrect.")?;
+                    .context(t("Invalid GLSL number.", "Nombre GLSL incorrect."))?;
                 vec![literal(n)]
             }
             name if self.eat("(") => self.call(name, depth + 1)?,
             name => self
                 .vars
                 .get(name)
-                .with_context(|| format!("Variable « {name} » inconnue."))?
+                .with_context(|| {
+                    crate::trf!(
+                        "Unknown variable “{name}”.",
+                        "Variable « {name} » inconnue."
+                    )
+                })?
                 .read()?,
         };
         finite(&out)?;
@@ -562,7 +710,10 @@ impl<'s> Parser<'s> {
 fn finite(value: &Value) -> Result<()> {
     ensure!(
         value.iter().all(Channel::finite),
-        "Correction de couleur non finie."
+        t(
+            "Color correction produced a non-finite value.",
+            "Correction de couleur non finie."
+        )
     );
     Ok(())
 }

@@ -1,4 +1,6 @@
 //! Optional Bedrock resource pack. Import and activation belong to Minecraft.
+#[cfg(windows)]
+use crate::i18n::t;
 use crate::model;
 use anyhow::Result;
 use std::io::{Cursor, Write};
@@ -50,13 +52,15 @@ pub fn export(root: &Path) -> Result<String> {
             )
         };
         if result as isize > 32 {
-            return Ok(
-                "Après l’import, active Velyx · Java Motion dans Paramètres → Ressources globales."
-                    .into(),
-            );
+            return Ok(t(
+                "After importing, enable Velyx · Java Motion in Settings → Global Resources.",
+                "Après l’import, active Velyx · Java Motion dans Paramètres → Ressources globales.",
+            )
+            .into());
         }
     }
-    Ok(format!(
+    Ok(crate::trf!(
+        "Open {} with Minecraft, then enable the pack in Global Resources.",
         "Ouvre {} avec Minecraft, puis active le pack dans les ressources globales.",
         path.display()
     ))

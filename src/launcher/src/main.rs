@@ -4,6 +4,7 @@ mod editor;
 mod engine;
 mod files;
 mod glsl;
+mod i18n;
 #[cfg(windows)]
 mod identity;
 mod java;
@@ -37,11 +38,11 @@ fn launch() -> Result<()> {
     }
     #[cfg(not(windows))]
     let root = PathBuf::from(
-        std::env::var_os("VELYX_HOME")
-            .context("Sous Linux, indique un dossier de test avec VELYX_HOME.")?,
+        std::env::var_os("VELYX_HOME").context("Set VELYX_HOME to a test directory on Linux.")?,
     );
     let _guard = model::lock(&root)?;
     let mut lib = model::Library::open(&root)?;
+    i18n::set_english(lib.launcher_language == "en");
     for i in &mut lib.instances {
         if let Ok(source) = files::inspect(&i.dir(&root)) {
             i.kind = source.kind;

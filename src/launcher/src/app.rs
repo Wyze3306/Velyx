@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     editor::{self, Editor},
     engine::{self, Job, Update},
@@ -26,13 +27,6 @@ enum Page {
     Create,
     Detail,
 }
-const PAGES: [(Page, &str); 5] = [
-    (Page::Home, "Instances"),
-    (Page::Accounts, "Comptes"),
-    (Page::Modules, "Modules"),
-    (Page::Patcher, "Patcher"),
-    (Page::Settings, "Paramètres"),
-];
 
 pub struct Launcher {
     ctx: Context,
@@ -140,9 +134,9 @@ impl Launcher {
             return;
         }
         self.set_status(Ok(match job {
-            Job::Launch(_) | Job::Sessions => "Démarrage…",
-            Job::Discover => "Recherche des versions…",
-            Job::Install { .. } => "Préparation des fichiers…",
+            Job::Launch(_) | Job::Sessions => t("Launching…", "Démarrage…"),
+            Job::Discover => t("Looking for installed versions…", "Recherche des versions…"),
+            Job::Install { .. } => t("Preparing files…", "Préparation des fichiers…"),
         }
         .into()));
         let root = self.root.clone();
@@ -184,9 +178,10 @@ impl Launcher {
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.task = None;
-                    self.set_status(Err(anyhow::anyhow!(
+                    self.set_status(Err(anyhow::anyhow!(t(
+                        "Task interrupted. Check your library before trying again.",
                         "Tâche interrompue. Vérifie la bibliothèque avant de réessayer."
-                    )));
+                    ))));
                 }
             }
         }
@@ -235,9 +230,10 @@ impl Launcher {
                 self.power = hold;
             } else if hold {
                 self.library.high_power = false;
-                self.set_status(Err(anyhow::anyhow!(
+                self.set_status(Err(anyhow::anyhow!(t(
+                    "High performance mode is unavailable on this computer.",
                     "Mode haute performance indisponible sur cet ordinateur."
-                )));
+                ))));
             }
         }
     }
@@ -247,7 +243,11 @@ impl Launcher {
             || self.patcher.as_ref().is_some_and(Patcher::dirty)
         {
             self.error = true;
-            self.status = "Enregistre ou annule tes changements avant de continuer.".into();
+            self.status = t(
+                "Save or discard your changes before continuing.",
+                "Enregistre ou annule tes changements avant de continuer.",
+            )
+            .into();
             return true;
         }
         false
@@ -350,13 +350,17 @@ impl Launcher {
             return;
         };
         let accepted = matches!(action, welcome::Action::Save);
+        let fresh =
+            first && !self.library.welcome_done && !self.root.join("launcher.json").is_file();
         if (accepted || first)
             && !self.commit(
                 |lib| {
-                    lib.welcome_done = true;
-                    if accepted {
-                        lib.preferences = Some(choices);
-                    }
+                    apply_setup(
+                        lib,
+                        accepted.then_some(choices),
+                        crate::i18n::english(),
+                        fresh,
+                    );
                     Ok(())
                 },
                 "",
@@ -376,7 +380,14 @@ impl Launcher {
             ui.label(RichText::new("Velyx").size(27.).strong());
         });
         ui.add_space(35.);
-        for (index, (page, label)) in PAGES.iter().enumerate() {
+        let pages = [
+            (Page::Home, "Instances"),
+            (Page::Accounts, t("Accounts", "Comptes")),
+            (Page::Modules, "Modules"),
+            (Page::Patcher, "Patcher"),
+            (Page::Settings, t("Settings", "Paramètres")),
+        ];
+        for (index, (page, label)) in pages.iter().enumerate() {
             let active = self.page == *page
                 || *page == Page::Home && matches!(self.page, Page::Create | Page::Detail);
             if !self.library.advanced && *page == Page::Patcher {
@@ -390,12 +401,20 @@ impl Launcher {
             let mut advanced = self.library.advanced;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.;
+                ui.spacing_mut().button_padding.x = 6.;
                 for (value, label, hint) in [
-                    (false, "Simple", "Les réglages essentiels"),
+                    (
+                        false,
+                        "Simple",
+                        t("Essential settings", "Les réglages essentiels"),
+                    ),
                     (
                         true,
-                        "Avancé",
-                        "Tous les modules, Patcher et les outils Windows",
+                        t("Advanced", "Avancé"),
+                        t(
+                            "All modules, Patcher and Windows tools",
+                            "Tous les modules, Patcher et les outils Windows",
+                        ),
                     ),
                 ] {
                     let chosen = value == advanced;
@@ -403,7 +422,7 @@ impl Launcher {
                     let text = RichText::new(label).color(if chosen { c.accent } else { c.muted });
                     if ui
                         .add_sized(
-                            [81., 36.],
+                            [86., 36.],
                             Button::new(text)
                                 .selected(chosen)
                                 .stroke(Stroke::NONE)
@@ -432,11 +451,11 @@ impl Launcher {
                     self.job(Job::Discover);
                 }
             }
-            ui.label(dim(ui, "Mode d’interface").small());
+            ui.label(dim(ui, t("Interface mode", "Mode d’interface")).small());
             ui.separator();
             ui.horizontal(|ui| {
                 let mut dark = self.library.dark;
-                if toggle(ui, &mut dark, "Mode sombre").changed()
+                if toggle(ui, &mut dark, t("Dark mode", "Mode sombre")).changed()
                     && self.commit(
                         |lib| {
                             lib.dark = dark;
@@ -448,7 +467,7 @@ impl Launcher {
                     set_theme(ui.ctx(), dark);
                     self.scene = panorama(ui.ctx(), dark);
                 }
-                ui.label("Mode sombre");
+                ui.label(t("Dark mode", "Mode sombre"));
             });
             ui.add_space(6.);
             ui.horizontal(|ui| {
@@ -459,9 +478,9 @@ impl Launcher {
                 };
                 status_dot(ui, color);
                 ui.label(match self.active.len() {
-                    0 => "Jeu fermé".into(),
-                    1 => "1 jeu ouvert".into(),
-                    n => format!("{n} jeux ouverts"),
+                    0 => t("No game running", "Jeu fermé").into(),
+                    1 => t("1 game running", "1 jeu ouvert").into(),
+                    n => crate::trf!("{n} games running", "{n} jeux ouverts"),
                 });
             });
         });
@@ -475,40 +494,48 @@ impl Launcher {
             .filter(|i| !i.archived)
             .count();
         let single = count == 1 && !self.library.advanced && !self.archive;
-        let accounts = self.library.accounts.len();
-        let subtitle = format!(
-            "{count} instance{}    /    {accounts} compte{}    /    {} en jeu",
-            plural(count),
-            plural(accounts),
-            self.active.len()
-        );
         let subtitle = if self.library.advanced {
-            subtitle
+            let accounts = self.library.accounts.len();
+            crate::trf!(
+                "{count} instance{}    /    {accounts} account{}    /    {} running",
+                "{count} instance{}    /    {accounts} compte{}    /    {} en jeu",
+                plural(count),
+                plural(accounts),
+                self.active.len()
+            )
         } else {
             match (count, self.active.len()) {
-                (0, _) => "Crée ta première instance pour commencer.".into(),
+                (0, _) => t(
+                    "Create your first instance to get started.",
+                    "Crée ta première instance pour commencer.",
+                )
+                .into(),
                 (1, 0) if single => {
                     let i = self.library.instances.iter().find(|i| !i.archived).unwrap();
                     if i.inject_velyx {
-                        format!("Profil   ·   {}", i.profile)
+                        crate::trf!("Profile   ·   {}", "Profil   ·   {}", i.profile)
                     } else {
                         "Minecraft Bedrock".into()
                     }
                 }
-                (_, 0) => "Choisis une ou plusieurs instances.".into(),
-                (_, 1) => "Une partie en cours".into(),
-                (_, n) => format!("{n} parties en cours"),
+                (_, 0) => t(
+                    "Choose one or more instances.",
+                    "Choisis une ou plusieurs instances.",
+                )
+                .into(),
+                (_, 1) => t("1 game running", "Une partie en cours").into(),
+                (_, n) => crate::trf!("{n} games running", "{n} parties en cours"),
             }
         };
         horizon(
             ui,
             &self.scene,
             if count == 0 {
-                "Bienvenue sur Velyx"
+                t("Welcome to Velyx", "Bienvenue sur Velyx")
             } else if single && self.active.is_empty() {
-                "Tout est prêt pour jouer"
+                t("Ready to play", "Tout est prêt pour jouer")
             } else {
-                "Mes instances"
+                t("My instances", "Mes instances")
             },
             &subtitle,
         );
@@ -532,17 +559,23 @@ impl Launcher {
         if count == 0 && !has_archived {
             ui.add_space(35.);
             ui.vertical_centered(|ui| {
-                ui.heading("Prépare ta première partie");
+                ui.heading(t("Set up your first game", "Prépare ta première partie"));
                 ui.label(dim(
                     ui,
-                    "Choisis une installation Bedrock, puis donne un nom à ton instance.",
+                    t(
+                        "Choose a Bedrock installation and give your instance a name.",
+                        "Choisis une installation Bedrock, puis donne un nom à ton instance.",
+                    ),
                 ));
                 ui.label(dim(
                     ui,
-                    "Tu pourras associer un compte et ajuster les modules avant de jouer.",
+                    t(
+                        "You can link an account and customize modules before you play.",
+                        "Tu pourras associer un compte et ajuster les modules avant de jouer.",
+                    ),
                 ));
                 ui.add_space(14.);
-                if primary(ui, "+   Créer une instance").clicked() {
+                if primary(ui, t("+   Create an instance", "+   Créer une instance")).clicked() {
                     self.navigate(Page::Create);
                 }
             });
@@ -557,7 +590,7 @@ impl Launcher {
                 if ui
                     .add_enabled(
                         !ready.is_empty(),
-                        Checkbox::new(&mut all, "Tout sélectionner"),
+                        Checkbox::new(&mut all, t("Select all", "Tout sélectionner")),
                     )
                     .changed()
                 {
@@ -574,18 +607,30 @@ impl Launcher {
                     .collect();
                 let group = self.library.group_targets(&ready);
                 if !targets.is_empty() {
-                    if primary(ui, &format!("Lancer la sélection ({})", targets.len())).clicked() {
+                    if primary(
+                        ui,
+                        &crate::trf!(
+                            "Launch selected ({})",
+                            "Lancer la sélection ({})",
+                            targets.len()
+                        ),
+                    )
+                    .clicked()
+                    {
                         self.job(Job::Launch(targets.clone()));
                     }
                     if targets.len() > 1 && targets != self.library.group {
                         let label = if self.library.group.is_empty() {
-                            "Épingler"
+                            t("Pin", "Épingler")
                         } else {
-                            "Remplacer"
+                            t("Replace", "Remplacer")
                         };
                         if ui
                             .button(label)
-                            .on_hover_text("Mémoriser cette sélection comme groupe de lancement")
+                            .on_hover_text(t(
+                                "Save this selection as a launch group",
+                                "Mémoriser cette sélection comme groupe de lancement",
+                            ))
                             .clicked()
                         {
                             self.commit(
@@ -593,7 +638,10 @@ impl Launcher {
                                     lib.group = targets;
                                     Ok(())
                                 },
-                                "Groupe épinglé. Tu pourras le relancer en un clic.",
+                                t(
+                                    "Group pinned. You can now launch it with one click.",
+                                    "Groupe épinglé. Tu pourras le relancer en un clic.",
+                                ),
                             );
                             self.selected.clear();
                         }
@@ -609,9 +657,13 @@ impl Launcher {
                         .add_enabled(
                             !group.is_empty(),
                             Button::new(if group.is_empty() {
-                                "Groupe indisponible".to_string()
+                                t("Group unavailable", "Groupe indisponible").to_string()
                             } else {
-                                format!("Lancer mon groupe ({})", group.len())
+                                crate::trf!(
+                                    "Launch group ({})",
+                                    "Lancer mon groupe ({})",
+                                    group.len()
+                                )
                             }),
                         )
                         .on_hover_text(names)
@@ -621,7 +673,7 @@ impl Launcher {
                     }
                     if ui
                         .small_button("×")
-                        .on_hover_text("Détacher ce groupe")
+                        .on_hover_text(t("Unpin this group", "Détacher ce groupe"))
                         .clicked()
                     {
                         self.commit(
@@ -629,23 +681,30 @@ impl Launcher {
                                 lib.group.clear();
                                 Ok(())
                             },
-                            "Groupe détaché. Les instances sont conservées.",
+                            t(
+                                "Group unpinned. Your instances are still available.",
+                                "Groupe détaché. Les instances sont conservées.",
+                            ),
                         );
                     }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let label = if ui.available_width() < 260. && has_archived {
-                    "+   Ajouter"
+                    t("+   Add", "+   Ajouter")
                 } else {
-                    "+   Nouvelle instance"
+                    t("+   New instance", "+   Nouvelle instance")
                 };
                 if ui.button(label).clicked() {
                     self.navigate(Page::Create);
                 }
                 if has_archived
                     && ui
-                        .button(if self.archive { "Retour" } else { "Archives" })
+                        .button(if self.archive {
+                            t("Back", "Retour")
+                        } else {
+                            t("Archive", "Archives")
+                        })
                         .clicked()
                 {
                     self.archive = !self.archive;
@@ -659,8 +718,7 @@ impl Launcher {
                 let alias = self
                     .library
                     .account(&i.id)
-                    .map(|a| a.label.clone())
-                    .unwrap_or_else(|| "Sans compte".into());
+                    .map(|a| a.label.clone());
                 ui.push_id(&i.id, |ui| {
                     card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -694,10 +752,13 @@ impl Launcher {
                                     )
                                     .on_hover_text(&i.name);
                                     let label = if !self.library.advanced {
-                                        if alias == "Sans compte" {format!("Bedrock {}",i.game_version)}else{format!("{alias}   ·   Bedrock {}",i.game_version)}
+                                        match alias.as_deref() {
+                                            Some(label) => format!("{label}   ·   Bedrock {}", i.game_version),
+                                            None => format!("Bedrock {}", i.game_version),
+                                        }
                                     } else {format!(
                                         "{}   ·   {}   ·   {}",
-                                        alias,
+                                        alias.as_deref().unwrap_or(t("No account", "Sans compte")),
                                         if i.inject_velyx {
                                             &i.profile
                                         } else {
@@ -711,41 +772,46 @@ impl Launcher {
                             );
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if i.archived {
-                                    if ui.button("Restaurer").clicked() {
+                                    if ui.button(t("Restore", "Restaurer")).clicked() {
                                         self.commit(
                                             |lib| {
                                                 find_mut(lib, &i.id)?.archived = false;
                                                 Ok(())
                                             },
-                                            "Instance restaurée.",
+                                            t("Instance restored.", "Instance restaurée."),
                                         );
                                     }
                                     return;
                                 }
                                 if let Some(pid) = running {
                                     let text = if !self.library.advanced {
-                                        "En jeu".into()
+                                        t("In game", "En jeu").into()
                                     } else if let Some(size) = self.memory.get(&pid) {
-                                        format!("{} Mio",size/1_048_576)
+                                        crate::trf!("{} MiB", "{} Mio", size / 1_048_576)
                                     } else {
                                         format!("PID {pid}")
                                     };
                                     let hint = if self.memory.contains_key(&pid) {
-                                        format!("PID {pid} · Mémoire résidente, pages partagées incluses")
-                                    } else {format!("PID {pid}")};
+                                        crate::trf!(
+                                            "PID {pid} · Resident memory including shared pages",
+                                            "PID {pid} · Mémoire résidente, pages partagées incluses"
+                                        )
+                                    } else {
+                                        format!("PID {pid}")
+                                    };
                                     ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(hint);
                                     status_dot(ui,colors(ui).accent);
                                 } else {
                                     let play = if has_selection {
-                                        ui.add_sized([100., 44.], Button::new("Jouer"))
+                                        ui.add_sized([100., 44.], Button::new(t("Play", "Jouer")))
                                     } else {
-                                        primary(ui, "  ▶    Jouer  ")
+                                        primary(ui, t("  ▶    Play  ", "  ▶    Jouer  "))
                                     };
                                     if play.clicked() {
                                         self.job(Job::Launch(vec![i.id.clone()]));
                                     }
                                 }
-                                if ui.button("Gérer").clicked() {
+                                if ui.button(t("Manage", "Gérer")).clicked() {
                                     self.account = self
                                         .library
                                         .account(&i.id)
@@ -766,8 +832,8 @@ impl Launcher {
 
     fn choose_source(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            ui.heading("Installation Bedrock");
-            if ui.button("Actualiser").clicked() {
+            ui.heading(t("Bedrock installation", "Installation Bedrock"));
+            if ui.button(t("Refresh", "Actualiser")).clicked() {
                 self.job(Job::Discover);
             }
         });
@@ -805,8 +871,11 @@ impl Launcher {
             ui.horizontal_wrapped(|ui| {
                 #[cfg(windows)]
                 if ui
-                    .button("Parcourir…")
-                    .on_hover_text("Choisir Minecraft.Windows.exe")
+                    .button(t("Browse…", "Parcourir…"))
+                    .on_hover_text(t(
+                        "Select Minecraft.Windows.exe",
+                        "Choisir Minecraft.Windows.exe",
+                    ))
                     .clicked()
                 {
                     match platform::choose_file(false) {
@@ -818,10 +887,13 @@ impl Launcher {
                 let response = ui.add(
                     TextEdit::singleline(&mut self.manual)
                         .desired_width((ui.available_width() - 112.).max(96.))
-                        .hint_text("Ou colle le chemin du dossier"),
+                        .hint_text(t("Or paste a folder path", "Ou colle le chemin du dossier")),
                 );
                 if ui
-                    .add_enabled(!self.manual.trim().is_empty(), Button::new("Utiliser"))
+                    .add_enabled(
+                        !self.manual.trim().is_empty(),
+                        Button::new(t("Use folder", "Utiliser")),
+                    )
                     .clicked()
                     || (response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
                 {
@@ -830,7 +902,13 @@ impl Launcher {
             });
             if let Some(path) = selected {
                 let result = (|| {
-                    ensure!(path.is_absolute(), "Saisis le chemin complet du dossier.");
+                    ensure!(
+                        path.is_absolute(),
+                        t(
+                            "Enter the full folder path.",
+                            "Saisis le chemin complet du dossier."
+                        )
+                    );
                     let source = files::inspect(&path)?;
                     if let Some(index) = self.sources.iter().position(|s| s.path == source.path) {
                         self.source = index;
@@ -840,7 +918,7 @@ impl Launcher {
                         self.sources.push(source);
                     }
                     self.manual.clear();
-                    Ok("Version locale détectée.".into())
+                    Ok(t("Local version detected.", "Version locale détectée.").into())
                 })();
                 self.set_status(result);
             }
@@ -848,15 +926,24 @@ impl Launcher {
         if advanced || empty {
             manual(ui);
         } else {
-            ui.collapsing("Choisir un autre dossier", manual);
+            ui.collapsing(
+                t("Choose a different folder", "Choisir un autre dossier"),
+                manual,
+            );
         }
         if let Some(s) = self.sources.get(self.source) {
             match s.kind {
                 Kind::Gdk => {
-                    ui.label(dim(ui, "GDK utilise le lancement direct. Les comptes Xbox et les mondes peuvent être partagés sous le même utilisateur Windows."));
+                    ui.label(dim(ui, t(
+                        "GDK launches directly. Instances running under the same Windows user may share Xbox accounts and worlds.",
+                        "GDK utilise le lancement direct. Les comptes Xbox et les mondes peuvent être partagés sous le même utilisateur Windows.",
+                    )));
                 }
                 Kind::Uwp => {
-                    ui.label(dim(ui, "Ce paquet UWP reçoit une identité Windows dédiée. Active le mode développeur pour l’enregistrer."));
+                    ui.label(dim(ui, t(
+                        "This UWP package gets its own Windows identity. Enable Developer Mode to register it.",
+                        "Ce paquet UWP reçoit une identité Windows dédiée. Active le mode développeur pour l’enregistrer.",
+                    )));
                 }
             }
         }
@@ -869,12 +956,16 @@ impl Launcher {
             .iter()
             .find(|a| a.id == self.account)
             .map(|a| a.label.as_str())
-            .unwrap_or("Sans compte");
+            .unwrap_or(t("No account", "Sans compte"));
         ComboBox::from_id_salt("bind")
             .width(210.)
             .selected_text(label)
             .show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.account, String::new(), "Sans compte");
+                ui.selectable_value(
+                    &mut self.account,
+                    String::new(),
+                    t("No account", "Sans compte"),
+                );
                 for a in &self.library.accounts {
                     if a.instance_id.is_empty() || a.instance_id == id {
                         ui.selectable_value(&mut self.account, a.id.clone(), &a.label);
@@ -888,28 +979,37 @@ impl Launcher {
             ui.horizontal(|ui| {
                 setup_progress(ui, 2);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("‹   Modifier mon profil").clicked() {
+                    if ui
+                        .button(t("‹   Edit my profile", "‹   Modifier mon profil"))
+                        .clicked()
+                    {
                         self.welcome = self.library.preferences;
                         self.status.clear();
                         self.error = false;
                     }
                 });
             });
-            ui.heading("Prépare ta première partie");
+            ui.heading(t("Set up your first game", "Prépare ta première partie"));
         } else {
-            if ui.button("‹   Mes instances").clicked() {
+            if ui
+                .button(t("‹   My instances", "‹   Mes instances"))
+                .clicked()
+            {
                 self.navigate(Page::Home);
             }
-            ui.heading("Nouvelle instance");
+            ui.heading(t("New instance", "Nouvelle instance"));
         }
         ScrollArea::vertical().show(ui, |ui| {
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label("Nom de l’instance");
+                ui.label(t("Instance name", "Nom de l’instance"));
                 ui.add(
                     TextEdit::singleline(&mut self.name)
                         .char_limit(64)
-                        .hint_text("Par exemple, Survie entre amis"),
+                        .hint_text(t(
+                            "For example, Survival with friends",
+                            "Par exemple, Survie entre amis",
+                        )),
                 );
                 if self
                     .library
@@ -917,22 +1017,32 @@ impl Launcher {
                     .iter()
                     .any(|a| a.instance_id.is_empty())
                 {
-                    ui.label("Compte associé");
+                    ui.label(t("Linked account", "Compte associé"));
                     self.account_combo(ui, "");
                 }
                 ui.label(dim(
                     ui,
-                    "Connecte-toi à Xbox dans le jeu. Tu pourras associer un nom dans Comptes.",
+                    t(
+                        "Sign in to Xbox in the game. You can add a label under Accounts.",
+                        "Connecte-toi à Xbox dans le jeu. Tu pourras associer un nom dans Comptes.",
+                    ),
                 ));
                 ui.separator();
                 self.choose_source(ui);
                 ui.separator();
                 if let Some(p) = self.library.preferences {
-                    ui.label(dim(ui, format!("Profil de démarrage   ·   {}", p.label())));
+                    ui.label(dim(
+                        ui,
+                        crate::trf!(
+                            "Startup profile   ·   {}",
+                            "Profil de démarrage   ·   {}",
+                            p.label()
+                        ),
+                    ));
                 }
                 let can = !self.name.trim().is_empty() && self.source < self.sources.len();
                 ui.add_enabled_ui(can, |ui| {
-                    if primary(ui, "Créer l’instance").clicked() {
+                    if primary(ui, t("Create instance", "Créer l’instance")).clicked() {
                         self.job(Job::Install {
                             source: self.sources[self.source].clone(),
                             name: self.name.clone(),
@@ -949,14 +1059,20 @@ impl Launcher {
         let Some(mut item) = self.draft.take() else {
             return;
         };
-        if ui.button("‹   Mes instances").clicked() {
+        if ui
+            .button(t("‹   My instances", "‹   Mes instances"))
+            .clicked()
+        {
             self.navigate(Page::Home);
         }
         let busy = self.active.contains_key(&item.id);
         if busy {
             ui.colored_label(
                 colors(ui).warn,
-                "Ferme cette instance pour modifier ses réglages.",
+                t(
+                    "Close this instance to change its settings.",
+                    "Ferme cette instance pour modifier ses réglages.",
+                ),
             );
         }
         ui.add_enabled_ui(!busy, |ui| {
@@ -967,48 +1083,66 @@ impl Launcher {
                         block(ui, &item.id);
                         ui.vertical(|ui| {
                             ui.heading(&item.name);
-                            ui.label(dim(ui, format!("{}   ·   {}   ·   {} min enregistrées", item.kind.label(), item.game_version, item.total_play_seconds / 60)));
+                            ui.label(dim(ui, crate::trf!("{}   ·   {}   ·   {} min played", "{}   ·   {}   ·   {} min enregistrées", item.kind.label(), item.game_version, item.total_play_seconds / 60)));
                         });
                     });
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.label("Nom");
+                        ui.label(t("Name", "Nom"));
                         ui.add(TextEdit::singleline(&mut item.name).char_limit(64).desired_width(200.));
-                        ui.label("Compte");
+                        ui.label(t("Account", "Compte"));
                         self.account_combo(ui, &item.id);
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut item.inject_velyx, "Charger Velyx en jeu");
+                        ui.checkbox(&mut item.inject_velyx, t("Load Velyx in game", "Charger Velyx en jeu"));
                     });
                     if item.inject_velyx {
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("Profil au lancement");
+                            ui.label(t("Startup profile", "Profil au lancement"));
                             profile_combo(ui, &mut item.profile, &self.profiles);
                             if let Some(p)=self.library.preferences
-                                && ui.button("Utiliser mon profil").on_hover_text(p.label()).clicked(){
+                                && ui.button(t(
+                                    "Use my profile",
+                                    "Utiliser mon profil",
+                                )).on_hover_text(p.label()).clicked(){
                                 let result=(||{
-                                    ensure!(platform::pid(&self.root, &item, &platform::processes()?).is_none(),"Ferme cette instance avant de changer le profil.");
+                                    ensure!(platform::pid(&self.root, &item, &platform::processes()?).is_none(),t(
+                                        "Close this instance before changing the profile.",
+                                        "Ferme cette instance avant de changer le profil.",
+                                    ));
                                     item.profile=p.install(&self.root,&item)?;
                                     item.guided=true;
                                     self.profiles=editor::profiles(&self.root,&item);
-                                    Ok("Profil prêt. Enregistre pour l’utiliser au prochain lancement.".into())
+                                    Ok(t(
+                                        "Profile ready. Save to use it next time you launch.",
+                                        "Profil prêt. Enregistre pour l’utiliser au prochain lancement.",
+                                    ).into())
                                 })(); self.set_status(result);
                             }
                         });
                     }
                     if item.kind == Kind::Gdk {
-                        ui.label(dim(ui, "Les données Xbox et Bedrock peuvent être communes aux instances GDK. Utilise Comptes pour ouvrir une session Windows distincte."));
+                        ui.label(dim(ui, t(
+                            "GDK instances may share Xbox and Bedrock data. Use Accounts to open a separate Windows session.",
+                            "Les données Xbox et Bedrock peuvent être communes aux instances GDK. Utilise Comptes pour ouvrir une session Windows distincte.",
+                        )));
                     }
                     ui.horizontal(|ui| {
-                        let save = primary(ui, "Enregistrer").clicked();
-                        let edit = ui.button("Enregistrer et modifier les modules").clicked();
+                        let save = primary(ui, t("Save", "Enregistrer")).clicked();
+                        let edit = ui.button(t(
+                            "Save and edit modules",
+                            "Enregistrer et modifier les modules",
+                        )).clicked();
                         if save || edit {
                             let account = self.account.clone();
                             item.name = item.name.trim().to_owned();
                             if self.commit(
                                 |lib| {
-                                    ensure!(!item.name.is_empty(), "Nom manquant");
-                                    ensure!(!lib.instances.iter().any(|i| i.id != item.id && i.name.to_lowercase() == item.name.to_lowercase()), "Nom déjà utilisé");
+                                    ensure!(!item.name.is_empty(), t("Enter a name.", "Nom manquant"));
+                                    ensure!(!lib.instances.iter().any(|i| i.id != item.id && i.name.to_lowercase() == item.name.to_lowercase()), t(
+                                        "This name is already in use.",
+                                        "Nom déjà utilisé",
+                                    ));
                                     let target = find_mut(lib, &item.id)?;
                                     target.profile.clone_from(&item.profile);
                                     target.guided=item.guided;
@@ -1016,7 +1150,7 @@ impl Launcher {
                                     target.inject_velyx = item.inject_velyx;
                                     lib.bind(&item.id, &account)
                                 },
-                                "Instance enregistrée.",
+                                t("Instance saved.", "Instance enregistrée."),
                             ) {
                                 if edit {
                                     self.navigate(Page::Modules);
@@ -1028,38 +1162,71 @@ impl Launcher {
                     });
                 });
                 if !self.library.advanced {
-                    ui.label(dim(ui, "Le mode Avancé donne accès aux versions, aux graphismes et à l’archivage."));
+                    ui.label(dim(ui, t(
+                        "Switch to Advanced mode to change versions, adjust graphics or archive this instance.",
+                        "Le mode Avancé donne accès aux versions, aux graphismes et à l’archivage.",
+                    )));
                     return;
                 }
                 card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.heading("Graphismes");
-                    ui.label(dim(ui, if item.kind == Kind::Gdk { "Les préréglages GDK s’appliquent aux données partagées de cet utilisateur Windows." } else { "La première modification conserve une copie du fichier options.txt de cette instance." }));
+                    ui.heading(t("Graphics", "Graphismes"));
+                    ui.label(dim(ui, if item.kind == Kind::Gdk { t(
+                        "GDK presets apply to shared data for this Windows user.",
+                        "Les préréglages GDK s’appliquent aux données partagées de cet utilisateur Windows.",
+                    ) } else { t(
+                        "Velyx backs up this instance’s options.txt the first time you change a setting.",
+                        "La première modification conserve une copie du fichier options.txt de cette instance.",
+                    ) }));
                     ui.horizontal_wrapped(|ui| {
-                        for (name, preset) in [("Performance", Preset::Fast), ("Équilibré", Preset::Balanced), ("Restaurer l’original", Preset::Restore)] {
+                        for (name, preset) in [("Performance", Preset::Fast), (t(
+                            "Balanced",
+                            "Équilibré",
+                        ), Preset::Balanced), (t(
+                            "Restore original",
+                            "Restaurer l’original",
+                        ), Preset::Restore)] {
                             if ui.button(name).clicked() {
-                                self.set_status(options::apply(&self.root, &item, preset).map(|_| "Options graphiques enregistrées.".into()));
+                                self.set_status(options::apply(&self.root, &item, preset).map(|_| t(
+                                    "Graphics settings saved.",
+                                    "Options graphiques enregistrées.",
+                                ).into()));
                             }
                         }
                     });
-                    if ui.button("Réduire les mouvements de caméra selon Patcher").on_hover_text("Désactive le balancement ou les secousses si le réglage correspondant est actif dans Patcher et présent dans options.txt.").clicked(){
-                        self.set_status(options::from_patcher(&self.root, &item).map(|_| "Options de caméra enregistrées.".into()));
+                    if ui.button(t(
+                        "Apply Patcher’s reduced camera motion settings",
+                        "Réduire les mouvements de caméra selon Patcher",
+                    )).on_hover_text(t(
+                        "Disables view bobbing or camera shake if enabled in Patcher and supported by options.txt.",
+                        "Désactive le balancement ou les secousses si le réglage correspondant est actif dans Patcher et présent dans options.txt.",
+                    )).clicked(){
+                        self.set_status(options::from_patcher(&self.root, &item).map(|_| t(
+                            "Camera settings saved.",
+                            "Options de caméra enregistrées.",
+                        ).into()));
                     }
                     let key = if item.kind == Kind::Uwp { format!("{}!{}", item.package_family_name, item.application_id) } else { item.dir(&self.root).join(files::GAME).to_string_lossy().to_string() };
-                    self.tuning(ui, &key, "Utiliser le GPU haute performance");
+                    self.tuning(ui, &key, t("Use the high-performance GPU", "Utiliser le GPU haute performance"));
                 });
                 card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     self.choose_source(ui);
                     let source = self.sources.get(self.source).cloned();
-                    if ui.add_enabled(source.as_ref().is_some_and(|s| s.kind == item.kind), Button::new("Changer de version")).clicked() {
+                    if ui.add_enabled(source.as_ref().is_some_and(|s| s.kind == item.kind), Button::new(t(
+                        "Change version",
+                        "Changer de version",
+                    ))).clicked() {
                         self.confirm = Some("replace".into());
                     }
                     if self.confirm.as_deref() == Some("replace")
                         && let Some(source) = source
                     {
-                        ui.colored_label(colors(ui).warn, "Les fichiers du jeu seront remplacés. Sauvegarde tes mondes avant un changement de version.");
-                        if ui.button("Confirmer le remplacement").clicked() {
+                        ui.colored_label(colors(ui).warn, t(
+                            "This will replace your game files. Back up your worlds before changing versions.",
+                            "Les fichiers du jeu seront remplacés. Sauvegarde tes mondes avant un changement de version.",
+                        ));
+                        if ui.button(t("Confirm replacement", "Confirmer le remplacement")).clicked() {
                             self.job(Job::Install {
                                 source,
                                 name: item.name.clone(),
@@ -1072,17 +1239,26 @@ impl Launcher {
                 });
                 ui.label(dim(ui, item.dir(&self.root).display().to_string()).small());
                 let profile_path = item.client(&self.root);
-                ui.label(dim(ui, format!("Profils et journaux  ·  {}", profile_path.display())).small());
-                if profile_path.is_dir() && ui.button("Ouvrir les fichiers du client").clicked() {
-                    self.set_status(std::process::Command::new("explorer.exe").arg(profile_path).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
+                ui.label(dim(ui, crate::trf!("Profiles and logs  ·  {}", "Profils et journaux  ·  {}", profile_path.display())).small());
+                if profile_path.is_dir() && ui.button(t(
+                    "Open client files",
+                    "Ouvrir les fichiers du client",
+                )).clicked() {
+                    self.set_status(std::process::Command::new("explorer.exe").arg(profile_path).spawn().map(|_| t(
+                        "Folder opened.",
+                        "Dossier ouvert.",
+                    ).into()).map_err(Into::into));
                 }
-                if ui.button("Archiver sans supprimer les fichiers").clicked()
+                if ui.button(t("Archive and keep files", "Archiver sans supprimer les fichiers")).clicked()
                     && self.commit(
                         |lib| {
                             find_mut(lib, &item.id)?.archived = true;
                             lib.bind(&item.id, "")
                         },
-                        "Instance archivée. Les fichiers sont conservés.",
+                        t(
+                            "Instance archived. Your files are safe.",
+                            "Instance archivée. Les fichiers sont conservés.",
+                        ),
                     )
                 {
                     self.page = Page::Home;
@@ -1094,16 +1270,28 @@ impl Launcher {
     }
 
     fn accounts(&mut self, ui: &mut Ui) {
-        ui.heading("Comptes");
-        ui.label(dim(ui, "Donne un nom à tes comptes pour t’y retrouver. La connexion Xbox se fait dans Minecraft."));
+        ui.heading(t("Accounts", "Comptes"));
+        ui.label(dim(ui, t(
+            "Give your accounts labels so you can tell them apart. Sign in to Xbox in Minecraft.",
+            "Donne un nom à tes comptes pour t’y retrouver. La connexion Xbox se fait dans Minecraft.",
+        )));
         ScrollArea::vertical().id_salt("accounts").show(ui, |ui| {
             self.session_panel(ui);
-            ui.heading("Mes repères");
+            ui.heading(t("Account labels", "Mes repères"));
             ui.horizontal(|ui| {
-                let resp = ui.add(TextEdit::singleline(&mut self.alias).char_limit(48).hint_text("Nom du compte"));
-                if primary(ui, "+   Ajouter").clicked() || (resp.lost_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
+                let resp = ui.add(TextEdit::singleline(&mut self.alias).char_limit(48).hint_text(t(
+                    "Account name",
+                    "Nom du compte",
+                )));
+                if primary(ui, t(
+                    "+   Add",
+                    "+   Ajouter",
+                )).clicked() || (resp.lost_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
                     let name = self.alias.clone();
-                    if self.commit(|lib| lib.add_account(&name).map(|_| ()), "Compte ajouté. Crée une instance ou choisis Modifier pour en associer une.") {
+                    if self.commit(|lib| lib.add_account(&name).map(|_| ()), t(
+                        "Account added. Create an instance or select Edit to link an existing one.",
+                        "Compte ajouté. Crée une instance ou choisis Modifier pour en associer une.",
+                    )) {
                         self.alias.clear();
                     }
                 }
@@ -1112,11 +1300,14 @@ impl Launcher {
                 ui.push_id(&a.id, |ui| {
                     card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        let label = |lib: &Library, id: &str| lib.instances.iter().find(|i| i.id == id).map(|i| i.name.clone()).unwrap_or("Aucune instance".into());
+                        let label = |lib: &Library, id: &str| lib.instances.iter().find(|i| i.id == id).map(|i| i.name.clone()).unwrap_or(t(
+                            "No instance",
+                            "Aucune instance",
+                        ).into());
                         let mut edit = self.edit_account.clone().filter(|v| v.id == a.id);
                         if let Some(ref mut data) = edit {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label("Nom");
+                                ui.label(t("Name", "Nom"));
                                 ui.add(TextEdit::singleline(&mut data.label).desired_width(150.).char_limit(48));
                                 ui.label("Gamertag");
                                 ui.add(TextEdit::singleline(&mut data.gamertag).desired_width(150.).char_limit(48));
@@ -1127,23 +1318,35 @@ impl Launcher {
                             });
                             ui.horizontal_wrapped(|ui| {
                                 ComboBox::from_id_salt("account-instance").selected_text(label(&self.library, &data.instance_id)).show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut data.instance_id, String::new(), "Aucune instance");
+                                    ui.selectable_value(&mut data.instance_id, String::new(), t(
+                                        "No instance",
+                                        "Aucune instance",
+                                    ));
                                     for i in self.library.instances.iter().filter(|i| !i.archived) {
                                         if self.library.account(&i.id).is_none_or(|b| b.id == a.id) {
                                             ui.selectable_value(&mut data.instance_id, i.id.clone(), &i.name);
                                         }
                                     }
                                 });
-                                ui.add(TextEdit::singleline(&mut data.note).hint_text("Note facultative"));
+                                ui.add(TextEdit::singleline(&mut data.note).hint_text(t(
+                                    "Optional note",
+                                    "Note facultative",
+                                )));
                             });
                             self.edit_account = Some(data.clone());
                             ui.horizontal(|ui| {
-                                if primary(ui, "Enregistrer").clicked() {
+                                if primary(ui, t("Save", "Enregistrer")).clicked() {
                                     data.label = data.label.trim().into();
                                     if self.commit(
                                         |lib| {
-                                            ensure!(!data.label.is_empty() && !lib.accounts.iter().any(|b| b.id != a.id && b.label.to_lowercase() == data.label.to_lowercase()), "Nom vide ou déjà utilisé");
-                                            let target = lib.accounts.iter_mut().find(|b| b.id == a.id).context("Compte inconnu")?;
+                                            ensure!(!data.label.is_empty() && !lib.accounts.iter().any(|b| b.id != a.id && b.label.to_lowercase() == data.label.to_lowercase()), t(
+                                                "Enter a unique name.",
+                                                "Nom vide ou déjà utilisé",
+                                            ));
+                                            let target = lib.accounts.iter_mut().find(|b| b.id == a.id).context(t(
+                                                "Unknown account",
+                                                "Compte inconnu",
+                                            ))?;
                                             data.last_used_ms = target.last_used_ms;
                                             data.total_play_seconds = target.total_play_seconds;
                                             *target = data.clone();
@@ -1152,22 +1355,31 @@ impl Launcher {
                                             }
                                             Ok(())
                                         },
-                                        "Compte enregistré.",
+                                        t("Account saved.", "Compte enregistré."),
                                     ) {
                                         self.edit_account = None;
                                     }
                                 }
-                                if ui.button("Annuler").clicked() {
+                                if ui.button(t("Cancel", "Annuler")).clicked() {
                                     self.edit_account = None;
                                 }
-                                if ui.button(if self.confirm.as_ref() == Some(&a.id) { "Confirmer la suppression du libellé" } else { "Supprimer" }).clicked() {
+                                if ui.button(if self.confirm.as_ref() == Some(&a.id) { t(
+                                    "Confirm label removal",
+                                    "Confirmer la suppression du libellé",
+                                ) } else { t(
+                                    "Remove",
+                                    "Supprimer",
+                                ) }).clicked() {
                                     if self.confirm.as_ref() == Some(&a.id) {
                                         self.commit(
                                             |lib| {
                                                 lib.accounts.retain(|v| v.id != a.id);
                                                 Ok(())
                                             },
-                                            "Libellé supprimé. La connexion Xbox reste en place.",
+                                            t(
+                                                "Label removed. You’re still signed in to Xbox.",
+                                                "Libellé supprimé. La connexion Xbox reste en place.",
+                                            ),
                                         );
                                         self.edit_account = None;
                                         if self.account == a.id {
@@ -1187,13 +1399,13 @@ impl Launcher {
                                 } else {
                                     format!("{}   ·   {}", a.label, a.gamertag)
                                 };
-                                let info = format!("{}   ·   {} min enregistrées", label(&self.library, &a.instance_id), a.total_play_seconds / 60);
+                                let info = crate::trf!("{}   ·   {} min played", "{}   ·   {} min enregistrées", label(&self.library, &a.instance_id), a.total_play_seconds / 60);
                                 ui.allocate_ui_with_layout(vec2(ui.available_width() - 230., 48.), Layout::top_down(Align::Min), |ui| {
                                     ui.add(Label::new(RichText::new(&title).strong()).truncate()).on_hover_text(title);
                                     ui.add(Label::new(dim(ui, &info)).truncate()).on_hover_text(info);
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if ui.button("Modifier").clicked() {
+                                    if ui.button(t("Edit", "Modifier")).clicked() {
                                         self.edit_account = Some(a.clone());
                                         self.confirm = None;
                                     }
@@ -1203,7 +1415,10 @@ impl Launcher {
                                             self.name = self.library.suggested_name(&a.id);
                                             self.navigate(Page::Create);
                                         }
-                                    } else if !self.active.contains_key(&a.instance_id) && primary(ui, "▶   Jouer").clicked() {
+                                    } else if !self.active.contains_key(&a.instance_id) && primary(ui, t(
+                                        "▶   Play",
+                                        "▶   Jouer",
+                                    )).clicked() {
                                         self.job(Job::Launch(vec![a.instance_id.clone()]));
                                     }
                                 });
@@ -1220,20 +1435,26 @@ impl Launcher {
         use crate::sessions;
         card(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.heading("Jouer à plusieurs   ·   Xbox");
-            ui.label(dim(ui, "Une instance par utilisateur Windows. Connecte un compte Xbox différent dans chaque jeu et vérifie les gamertags."));
+            ui.heading(t("Multiple Xbox accounts", "Jouer à plusieurs   ·   Xbox"));
+            ui.label(dim(ui, t(
+                "Use one instance per Windows user. Sign in to a different Xbox account in each game and check the gamertags.",
+                "Une instance par utilisateur Windows. Connecte un compte Xbox différent dans chaque jeu et vérifie les gamertags.",
+            )));
             let label = self.library.instances.iter().find(|i| i.id==self.session_instance && !i.archived && i.kind==Kind::Gdk)
-                .map(|i|i.name.clone()).unwrap_or_else(|| "Aucune instance".into());
+                .map(|i|i.name.clone()).unwrap_or_else(|| t("No instance", "Aucune instance").into());
             ui.horizontal_wrapped(|ui| {
-                ui.label("Mon instance");
+                ui.label(t("My instance", "Mon instance"));
                 ComboBox::from_id_salt("session-choice").width(185.).selected_text(label).show_ui(ui,|ui|{
-                    ui.selectable_value(&mut self.session_instance, String::new(), "Aucune instance");
+                    ui.selectable_value(&mut self.session_instance, String::new(), t(
+                        "No instance",
+                        "Aucune instance",
+                    ));
                     for i in self.library.instances.iter().filter(|i| i.kind==Kind::Gdk && !i.archived) {
                         ui.selectable_value(&mut self.session_instance,i.id.clone(),format!("{} · {}",i.name,i.game_version));
                     }
                 });
                 let saved = self.library.session_instance == self.session_instance && self.library.session_users == self.session_users;
-                if ui.add_enabled(!saved, Button::new("Enregistrer")).clicked() {
+                if ui.add_enabled(!saved, Button::new(t("Save", "Enregistrer"))).clicked() {
                     let users = self.session_users.trim().to_owned();
                     let id = self.session_instance.clone();
                     if self.commit(|lib| {
@@ -1242,31 +1463,49 @@ impl Launcher {
                         lib.session_instance = id;
                         if !lib.session_instance.is_empty() { sessions::selected(lib)?; }
                         Ok(())
-                    }, "Préférences enregistrées pour cet utilisateur Windows.") {
+                    }, t(
+                        "Preferences saved for this Windows user.",
+                        "Préférences enregistrées pour cet utilisateur Windows.",
+                    )) {
                         self.session_users = users;
                     }
                 }
                 let ready = saved && sessions::selected(&self.library).is_ok() && !self.session_users.trim().is_empty();
                 ui.add_enabled_ui(ready, |ui| {
-                    if primary(ui, "Lancer ensemble").clicked() { self.job(Job::Sessions); }
+                    if primary(ui, t("Launch together", "Lancer ensemble")).clicked() { self.job(Job::Sessions); }
                 });
             });
-            ui.collapsing("Configurer les autres utilisateurs Windows", |ui| {
-                ui.label("1. Place Velyx.exe dans un dossier de confiance accessible aux deux utilisateurs. Utilise des comptes Windows standard.");
-                ui.label("2. Saisis un utilisateur par ligne. Windows demandera son mot de passe dans une fenêtre séparée.");
-                ui.add(TextEdit::multiline(&mut self.session_users).hint_text(r"PC\utilisateur").desired_rows(2).char_limit(780));
+            ui.collapsing(t("Set up other Windows users", "Configurer les autres utilisateurs Windows"), |ui| {
+                ui.label(t(
+                    "1. Put Velyx.exe in a trusted folder that both users can access. Use standard Windows accounts.",
+                    "1. Place Velyx.exe dans un dossier de confiance accessible aux deux utilisateurs. Utilise des comptes Windows standard.",
+                ));
+                ui.label(t(
+                    "2. Enter one username per line. Windows will ask for each password in a separate window.",
+                    "2. Saisis un utilisateur par ligne. Windows demandera son mot de passe dans une fenêtre séparée.",
+                ));
+                ui.add(TextEdit::multiline(&mut self.session_users).hint_text(t(r"PC\user", r"PC\utilisateur")).desired_rows(2).char_limit(780));
                 if let Ok(users) = sessions::names(&self.session_users) {
                     let users:Vec<_> = users.into_iter().map(str::to_owned).collect();
                     ui.horizontal_wrapped(|ui| {
                         for user in users {
-                            if ui.button(format!("Préparer {user}")).clicked() {
-                                self.set_status(platform::other_user(&user, "").map(|_| "Suis les indications de Windows. Velyx ne reçoit aucun mot de passe.".into()));
+                            if ui.button(crate::trf!("Set up {user}", "Préparer {user}")).clicked() {
+                                self.set_status(platform::other_user(&user, "").map(|_| t(
+                                    "Follow the Windows prompts. Velyx never receives your password.",
+                                    "Suis les indications de Windows. Velyx ne reçoit aucun mot de passe.",
+                                ).into()));
                             }
                         }
                     });
                 }
-                ui.label("3. Dans chaque Velyx, crée une instance GDK, sélectionne-la ici et enregistre. Ferme les autres lanceurs avant de lancer ensemble.");
-                ui.label(dim(ui, "Si Gaming Services refuse la connexion, ouvre une session Windows complète. Ne charge jamais le même monde deux fois."));
+                ui.label(t(
+                    "3. In each launcher, create a GDK instance, select it here and save. Close the other launchers before selecting Launch together.",
+                    "3. Dans chaque Velyx, crée une instance GDK, sélectionne-la ici et enregistre. Ferme les autres lanceurs avant de lancer ensemble.",
+                ));
+                ui.label(dim(ui, t(
+                    "If Gaming Services rejects the sign-in, sign in to Windows directly. Never open the same world twice.",
+                    "Si Gaming Services refuse la connexion, ouvre une session Windows complète. Ne charge jamais le même monde deux fois.",
+                )));
             });
         });
         ui.add_space(6.);
@@ -1281,8 +1520,11 @@ impl Launcher {
             .cloned()
         else {
             ui.heading("Modules");
-            ui.label("Crée d’abord une instance pour lui attribuer un profil.");
-            if primary(ui, "Créer une instance").clicked() {
+            ui.label(t(
+                "Create an instance before assigning a profile.",
+                "Crée d’abord une instance pour lui attribuer un profil.",
+            ));
+            if primary(ui, t("Create an instance", "Créer une instance")).clicked() {
                 self.navigate(Page::Create);
             }
             return;
@@ -1315,12 +1557,15 @@ impl Launcher {
                 self.set_status(result);
             }
             if let Some(editor) = self.editor.as_mut().filter(|e| e.dirty()) {
-                if ui.button("Annuler les changements").clicked() {
+                if ui
+                    .button(t("Discard changes", "Annuler les changements"))
+                    .clicked()
+                {
                     editor.discard();
                     self.status.clear();
                 }
             } else if (self.library.advanced || self.editor.is_none())
-                && ui.button("Recharger").clicked()
+                && ui.button(t("Reload", "Recharger")).clicked()
             {
                 self.open_editor(&i, &profile);
             }
@@ -1341,15 +1586,19 @@ impl Launcher {
             self.open_editor(&i, &profile);
         }
         if self.active.contains_key(&i.id) {
-            ui.label(
+            ui.label(t(
+                "This instance is running. Press Insert in game or close it to edit this profile.",
                 "Instance ouverte. Utilise Inser dans le jeu ou ferme-le pour modifier ce profil.",
-            );
+            ));
             return;
         }
         if !i.inject_velyx {
             ui.colored_label(
                 colors(ui).warn,
-                "Le chargement du client est désactivé dans les réglages de cette instance.",
+                t(
+                    "Velyx is disabled in this instance’s settings.",
+                    "Le chargement du client est désactivé dans les réglages de cette instance.",
+                ),
             );
         }
         if !self.library.advanced {
@@ -1382,7 +1631,8 @@ impl Launcher {
                 .join("config/signatures.json")
                 .is_file()
         {
-            ui.label(dim(ui, format!(
+            ui.label(dim(ui, crate::trf!(
+                "Pack {key} is missing. Modules that read game data will have limited functionality.",
                 "Pack {key} absent. Les modules qui lisent le jeu auront des fonctions limitées."
             )));
         }
@@ -1405,95 +1655,156 @@ impl Launcher {
         {
             self.tuning_cache.remove(key);
             self.set_status(
-                crate::tuning::tuning(key, Some(state)).map(|_| "Réglage Windows modifié.".into()),
+                crate::tuning::tuning(key, Some(state))
+                    .map(|_| t("Windows setting updated.", "Réglage Windows modifié.").into()),
             );
         }
     }
 
     fn settings(&mut self, ui: &mut Ui) {
-        ui.heading("Paramètres");
+        ui.heading(t("Settings", "Paramètres"));
         ScrollArea::vertical().id_salt("settings-main").show(ui, |ui| {
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Profil des nouvelles instances");
-                ui.horizontal_wrapped(|ui|{
-                    ui.strong(self.library.preferences.map(Preferences::label).unwrap_or_else(||"Global".to_owned()));
-                    if ui.button("Choisir mon profil").clicked(){
-                        self.error=false;
-                        self.welcome=Some(Preferences::suggest(&self.library));
+                if let Some(key) = language_picker(
+                    ui,
+                    t("Launcher language", "Langue du lanceur"),
+                    &self.library.launcher_language,
+                ) && self.commit(
+                    |lib| {
+                        lib.launcher_language = key.into();
+                        Ok(())
+                    },
+                    "",
+                ) {
+                    crate::i18n::set_english(key == "en");
+                    ui.ctx().request_discard("Language changed");
+                }
+            });
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading(t("Profile for new instances", "Profil des nouvelles instances"));
+                ui.horizontal_wrapped(|ui| {
+                    let profile = self.library.preferences
+                        .map(Preferences::label)
+                        .unwrap_or_else(|| "Global".to_owned());
+                    ui.strong(profile);
+                    if ui.button(t("Choose my profile", "Choisir mon profil")).clicked() {
+                        self.error = false;
+                        self.welcome = Some(Preferences::suggest(&self.library));
                     }
-                    if self.library.preferences.is_some() && ui.button("Revenir à Global").clicked(){
-                        self.commit(|lib|{lib.preferences=None;Ok(())},"Profil Global sélectionné pour les prochaines instances.");
+                    if self.library.preferences.is_some()
+                        && ui.button(t("Reset to Global", "Revenir à Global")).clicked()
+                    {
+                        self.commit(
+                            |lib| {
+                                lib.preferences = None;
+                                Ok(())
+                            },
+                            t(
+                                "New instances will use the Global profile.",
+                                "Profil Global sélectionné pour les prochaines instances.",
+                            ),
+                        );
                     }
                 });
-                ui.label(dim(ui,"Pour une instance existante, choisis Gérer puis Utiliser mon profil."));
+                ui.label(dim(ui, t(
+                    "For an existing instance, select Manage, then Use my profile.",
+                    "Pour une instance existante, choisis Gérer puis Utiliser mon profil.",
+                )));
             });
             if self.library.advanced {
                 card(ui).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.heading("Lancement");
-                let mut timeout = self.library.launch_timeout;
-                if ui.add(Slider::new(&mut timeout, 10..=120).suffix(" s").text("Délai avant de signaler un échec")).changed() {
-                    self.commit(
-                        |l| {
-                            l.launch_timeout = timeout;
-                            Ok(())
-                        },
-                        "Délai enregistré.",
-                    );
-                }
-                let mut copy = self.library.copy_files;
-                if ui.checkbox(&mut copy, "Copier tous les fichiers pour les nouvelles installations").changed() {
-                    self.commit(
-                        |l| {
-                            l.copy_files = copy;
-                            Ok(())
-                        },
-                        "Mode de copie enregistré.",
-                    );
-                }
-                ui.label(dim(ui, "Sinon, Velyx utilise des liens physiques pour les ressources compatibles et copie les fichiers de configuration et les exécutables."));
-                let mut power = self.library.high_power;
-                if ui.checkbox(&mut power, "Mode haute performance pendant le jeu").changed() {
-                    self.commit(
-                        |l| {
-                            l.high_power = power;
-                            Ok(())
-                        },
-                        "Préférence d’alimentation enregistrée.",
-                    );
-                }
-                self.tuning(ui, "", "Enregistrement Xbox Game Bar en arrière-plan");
+                    ui.set_width(ui.available_width());
+                    ui.heading(t("Launch", "Lancement"));
+                    let mut timeout = self.library.launch_timeout;
+                    if ui.add(Slider::new(&mut timeout, 10..=120).suffix(" s").text(t(
+                        "Launch timeout",
+                        "Délai avant de signaler un échec",
+                    ))).changed() {
+                        self.commit(
+                            |l| {
+                                l.launch_timeout = timeout;
+                                Ok(())
+                            },
+                            t("Timeout saved.", "Délai enregistré."),
+                        );
+                    }
+                    let mut copy = self.library.copy_files;
+                    if ui.checkbox(&mut copy, t(
+                        "Copy all files for new installations",
+                        "Copier tous les fichiers pour les nouvelles installations",
+                    )).changed() {
+                        self.commit(
+                            |l| {
+                                l.copy_files = copy;
+                                Ok(())
+                            },
+                            t("Copy preference saved.", "Mode de copie enregistré."),
+                        );
+                    }
+                    ui.label(dim(ui, t(
+                        "Otherwise, Velyx uses hard links for compatible assets and copies configuration files and executables.",
+                        "Sinon, Velyx utilise des liens physiques pour les ressources compatibles et copie les fichiers de configuration et les exécutables.",
+                    )));
+                    let mut power = self.library.high_power;
+                    if ui.checkbox(&mut power, t(
+                        "Use high performance mode while playing",
+                        "Mode haute performance pendant le jeu",
+                    )).changed() {
+                        self.commit(
+                            |l| {
+                                l.high_power = power;
+                                Ok(())
+                            },
+                            t("Power preference saved.", "Préférence d’alimentation enregistrée."),
+                        );
+                    }
+                    self.tuning(ui, "", t(
+                        "Record in the background with Xbox Game Bar",
+                        "Enregistrement Xbox Game Bar en arrière-plan",
+                    ));
                 });
             }
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Client en jeu");
-                ui.horizontal(|ui| {
-                    ui.label("Langue des nouveaux profils");
-                    for (key, label) in [("fr", "Français"), ("en", "English")] {
-                        if ui.selectable_label(self.library.language == key, label).clicked() {
-                            self.commit(
-                                |l| {
-                                    l.language = key.into();
-                                    Ok(())
-                                },
-                                "Langue par défaut enregistrée.",
-                            );
-                        }
-                    }
-                });
-                ui.label(dim(ui, "Inser ouvre le menu. Ctrl + K lance la recherche et F6 ouvre l’éditeur du HUD. Ces raccourcis sont modifiables dans le jeu."));
+                ui.heading(t("In-game client", "Client en jeu"));
+                if let Some(key) = language_picker(
+                    ui,
+                    t("Language for new profiles", "Langue des nouveaux profils"),
+                    &self.library.language,
+                ) {
+                    self.commit(
+                        |lib| {
+                            lib.language = key.into();
+                            Ok(())
+                        },
+                        t("Default language saved.", "Langue par défaut enregistrée."),
+                    );
+                }
+                ui.label(dim(ui, t(
+                    "Press Insert to open the menu, Ctrl + K to search and F6 to edit the HUD. You can change these shortcuts in game.",
+                    "Inser ouvre le menu. Ctrl + K lance la recherche et F6 ouvre l’éditeur du HUD. Ces raccourcis sont modifiables dans le jeu.",
+                )));
                 ui.separator();
                 if !self.library.advanced {
-                    ui.label(dim(ui, "Le mode Avancé donne accès aux options Windows et aux fichiers du client."));
+                    ui.label(dim(ui, t(
+                        "Switch to Advanced mode for Windows settings and client files.",
+                        "Le mode Avancé donne accès aux options Windows et aux fichiers du client.",
+                    )));
                     return;
                 }
-                ui.label("Dossier Velyx");
+                ui.label(t("Velyx folder", "Dossier Velyx"));
                 ui.label(RichText::new(self.root.display().to_string()).monospace().small());
-                ui.label(dim(ui, "Les signatures de version se placent dans assets/signatures. Le dossier des profils et journaux est indiqué dans Gérer pour chaque instance."));
-                if ui.button("Ouvrir le dossier").clicked() {
-                    self.set_status(std::process::Command::new("explorer.exe").arg(&self.root).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
+                ui.label(dim(ui, t(
+                    "Place version signatures in assets/signatures. Select Manage to find each instance’s profiles and logs.",
+                    "Les signatures de version se placent dans assets/signatures. Le dossier des profils et journaux est indiqué dans Gérer pour chaque instance.",
+                )));
+                if ui.button(t("Open folder", "Ouvrir le dossier")).clicked() {
+                    self.set_status(std::process::Command::new("explorer.exe").arg(&self.root).spawn().map(|_| t(
+                        "Folder opened.",
+                        "Dossier ouvert.",
+                    ).into()).map_err(Into::into));
                 }
             });
         });
@@ -1524,7 +1835,7 @@ impl eframe::App for Launcher {
             return;
         }
         SidePanel::left("sidebar")
-            .exact_width(197.)
+            .exact_width(206.)
             .resizable(false)
             .frame(
                 Frame::new()
@@ -1550,7 +1861,7 @@ impl eframe::App for Launcher {
                             ui.spinner();
                         } else if ui
                             .add_sized([36., 36.], Button::new("×"))
-                            .on_hover_text("Fermer")
+                            .on_hover_text(t("Close", "Fermer"))
                             .clicked()
                         {
                             self.status.clear();
@@ -1587,8 +1898,11 @@ impl eframe::App for Launcher {
                             if let Some(result) = editor.show(ui) { self.set_status(result); }
                         } else {
                             ui.heading("Patcher");
-                            ui.label("Impossible de lire la configuration. Vérifie le fichier avant de continuer.");
-                            if ui.button("Réessayer").clicked(){self.navigate(Page::Patcher);}
+                            ui.label(t(
+                                "Unable to read the settings. Check the configuration file before continuing.",
+                                "Impossible de lire la configuration. Vérifie le fichier avant de continuer.",
+                            ));
+                            if ui.button(t("Try again", "Réessayer")).clicked(){self.navigate(Page::Patcher);}
                         }
                     }
                     Page::Create => self.create(ui),
@@ -1636,14 +1950,49 @@ impl SessionClock {
     }
 }
 
+fn apply_setup(lib: &mut Library, profile: Option<Preferences>, english: bool, fresh: bool) {
+    lib.launcher_language = if english { "en" } else { "fr" }.into();
+    // Returning to setup or upgrading an older library must preserve the game language.
+    if fresh {
+        lib.language.clone_from(&lib.launcher_language);
+    }
+    lib.welcome_done = true;
+    if profile.is_some() {
+        lib.preferences = profile;
+    }
+}
+
+fn language_picker(ui: &mut Ui, title: &str, current: &str) -> Option<&'static str> {
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(title);
+        for (key, label) in [("fr", "Français"), ("en", "English")] {
+            let response = ui
+                .selectable_label(current == key, label)
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if response.has_focus() {
+                focus_ring(ui, response.rect, 9);
+            }
+            if response.clicked() && current != key {
+                picked = Some(key);
+            }
+        }
+    });
+    picked
+}
+
 fn plural(n: usize) -> &'static str {
-    if n > 1 { "s" } else { "" }
+    match n {
+        0 => t("s", ""),
+        1 => "",
+        _ => "s",
+    }
 }
 fn find_mut<'a>(lib: &'a mut Library, id: &str) -> Result<&'a mut Instance> {
     lib.instances
         .iter_mut()
         .find(|i| i.id == id)
-        .context("Instance inconnue")
+        .context(t("Unknown instance", "Instance inconnue"))
 }
 fn profile_combo(ui: &mut Ui, profile: &mut String, names: &[String]) {
     ComboBox::from_id_salt("profile")
@@ -1666,6 +2015,86 @@ fn accent(text: &str) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn first_setup_saves_the_chosen_language_even_when_skipped() {
+        for profile in [None, Some(Preferences::default())] {
+            let mut lib = Library::default();
+            apply_setup(&mut lib, profile, false, true);
+            let folder = tempfile::tempdir().unwrap();
+            lib.save(folder.path()).unwrap();
+            let saved = Library::open(folder.path()).unwrap();
+            assert!(saved.welcome_done);
+            assert_eq!(saved.preferences, profile);
+            assert_eq!(saved.launcher_language, "fr");
+            assert_eq!(saved.language, "fr");
+        }
+    }
+
+    #[test]
+    fn switching_launcher_language_keeps_the_existing_game_language() {
+        let mut lib = Library::default();
+        lib.language = "en".into();
+        apply_setup(&mut lib, Some(Preferences::default()), false, false);
+        assert_eq!(lib.launcher_language, "fr");
+        assert_eq!(lib.language, "en");
+        apply_setup(&mut lib, None, true, false);
+        assert_eq!(lib.launcher_language, "en");
+        assert_eq!(lib.preferences, Some(Preferences::default()));
+    }
+
+    #[test]
+    fn simple_settings_switch_language_immediately_and_keep_the_game_preference() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = Launcher::new(&ctx, folder.path().into(), Library::default());
+        crate::i18n::set_english(true);
+        let mut render = |events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 600.))),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                SidePanel::left("test")
+                    .exact_width(206.)
+                    .frame(Frame::new().inner_margin(Margin::symmetric(16, 25)))
+                    .show(ctx, |ui| app.sidebar(ui));
+                CentralPanel::default()
+                    .frame(Frame::new().inner_margin(26))
+                    .show(ctx, |ui| app.settings(ui));
+            })
+            .shapes
+            .into_iter()
+            .filter_map(|s| {
+                if let Shape::Text(text) = s.shape {
+                    Some((
+                        text.galley.text().to_owned(),
+                        text.visual_bounding_rect().center(),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+        };
+        let labels = render(vec![]);
+        assert!(labels.iter().any(|(s, _)| s == "Launcher language"));
+        let pos = labels.iter().find(|(s, _)| s == "Français").unwrap().1;
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        render(vec![Event::PointerMoved(pos), click(true)]);
+        let labels = render(vec![click(false)]);
+        assert!(labels.iter().any(|(s, _)| s == "Langue du lanceur"));
+        assert!(labels.iter().any(|(s, _)| s == "Comptes"));
+        let saved = Library::open(folder.path()).unwrap();
+        assert_eq!(saved.launcher_language, "fr");
+        assert_eq!(saved.language, "en");
+    }
+
     #[test]
     fn play_time_retains_fractional_ticks_and_pending_jobs() {
         let mut lib = Library::default();

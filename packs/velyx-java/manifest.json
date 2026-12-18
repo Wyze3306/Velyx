@@ -4,14 +4,14 @@
     "name": "Velyx · Java Motion",
     "description": "First-person swing, held items and walking. Place above other animation packs.",
     "uuid": "8afc8f29-de75-4908-adff-8dcd405553e2",
-    "version": [1, 0, 0],
+    "version": [1, 0, 1],
     "min_engine_version": [1, 21, 0]
   },
   "modules": [
     {
       "type": "resources",
       "uuid": "c2896083-54a5-43bb-9bd6-6ae5bff64316",
-      "version": [1, 0, 0]
+      "version": [1, 0, 1]
     }
   ]
 }

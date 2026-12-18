@@ -138,7 +138,10 @@ mod win {
             return Ok(enabled);
         }
         if old.is_none() && other.is_none() {
-            bail!("Game DVR indisponible")
+            bail!(crate::i18n::t(
+                "Game DVR is unavailable",
+                "Game DVR indisponible"
+            ))
         }
         Ok([old, other]
             .iter()
@@ -184,7 +187,7 @@ pub use win::*;
 
 #[cfg(not(windows))]
 pub fn tuning(_: &str, _: Option<bool>) -> Result<bool> {
-    bail!("Windows requis")
+    bail!(crate::i18n::t("Windows required", "Windows requis"))
 }
 #[cfg(not(windows))]
 pub fn power(on: bool) -> bool {

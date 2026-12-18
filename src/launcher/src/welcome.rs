@@ -1,6 +1,7 @@
 //! Two local choices create an ordinary editable profile, never a global override.
 use crate::{
     editor, files,
+    i18n::t,
     model::{Instance, Library, write},
     style::*,
 };
@@ -64,14 +65,14 @@ impl Preferences {
     }
     pub fn label(self) -> String {
         let mode = match self.play {
-            Play::Explore => "Aventure",
+            Play::Explore => t("Adventure", "Aventure"),
             Play::Duel => "Duel",
             Play::Minimal => "Minimal",
         };
         let priority = match self.priority {
-            Priority::Balanced => "Fluidité",
+            Priority::Balanced => t("Smooth", "Fluidité"),
             Priority::Several => "Multi",
-            Priority::Laptop => "Éco",
+            Priority::Laptop => t("Eco", "Éco"),
         };
         format!("{mode} - {priority}")
     }
@@ -99,7 +100,13 @@ impl Preferences {
         };
         for key in modules {
             let item = &STARTERS[source]["modules"][*key];
-            ensure!(item.is_object(), "Préréglage incomplet ({key}).");
+            ensure!(
+                item.is_object(),
+                crate::trf!(
+                    "The preset is missing the {key} module.",
+                    "Préréglage incomplet ({key})."
+                )
+            );
             doc["modules"][*key] = item.clone();
         }
         editor::apply_setup(&mut doc, self.setup())?;
@@ -141,7 +148,10 @@ impl Preferences {
             std::fs::rename(stage.path(), target)?;
             return Ok(name);
         }
-        anyhow::bail!("Trop de copies de ce profil")
+        anyhow::bail!(t(
+            "Too many copies of this profile",
+            "Trop de copies de ce profil"
+        ))
     }
 }
 
@@ -170,50 +180,94 @@ pub fn show(
             ui,
             scene,
             if first {
-                "Bienvenue sur Velyx"
+                t("Welcome to Velyx", "Bienvenue sur Velyx")
             } else {
-                "Ton profil de jeu"
+                t("Your game profile", "Ton profil de jeu")
             },
-            "Deux choix pour préparer ta partie.",
+            t(
+                "Pick a play style and a priority.",
+                "Deux choix pour préparer ta partie.",
+            ),
         );
         ui.add_space(1.);
-        ui.heading("Comment joues-tu le plus souvent ?");
+        ui.heading(t(
+            "How do you usually play?",
+            "Comment joues-tu le plus souvent ?",
+        ));
         let modes = [
             (
                 Play::Explore,
-                "Aventure",
-                "Coordonnées, boussole et repères",
+                t("Adventure", "Aventure"),
+                t(
+                    "Coordinates, compass and waypoints",
+                    "Coordonnées, boussole et repères",
+                ),
             ),
-            (Play::Duel, "Duel", "Viseur, clics et touches"),
+            (
+                Play::Duel,
+                "Duel",
+                t(
+                    "Crosshair, clicks and keystrokes",
+                    "Viseur, clics et touches",
+                ),
+            ),
             (
                 Play::Minimal,
                 "Minimal",
-                "Les FPS et rien de plus à l’écran",
+                t("Just the FPS counter", "Les FPS et rien de plus à l’écran"),
             ),
         ];
         choices(ui, &mut answers.play, modes, 0, card_height);
         ui.add_space(1.);
-        ui.heading("Quelle est ta priorité ?");
+        ui.heading(t("What matters most to you?", "Quelle est ta priorité ?"));
         let priorities = [
             (
                 Priority::Balanced,
-                "Fluidité",
-                "120 FPS en jeu, 30 en arrière-plan",
+                t("Smooth", "Fluidité"),
+                t(
+                    "120 FPS in game, 30 in the background",
+                    "120 FPS en jeu, 30 en arrière-plan",
+                ),
             ),
             (
                 Priority::Several,
-                "Plusieurs fenêtres",
-                "90 FPS en jeu, 10 en arrière-plan",
+                t("Multi-window", "Plusieurs fenêtres"),
+                t(
+                    "90 FPS in game, 10 in the background",
+                    "90 FPS en jeu, 10 en arrière-plan",
+                ),
             ),
             (
                 Priority::Laptop,
-                "Autonomie",
-                "60 FPS en jeu, 40 sur batterie",
+                t("Battery saver", "Autonomie"),
+                t(
+                    "60 FPS plugged in, 40 on battery",
+                    "60 FPS en jeu, 40 sur batterie",
+                ),
             ),
         ];
         choices(ui, &mut answers.priority, priorities, 3, card_height);
         ui.add_space(2.);
         ui.separator();
+        let (note, confirm, dismiss) = if first {
+            (
+                t(
+                    "You can change your profile and FPS limits later.",
+                    "Les limites de FPS et le profil restent modifiables.",
+                ),
+                t("Continue", "Continuer"),
+                t("Skip", "Passer"),
+            )
+        } else {
+            (
+                t(
+                    "Applies to new instances. Your existing profiles stay the same.",
+                    "Pour les prochaines instances. Tes profils actuels sont conservés.",
+                ),
+                t("Save", "Enregistrer"),
+                t("Cancel", "Annuler"),
+            )
+        };
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(ui.available_width() - 285.);
@@ -224,25 +278,15 @@ pub fn show(
                         .size(18.)
                         .strong(),
                 );
-                ui.label(
-                    dim(
-                        ui,
-                        if first {
-                            "Les limites de FPS et le profil restent modifiables."
-                        } else {
-                            "Pour les prochaines instances. Tes profils actuels sont conservés."
-                        },
-                    )
-                    .small(),
-                );
+                ui.label(dim(ui, note).small());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().interact_size.y = 44.;
                 ui.spacing_mut().button_padding.x = 24.;
-                if primary(ui, if first { "Continuer" } else { "Enregistrer" }).clicked() {
+                if primary(ui, confirm).clicked() {
                     result = Some(Action::Save);
                 }
-                let secondary = Button::new(dim(ui, if first { "Passer" } else { "Annuler" }))
+                let secondary = Button::new(dim(ui, dismiss))
                     .frame(false)
                     .min_size(vec2(84., 44.));
                 let skip = ui.add(secondary).on_hover_cursor(CursorIcon::PointingHand);
@@ -439,6 +483,9 @@ mod tests {
         let mut result = None;
         for key in [
             None,
+            Some(Key::Tab), // Français
+            Some(Key::Tab), // English
+            Some(Key::Space),
             Some(Key::Tab),
             Some(Key::ArrowRight),
             Some(Key::Tab),
@@ -477,6 +524,8 @@ mod tests {
                 }
             }
         }
+        assert!(crate::i18n::english());
+        assert_eq!(answers.label(), "Duel - Eco");
         assert_eq!(answers.play, Play::Duel);
         assert_eq!(answers.priority, Priority::Laptop);
         assert!(matches!(result, Some(Action::Save)));

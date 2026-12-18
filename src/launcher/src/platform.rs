@@ -142,13 +142,25 @@ pub fn choose_file(shader: bool) -> Result<Option<PathBuf>> {
     let mut buf = vec![0u16; 32768];
     let (filters, title) = if shader {
         (
-            windows_sys::w!("Shader Java (*.fsh, *.glsl, *.zip)\0*.fsh;*.glsl;*.zip\0"),
-            windows_sys::w!("Choisir un shader Java"),
+            if crate::i18n::english() {
+                windows_sys::w!("Java shader (*.fsh, *.glsl, *.zip)\0*.fsh;*.glsl;*.zip\0")
+            } else {
+                windows_sys::w!("Shader Java (*.fsh, *.glsl, *.zip)\0*.fsh;*.glsl;*.zip\0")
+            },
+            if crate::i18n::english() {
+                windows_sys::w!("Choose a Java shader")
+            } else {
+                windows_sys::w!("Choisir un shader Java")
+            },
         )
     } else {
         (
             windows_sys::w!("Minecraft Bedrock\0Minecraft.Windows.exe\0"),
-            windows_sys::w!("Sélectionner Minecraft.Windows.exe dans l’installation Bedrock"),
+            if crate::i18n::english() {
+                windows_sys::w!("Select Minecraft.Windows.exe in your Bedrock installation")
+            } else {
+                windows_sys::w!("Sélectionner Minecraft.Windows.exe dans l’installation Bedrock")
+            },
         )
     };
     let mut dialog = OPENFILENAMEW {
@@ -164,14 +176,17 @@ pub fn choose_file(shader: bool) -> Result<Option<PathBuf>> {
         let code = unsafe { CommDlgExtendedError() };
         ensure!(
             code == 0,
-            "Impossible d’ouvrir le sélecteur Windows ({code})."
+            crate::trf!(
+                "Could not open the Windows file picker ({code}).",
+                "Impossible d’ouvrir le sélecteur Windows ({code})."
+            )
         );
         return Ok(None);
     }
     let size = buf
         .iter()
         .position(|&x| x == 0)
-        .context("Chemin trop long")?;
+        .context(crate::i18n::t("Path too long", "Chemin trop long"))?;
     Ok(Some(OsString::from_wide(&buf[..size]).into()))
 }
 
@@ -297,11 +312,20 @@ mod win {
                     pid,
                 )
             };
-            ensure!(!raw.is_null(), "La fenêtre Minecraft s’est fermée.");
+            ensure!(
+                !raw.is_null(),
+                crate::i18n::t(
+                    "The Minecraft window closed.",
+                    "La fenêtre Minecraft s’est fermée."
+                )
+            );
             let handle = Handle(raw);
             ensure!(
                 crate::identity::process(handle.0)? == crate::identity::current()?,
-                "Le jeu a changé d’utilisateur Windows."
+                crate::i18n::t(
+                    "The game switched to another Windows user.",
+                    "Le jeu a changé d’utilisateur Windows."
+                )
             );
             Ok(Self(handle))
         }
@@ -318,14 +342,23 @@ mod win {
         let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         ensure!(
             handle != INVALID_HANDLE_VALUE,
-            "Lecture des processus impossible"
+            crate::i18n::t(
+                "Cannot read the process list",
+                "Lecture des processus impossible"
+            )
         );
         let snapshot = Handle(handle);
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut list = Vec::new();
         let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) };
-        ensure!(more != 0, "Liste de processus Windows indisponible");
+        ensure!(
+            more != 0,
+            crate::i18n::t(
+                "Windows process list unavailable",
+                "Liste de processus Windows indisponible"
+            )
+        );
         while more != 0 {
             if game_executable(&entry.szExeFile) {
                 list.push(entry.th32ProcessID);
@@ -344,7 +377,10 @@ mod win {
                 .iter()
                 .enumerate()
                 .all(|(index, id)| running.contains(id) && !expected[..index].contains(id)),
-            "Toutes les fenêtres ne sont pas restées ouvertes. Vérifie la licence et Gaming Services dans chaque session Windows."
+            crate::i18n::t(
+                "Some windows closed. Check the licence and Gaming Services in each Windows session.",
+                "Toutes les fenêtres ne sont pas restées ouvertes. Vérifie la licence et Gaming Services dans chaque session Windows."
+            )
         );
         Ok(())
     }
@@ -365,7 +401,10 @@ mod win {
         if OWNER.get().is_none() {
             let _ = OWNER.set(crate::identity::current()?);
         }
-        let owner = OWNER.get().context("Identité Windows indisponible")?;
+        let owner = OWNER.get().context(crate::i18n::t(
+            "Windows identity unavailable",
+            "Identité Windows indisponible",
+        ))?;
         for pid in ids {
             let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
             if !raw.is_null() {
@@ -415,10 +454,11 @@ mod win {
     }
 
     fn system32() -> Result<PathBuf> {
-        Ok(
-            PathBuf::from(env::var_os("SystemRoot").context("SystemRoot manquant")?)
-                .join("System32"),
+        Ok(PathBuf::from(
+            env::var_os("SystemRoot")
+                .context(crate::i18n::t("Missing SystemRoot", "SystemRoot manquant"))?,
         )
+        .join("System32"))
     }
 
     // Only fixed script text goes through PowerShell. All paths and identifiers
@@ -506,15 +546,16 @@ mod win {
             )?;
             actual = appx(query, &name, &dir)?;
         }
-        let (family, app) = actual
-            .split_once('!')
-            .context("Identité UWP introuvable après enregistrement")?;
+        let (family, app) = actual.split_once('!').context(crate::i18n::t(
+            "UWP identity missing after registration",
+            "Identité UWP introuvable après enregistrement",
+        ))?;
         ensure!(
             family
                 .to_lowercase()
                 .starts_with(&format!("{}_", name.to_lowercase()))
                 && !app.is_empty(),
-            "Identité UWP incorrecte"
+            crate::i18n::t("Invalid UWP identity", "Identité UWP incorrecte")
         );
         i.package_family_name = family.into();
         i.application_id = app.into();
@@ -525,7 +566,7 @@ mod win {
         let user = user.trim();
         ensure!(
             !user.is_empty() && !user.contains(['"', '/', '\r', '\n']),
-            "Nom Windows incorrect"
+            crate::i18n::t("Invalid Windows user name", "Nom Windows incorrect")
         );
         let program = env::current_exe()?;
         Ok(Command::new(system32()?.join("runas.exe"))
@@ -570,8 +611,11 @@ mod native {
     pub fn grant(dir: &Path) -> Result<()> {
         ensure!(
             unsafe { velyx_grant(wide(dir.as_os_str()).as_ptr()) },
-            "Accès AppContainer refusé ({})",
-            dir.display()
+            crate::trf!(
+                "AppContainer access denied ({})",
+                "Accès AppContainer refusé ({})",
+                dir.display()
+            )
         );
         Ok(())
     }
@@ -580,7 +624,10 @@ mod native {
         let hr = unsafe { velyx_activate(wide(id.as_ref()).as_ptr()) };
         ensure!(
             hr >= 0,
-            "Échec d’activation Windows (0x{hr:08X}). Lance Velyx sans droits administrateur."
+            crate::trf!(
+                "Windows activation failed (0x{hr:08X}). Run Velyx without administrator privileges.",
+                "Échec d’activation Windows (0x{hr:08X}). Lance Velyx sans droits administrateur."
+            )
         );
         Ok(())
     }
@@ -618,7 +665,10 @@ mod native {
     pub fn client(root: &Path, i: &Instance, game: u32) -> Result<()> {
         ensure!(
             pid(root, i, &processes()?) == Some(game),
-            "L’instance a changé pendant le démarrage"
+            crate::i18n::t(
+                "The instance changed during launch",
+                "L’instance a changé pendant le démarrage"
+            )
         );
         let path = wide(i.payload(root).join("bin").as_os_str());
         let mut error = [0i8; 1024];
@@ -640,16 +690,16 @@ mod standalone {
     use anyhow::bail;
     #[cfg(windows)]
     pub fn grant(_: &Path) -> Result<()> {
-        bail!("Build CMake requis")
+        bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
     pub fn activate(_: &Instance) -> Result<()> {
-        bail!("Build CMake requis")
+        bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
     pub fn prepare(_: &Path, _: &Instance) -> Result<()> {
-        bail!("Build CMake requis")
+        bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
     pub fn client(_: &Path, _: &Instance, _: u32) -> Result<()> {
-        bail!("Build CMake requis")
+        bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
     #[cfg(not(windows))]
     pub fn processes() -> Result<Vec<Process>> {
@@ -665,11 +715,11 @@ mod standalone {
     }
     #[cfg(not(windows))]
     pub fn other_user(_: &str, _: &str) -> Result<std::process::Child> {
-        bail!("Windows requis")
+        bail!(crate::i18n::t("Windows required", "Windows requis"))
     }
     #[cfg(not(windows))]
     pub fn register(_: &Path, _: &mut Instance, _: bool) -> Result<()> {
-        bail!("Windows requis")
+        bail!(crate::i18n::t("Windows required", "Windows requis"))
     }
     #[cfg(not(windows))]
     pub fn warn(error: &str) {
@@ -682,7 +732,10 @@ pub use standalone::*;
 pub fn start(root: &Path, i: &Instance) -> Result<Option<std::process::Child>> {
     ensure!(
         cfg!(windows),
-        "Lancement de Bedrock disponible sous Windows x64."
+        crate::i18n::t(
+            "Launching Bedrock requires Windows x64.",
+            "Lancement de Bedrock disponible sous Windows x64."
+        )
     );
     match i.kind {
         Kind::Uwp => {
@@ -692,7 +745,7 @@ pub fn start(root: &Path, i: &Instance) -> Result<Option<std::process::Child>> {
         Kind::Gdk => {
             let folder = i.dir(root);
             let child=Command::new(folder.join(GAME)).current_dir(&folder).spawn()
-                .context("Démarrage direct de Minecraft impossible. Vérifie la licence et Gaming Services.")?;
+                .context(crate::i18n::t("Could not launch Minecraft directly. Check your licence and Gaming Services.", "Démarrage direct de Minecraft impossible. Vérifie la licence et Gaming Services."))?;
             Ok(Some(child))
         }
     }

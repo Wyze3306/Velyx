@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use eframe::egui::*;
 
 #[derive(Clone, Copy)]
@@ -87,9 +88,9 @@ pub fn focus_ring(ui: &Ui, rect: Rect, radius: u8) {
 pub fn setup_progress(ui: &mut Ui, step: u8) {
     let c = colors(ui);
     let title = if step == 1 {
-        "Profil de jeu"
+        t("Game profile", "Profil de jeu")
     } else {
-        "Première instance"
+        t("First instance", "Première instance")
     };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 12.;
@@ -102,8 +103,28 @@ pub fn setup_progress(ui: &mut Ui, step: u8) {
                 if i < step { c.accent } else { c.line },
             );
         }
-        ui.label(RichText::new(format!("Étape {step} sur 2")).color(c.accent));
+        ui.label(
+            RichText::new(crate::trf!("Step {step} of 2", "Étape {step} sur 2")).color(c.accent),
+        );
         ui.label(title);
+        if step == 1 {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                let mut english = crate::i18n::english();
+                for (value, label) in [(false, "Français"), (true, "English")] {
+                    let response = ui
+                        .selectable_value(&mut english, value, label)
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if response.has_focus() {
+                        focus_ring(ui, response.rect, 9);
+                    }
+                    if response.changed() {
+                        crate::i18n::set_english(english);
+                        ui.ctx().request_discard("Language changed");
+                    }
+                }
+            });
+        }
     });
 }
 

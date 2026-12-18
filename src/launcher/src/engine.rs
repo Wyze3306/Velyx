@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     files::{self, Source},
     model::{Instance, Kind, Library, now},
@@ -38,9 +39,16 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
             let count = list.len();
             let _ = tx.send(Update::Sources(list));
             Ok(match count {
-                0 => "Choisis le dossier contenant Minecraft.Windows.exe.".into(),
-                1 => "Une installation détectée.".into(),
-                _ => format!("{count} installations détectées."),
+                0 => t(
+                    "Choose the folder containing Minecraft.Windows.exe.",
+                    "Choisis le dossier contenant Minecraft.Windows.exe.",
+                )
+                .into(),
+                1 => t("Found one installation.", "Une installation détectée.").into(),
+                _ => crate::trf!(
+                    "Found {count} installations.",
+                    "{count} installations détectées."
+                ),
             })
         }
         Job::Install {
@@ -63,22 +71,34 @@ fn install(
     account: &str,
     progress: impl Fn(String),
 ) -> Result<String> {
-    ensure!(cfg!(windows), "L’installation nécessite Windows.");
+    ensure!(
+        cfg!(windows),
+        t(
+            "Installation requires Windows.",
+            "L’installation nécessite Windows."
+        )
+    );
     let mut next = library.clone();
     let index = if let Some(id) = replace {
         let n = next
             .instances
             .iter()
             .position(|i| i.id == id)
-            .context("Instance inconnue")?;
+            .context(t("Unknown instance", "Instance inconnue"))?;
         let i = &mut next.instances[n];
         ensure!(
             platform::pid(root, i, &platform::processes()?).is_none(),
-            "Ferme cette instance avant de changer de version."
+            t(
+                "Close this instance before switching versions.",
+                "Ferme cette instance avant de changer de version."
+            )
         );
         ensure!(
             i.kind == source.kind,
-            "Crée une instance distincte pour changer de format UWP ou GDK."
+            t(
+                "Create a separate instance to switch between UWP and GDK.",
+                "Crée une instance distincte pour changer de format UWP ou GDK."
+            )
         );
         i.game_version.clone_from(&source.version);
         n
@@ -86,14 +106,20 @@ fn install(
         let name = name.trim();
         ensure!(
             !name.is_empty() && name.chars().count() <= 64 && !name.chars().any(char::is_control),
-            "Choisis un nom de 1 à 64 caractères."
+            t(
+                "Choose a name between 1 and 64 characters.",
+                "Choisis un nom de 1 à 64 caractères."
+            )
         );
         ensure!(
             !next
                 .instances
                 .iter()
                 .any(|i| i.name.to_lowercase() == name.to_lowercase()),
-            "Une instance porte déjà ce nom."
+            t(
+                "An instance with this name already exists.",
+                "Une instance porte déjà ce nom."
+            )
         );
         let id = next.next_id(root, name);
         next.instances.push(Instance::new(
@@ -108,7 +134,10 @@ fn install(
                     .accounts
                     .iter()
                     .any(|a| a.id == account && !a.instance_id.is_empty()),
-            "Ce compte est déjà associé à une instance."
+            t(
+                "This account is already linked to an instance.",
+                "Ce compte est déjà associé à une instance."
+            )
         );
         next.bind(&id, account)?;
         next.instances.len() - 1
@@ -116,14 +145,18 @@ fn install(
     let instance = &next.instances[index];
     let dest = instance.dir(root);
     let stage = files::stage(root, &source, instance, !library.copy_files, &mut |n| {
-        progress(format!(
+        progress(crate::trf!(
+            "Installing {}   ·   {n} files",
             "Installation de {}   ·   {n} fichiers",
             instance.name
         ))
     })?;
     ensure!(
         platform::pid(root, instance, &platform::processes()?).is_none(),
-        "Le jeu vient de démarrer. Ferme-le avant de réessayer."
+        t(
+            "The game just started. Close it and try again.",
+            "Le jeu vient de démarrer. Ferme-le avant de réessayer."
+        )
     );
     let mut registered = false;
     let result = files::replace(stage, &dest, || {
@@ -145,14 +178,21 @@ fn install(
             && dest.is_dir()
         {
             platform::register(root, old, true).with_context(|| {
-                format!("{e:#}. Réenregistrement de l’ancienne version impossible")
+                crate::trf!(
+                    "{e:#}. Could not register the previous version again",
+                    "{e:#}. Réenregistrement de l’ancienne version impossible"
+                )
             })?;
         } else if registered && !dest.exists() {
-            return Err(e.context("Écriture de la bibliothèque impossible après enregistrement"));
+            return Err(e.context(t(
+                "Could not save the library after registration",
+                "Écriture de la bibliothèque impossible après enregistrement",
+            )));
         }
         return Err(e);
     }
-    Ok(format!(
+    Ok(crate::trf!(
+        "“{}” is ready to play.",
         "L’instance « {} » est prête.",
         library.instances[index].name
     ))
@@ -172,7 +212,7 @@ fn start_one(
     i.game_version = source.version;
     ensure!(
         platform::pid(root, i, &platform::processes()?).is_none(),
-        "Déjà ouverte"
+        t("Already running", "Déjà ouverte")
     );
     platform::register(root, i, false)?;
     if i.inject_velyx {
@@ -193,10 +233,13 @@ fn start_one(
             if since.elapsed() >= Duration::from_secs(2) {
                 i.last_played_ms = now();
                 if i.inject_velyx {
-                    platform::client(root, i, game).context("Jeu ouvert sans le client Velyx")?;
+                    platform::client(root, i, game).context(t(
+                        "The game started without the Velyx client",
+                        "Jeu ouvert sans le client Velyx",
+                    ))?;
                 }
                 return Ok(if simple {
-                    format!("{} est ouverte.", i.name)
+                    crate::trf!("{} is running.", "{} est ouverte.", i.name)
                 } else {
                     format!("{}   ·   PID {game}", i.name)
                 });
@@ -212,14 +255,16 @@ fn start_one(
         }
         if Instant::now() >= until {
             if let Some(code) = exit {
-                bail!(
+                bail!(crate::trf!(
+                    "Minecraft closed (0x{code:08X}). Check Gaming Services and your Xbox sign-in.",
                     "Minecraft s’est arrêté (0x{code:08X}). Vérifie Gaming Services et la connexion Xbox."
-                )
+                ))
             }
-            bail!(
+            bail!(crate::trf!(
+                "No Minecraft process was detected in {} after {timeout} seconds.",
                 "Aucun processus Minecraft confirmé dans {} après {timeout} s.",
                 folder.display()
-            )
+            ))
         }
         thread::sleep(Duration::from_millis(180));
     }
@@ -236,7 +281,10 @@ pub(crate) fn launch(
             && ids
                 .iter()
                 .all(|id| library.instances.iter().any(|i| !i.archived && &i.id == id)),
-        "Sélection vide, archivée ou inconnue"
+        t(
+            "Select an existing instance that hasn’t been archived.",
+            "Sélection vide, archivée ou inconnue"
+        )
     );
     let mut messages = vec![];
     let mut errors = false;
@@ -254,7 +302,8 @@ pub(crate) fn launch(
         if group.is_empty() {
             break;
         }
-        progress(format!(
+        progress(crate::trf!(
+            "Launching   ·   {}",
             "Démarrage   ·   {}",
             group
                 .iter()
@@ -292,7 +341,13 @@ pub(crate) fn launch(
                     }
                     Err(_) => {
                         errors = true;
-                        messages.push("Une tâche de lancement s’est interrompue.".into());
+                        messages.push(
+                            t(
+                                "One of the launches was interrupted.",
+                                "Une tâche de lancement s’est interrompue.",
+                            )
+                            .into(),
+                        );
                     }
                 }
             }

@@ -1,3 +1,4 @@
+use crate::i18n::t;
 use crate::{
     model::{Instance, Kind, write},
     platform,
@@ -8,15 +9,19 @@ use std::path::{Path, PathBuf};
 
 fn path(i: &Instance) -> Result<PathBuf> {
     if i.kind == Kind::Gdk {
-        let base = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA manquant")?);
+        let base = PathBuf::from(
+            std::env::var_os("APPDATA").context(t("APPDATA is missing", "APPDATA manquant"))?,
+        );
         return Ok(
             base.join("Minecraft Bedrock/Users/Shared/games/com.mojang/minecraftpe/options.txt")
         );
     }
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA manquant")?;
-    let state = i
-        .package_state(Path::new(&local))
-        .context("Lance d’abord cette instance pour vérifier son identité UWP.")?;
+    let local = std::env::var_os("LOCALAPPDATA")
+        .context(t("LOCALAPPDATA is missing", "LOCALAPPDATA manquant"))?;
+    let state = i.package_state(Path::new(&local)).context(t(
+        "Launch this instance once to verify its UWP package identity.",
+        "Lance d’abord cette instance pour vérifier son identité UWP.",
+    ))?;
     Ok(state.join("games/com.mojang/minecraftpe/options.txt"))
 }
 
@@ -105,18 +110,25 @@ fn apply_to(path: &Path, preset: Preset) -> Result<()> {
     if preset == Preset::Restore {
         write(
             path,
-            &fs::read(&backup).context("Aucune sauvegarde disponible")?,
+            &fs::read(&backup).context(t("No backup available", "Aucune sauvegarde disponible"))?,
         )?;
         fs::remove_file(backup)?;
     } else {
         let text = fs::read_to_string(path).with_context(|| {
-            format!(
+            crate::trf!(
+                "Open and close the game once to create {}",
                 "Ouvre puis ferme le jeu une première fois ({})",
                 path.display()
             )
         })?;
         let output = patch(&text, preset);
-        ensure!(output != text, "Aucun réglage à modifier dans ce fichier.");
+        ensure!(
+            output != text,
+            t(
+                "No settings need changing in this file.",
+                "Aucun réglage à modifier dans ce fichier."
+            )
+        );
         if !backup.try_exists()? {
             write(&backup, text.as_bytes())?;
         }
@@ -127,12 +139,21 @@ fn apply_to(path: &Path, preset: Preset) -> Result<()> {
 
 pub fn from_patcher(root: &Path, i: &Instance) -> Result<()> {
     let conf = crate::patcher::Patcher::open(root)?;
-    ensure!(conf.exists(), "Aucun fichier Patcher à importer.");
+    ensure!(
+        conf.exists(),
+        t(
+            "No Patcher file to import.",
+            "Aucun fichier Patcher à importer."
+        )
+    );
     let bobbing = conf.minimal_bobbing();
     let shake = conf.no_hurt_cam();
     ensure!(
         bobbing || shake,
-        "Aucune réduction des mouvements activée dans Patcher."
+        t(
+            "Patcher has no motion reduction options enabled.",
+            "Aucune réduction des mouvements activée dans Patcher."
+        )
     );
     apply(root, i, Preset::Camera { bobbing, shake })
 }
@@ -142,7 +163,10 @@ pub fn apply(root: &Path, i: &Instance, preset: Preset) -> Result<()> {
     ensure!(
         platform::pid(root, i, &processes).is_none()
             && (i.kind != Kind::Gdk || processes.is_empty()),
-        "Ferme les jeux qui utilisent ce fichier avant de modifier les options."
+        t(
+            "Close all games using this file before changing these options.",
+            "Ferme les jeux qui utilisent ce fichier avant de modifier les options."
+        )
     );
     apply_to(&path(i)?, preset)
 }
