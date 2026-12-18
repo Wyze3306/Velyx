@@ -49,10 +49,12 @@ target_link_libraries(Velyx PRIVATE velyx_client_core)
 
 option(VELYX_TESTS "Build standalone module tests without starting Minecraft" OFF)
 if (VELYX_TESTS)
-    add_executable(velyx_modules_test
-        "${CMAKE_SOURCE_DIR}/tests/modules.cpp" $<TARGET_OBJECTS:Velyx>)
-    target_link_libraries(velyx_modules_test PRIVATE $<TARGET_PROPERTY:Velyx,LINK_LIBRARIES>)
-    if (NOT MSVC)
-        target_link_options(velyx_modules_test PRIVATE -static)
-    endif ()
+    foreach (test IN ITEMS modules lut_warp)
+        add_executable(velyx_${test}_test
+            "${CMAKE_SOURCE_DIR}/tests/${test}.cpp" $<TARGET_OBJECTS:Velyx>)
+        target_link_libraries(velyx_${test}_test PRIVATE $<TARGET_PROPERTY:Velyx,LINK_LIBRARIES>)
+        if (NOT MSVC)
+            target_link_options(velyx_${test}_test PRIVATE -static)
+        endif ()
+    endforeach ()
 endif ()

@@ -69,8 +69,44 @@ pub fn primary(ui: &mut Ui, label: &str) -> Response {
             .stroke(Stroke::NONE)
             .fill(c.accent),
     );
+    if response.has_focus() {
+        focus_ring(ui, response.rect, 11);
+    }
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
+
+pub fn focus_ring(ui: &Ui, rect: Rect, radius: u8) {
+    ui.painter().rect_stroke(
+        rect.expand(3.),
+        radius + 3,
+        Stroke::new(1.5_f32, colors(ui).text),
+        StrokeKind::Outside,
+    );
+}
+
+pub fn setup_progress(ui: &mut Ui, step: u8) {
+    let c = colors(ui);
+    let title = if step == 1 {
+        "Profil de jeu"
+    } else {
+        "Première instance"
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 12.;
+        let (track, _) = ui.allocate_exact_size(vec2(86., 6.), Sense::hover());
+        for i in 0..2 {
+            let start = track.min + vec2(i as f32 * 46., 0.);
+            ui.painter().rect_filled(
+                Rect::from_min_size(start, vec2(40., 6.)),
+                3,
+                if i < step { c.accent } else { c.line },
+            );
+        }
+        ui.label(RichText::new(format!("Étape {step} sur 2")).color(c.accent));
+        ui.label(title);
+    });
+}
+
 pub fn status_dot(ui: &mut Ui, color: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
     ui.painter().circle_filled(r.center(), 4., color);
@@ -347,6 +383,14 @@ pub fn block(ui: &mut Ui, id: &str) {
 
 /// A tiny pixel-art panorama. Upload once per theme, even when the window is resized.
 pub fn panorama(ctx: &Context, dark: bool) -> TextureHandle {
+    ctx.load_texture(
+        "Velyx landscape",
+        panorama_pixels(dark),
+        TextureOptions::NEAREST,
+    )
+}
+
+pub fn panorama_pixels(dark: bool) -> ColorImage {
     const W: usize = 240;
     const H: usize = 44;
     let mut scene = ColorImage::new([W, H], Color32::TRANSPARENT);
@@ -454,7 +498,7 @@ pub fn panorama(ctx: &Context, dark: bool) -> TextureHandle {
             scene[(x, y)] = mix(base, scene[(x, y)], t * t * (3. - 2. * t));
         }
     }
-    ctx.load_texture("Velyx landscape", scene, TextureOptions::NEAREST)
+    scene
 }
 
 pub fn horizon(ui: &mut Ui, scene: &TextureHandle, title: &str, subtitle: &str) {

@@ -70,15 +70,17 @@ def package(binary_dir, packs, dist, target="x86_64-pc-windows-msvc"):
     client = binary_dir / "Velyx.dll"
     java = packs / "Velyx-Java.mcpack"
     soleil = packs / "Velyx-Soleil.zip"
+    aurore = packs / "Velyx-Aurore.zip"
     if verify_pe(client) not in verify_pe(exe):
         raise ValueError("Launcher does not include the matching client")
     verify_pack(java, ROOT / "packs/velyx-java",
                 {"pack_icon.png": ROOT / "assets/icon_with_background.png"})
     verify_pack(soleil, ROOT / "packs/soleil")
+    verify_pack(aurore, ROOT / "packs/aurore")
     dist.mkdir(exist_ok=True, parents=True)
     if any(dist.iterdir()):
         raise ValueError("Use an empty output directory")
-    for path in (exe, client, java, soleil):
+    for path in (exe, client, java, soleil, aurore):
         shutil.copyfile(path, dist / path.name)
     notices(dist / "Licenses.zip", target)
     hashes = []

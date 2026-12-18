@@ -1,11 +1,13 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
-#include <typeindex>
-#include <unordered_map>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace velyx {
@@ -50,7 +52,7 @@ public:
             handler(static_cast<E&>(event));
         };
 
-        const std::type_index type(typeid(E));
+        const auto type = slot<std::remove_cv_t<E>>();
 
         const std::lock_guard lock(mutex_);
         entry.id = ++nextHandle_;
@@ -74,14 +76,13 @@ public:
     void emit(E& event) {
         static_assert(std::is_base_of_v<Event, E>, "events must derive from velyx::Event");
 
-        const std::type_index type(typeid(E));
+        const auto type = slot<std::remove_cv_t<E>>();
 
         std::vector<Entry>* entries = nullptr;
         {
             const std::lock_guard lock(mutex_);
-            const auto it = listeners_.find(type);
-            if (it == listeners_.end() || it->second.empty()) return;
-            entries = &it->second;
+            if (type >= listeners_.size() || listeners_[type].empty()) return;
+            entries = &listeners_[type];
             ++emitting_;
         }
 
@@ -93,7 +94,11 @@ public:
             EventBus& bus;
             ~Dispatch() {
                 const std::lock_guard lock(bus.mutex_);
-                if (--bus.emitting_ == 0) bus.flushPending();
+                if (--bus.emitting_ == 0 &&
+                    (bus.pendingClear_ || !bus.pendingAdds_.empty() ||
+                     !bus.pendingRemovals_.empty() || !bus.pendingOwnerRemovals_.empty())) {
+                    bus.flushPending();
+                }
             }
         } dispatch{*this};
         for (const auto& entry : *entries) {
@@ -137,7 +142,7 @@ public:
     [[nodiscard]] size_t listenerCount() const {
         const std::lock_guard lock(mutex_);
         size_t total = 0;
-        for (const auto& [type, entries] : listeners_) total += entries.size();
+        for (const auto& entries : listeners_) total += entries.size();
         return total;
     }
 
@@ -149,7 +154,20 @@ private:
         std::function<void(Event&)> invoke;
     };
 
-    void insert(const std::type_index& type, Entry entry) {
+    // Resolve each event type once across all bus instances. Each bus keeps
+    // its own lists, so dispatch only does an indexed read under the lock.
+    inline static std::atomic<std::size_t> nextSlot_{0};
+
+    template <typename E>
+    static std::size_t slot() {
+        static const auto index = nextSlot_.fetch_add(1, std::memory_order_relaxed);
+        return index;
+    }
+
+    void insert(std::size_t type, Entry entry) {
+        // Registration is deferred while any handler runs. Resizing here
+        // therefore cannot invalidate the list borrowed by emit().
+        if (type >= listeners_.size()) listeners_.resize(type + 1);
         auto& entries = listeners_[type];
         const auto position = std::ranges::upper_bound(
             entries, entry.priority, {}, [](const Entry& e) { return e.priority; });
@@ -157,13 +175,13 @@ private:
     }
 
     void removeHandle(Handle handle) {
-        for (auto& [type, entries] : listeners_) {
+        for (auto& entries : listeners_) {
             std::erase_if(entries, [handle](const Entry& e) { return e.id == handle; });
         }
     }
 
     void removeOwner(const void* owner) {
-        for (auto& [type, entries] : listeners_) {
+        for (auto& entries : listeners_) {
             std::erase_if(entries, [owner](const Entry& e) { return e.owner == owner; });
         }
     }
@@ -186,10 +204,10 @@ private:
 
     bool pendingClear_ = false;
     mutable std::recursive_mutex mutex_;
-    std::unordered_map<std::type_index, std::vector<Entry>> listeners_;
+    std::vector<std::vector<Entry>> listeners_;
 
     int emitting_ = 0;
-    std::vector<std::pair<std::type_index, Entry>> pendingAdds_;
+    std::vector<std::pair<std::size_t, Entry>> pendingAdds_;
     std::vector<Handle> pendingRemovals_;
     std::vector<const void*> pendingOwnerRemovals_;
 

@@ -24,11 +24,14 @@ struct FrameEvent : Event {
 };
 
 // Combine colour-only effects before drawing the HUD. A full-screen GPU copy
-// is only needed when the resulting matrix actually changes the image.
+// is only needed when the combined effects actually change the image.
 struct ColourPassEvent : Event {
     float deltaSeconds = 0.f;
     bool guiOpen = false;
     ColorMatrix matrix = kIdentityMatrix;
+    // The filter owns the immutable table for the duration of this frame.
+    const std::uint8_t* lut = nullptr;
+    std::uint64_t revision = 0;
 
     void append(const float* coefficients) {
         ColorMatrix next;

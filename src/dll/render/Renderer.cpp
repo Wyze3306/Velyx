@@ -1,4 +1,13 @@
 #include "Renderer.hpp"
+#include "ColorMatrix.hpp"
+
+// MinGW-w64 11 ships only Direct2D 1.1. The Windows 10 SDK and
+// MinGW-w64 12+ also expose the optional LUT effect.
+#if __has_include(<d2d1_3.h>) && __has_include(<d2d1effects_2.h>)
+#include <d2d1_3.h>
+#include <d2d1effects_2.h>
+#define VELYX_HAS_D2D_LUT 1
+#endif
 
 #include <algorithm>
 #include <cstring>
@@ -32,6 +41,8 @@ gfx::Bounds boundsOf(const Rect& rect) {
 bool Renderer::begin(ID2D1DeviceContext* context, Vec2 screenSize, float deltaSeconds) {
     if (!context) return false;
 
+    if (resourceContext_ && resourceContext_ != context) onDeviceLost();
+    resourceContext_ = context;
     context_ = context;
     screenSize_ = screenSize;
     delta_ = deltaSeconds;
@@ -80,6 +91,10 @@ void Renderer::onDeviceLost() {
     blurEffect_.reset();
     cropEffect_.reset();
     matrixEffect_.reset();
+    lookupEffect_.reset();
+    lookupRevision_ = 0;
+    lookupUnavailable_ = false;
+    resourceContext_ = nullptr;
     blurSnapshot_.reset();
     for (auto& image : images_) image.reset();
     gfx::velyx_render_cache_clear(previewKeys_.get());
@@ -551,6 +566,7 @@ bool Renderer::snapshot(const Rect& rect) {
         if (blurEffect_) blurEffect_->SetInput(0, nullptr);
         if (cropEffect_) cropEffect_->SetInput(0, nullptr);
         if (matrixEffect_) matrixEffect_->SetInput(0, nullptr);
+        if (lookupEffect_) lookupEffect_->SetInput(0, nullptr);
         blurSnapshot_.reset();
         const auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, format);
         if (FAILED(context_->CreateBitmap(size, nullptr, 0, properties, blurSnapshot_.put()))) {
@@ -605,10 +621,69 @@ void Renderer::blurBehind(const Rect& rect, float sigma, float radius) {
     if (radius > 0.f) popClip();
 }
 
-void Renderer::colorMatrix(const Rect& rect, const float matrix[20]) {
-    // Independent of the decorative effects: see the note on effectsSupported().
-    if (!context_ || !effectsSupported_ || !matrix) return;
+bool Renderer::prepareLookup(const std::uint8_t* lut, std::uint64_t revision) {
+    if (!lut || lookupUnavailable_) return false;
+    if (lookupEffect_ && lookupRevision_ == revision) return true;
+
+    const auto unavailable = [this](HRESULT error) {
+        if (matrixEffect_) matrixEffect_->SetInput(0, nullptr);
+        lookupEffect_.reset();
+        lookupUnavailable_ = true;
+        Log::warn(kLog, "3D colour table unavailable on this device (0x{:08X}), using filters only",
+                  static_cast<unsigned>(error));
+        return false;
+    };
+
+#if defined(VELYX_HAS_D2D_LUT)
+    ComPtr<ID2D1DeviceContext2> device;
+    HRESULT hr = context_->QueryInterface(__uuidof(ID2D1DeviceContext2),
+                                          reinterpret_cast<void**>(device.put()));
+    if (FAILED(hr)) return unavailable(hr);
+
+    // Red advances by one texel, green by one row and blue by one plane.
+    constexpr UINT32 edge = 17;
+    constexpr UINT32 extents[]{edge, edge, edge};
+    constexpr UINT32 strides[]{4 * edge, 4 * edge * edge};
+    ComPtr<ID2D1LookupTable3D> table;
+    hr = device->CreateLookupTable3D(D2D1_BUFFER_PRECISION_8BPC_UNORM, extents, lut,
+                                     strides[1] * edge, strides, table.put());
+    if (FAILED(hr)) return unavailable(hr);
+
+    if (!lookupEffect_) {
+        hr = context_->CreateEffect(CLSID_D2D1LookupTable3D, lookupEffect_.put());
+        if (FAILED(hr)) return unavailable(hr);
+        hr = lookupEffect_->SetValue(D2D1_LOOKUPTABLE3D_PROP_ALPHA_MODE,
+                                      D2D1_ALPHA_MODE_PREMULTIPLIED);
+        if (FAILED(hr)) return unavailable(hr);
+    }
+
+    // The effect's IUnknown property retains the table until replaced or released.
+    IUnknown* property = table.get();
+    hr = lookupEffect_->SetValue(D2D1_LOOKUPTABLE3D_PROP_LUT, D2D1_PROPERTY_TYPE_IUNKNOWN,
+                                 reinterpret_cast<const BYTE*>(&property), sizeof(property));
+    if (FAILED(hr)) return unavailable(hr);
+    lookupRevision_ = revision;
+    return true;
+#else
+    return unavailable(E_NOTIMPL);
+#endif
+}
+
+void Renderer::colorMatrix(const Rect& rect, const float matrix[20],
+                           const std::uint8_t* lut, std::uint64_t revision) {
+    if (!context_ || !effectsSupported_) return;
+    const bool useLookup = prepareLookup(lut, revision);
+    const bool useMatrix = matrix && !std::equal(kIdentityMatrix.begin(), kIdentityMatrix.end(), matrix);
+    if (!useLookup && !useMatrix) return;
     if (!snapshot(rect)) return;
+
+    // Invalidate the input even when the bitmap object is reused. Its pixels
+    // were just replaced. Direct2D evaluates the combined effect in one draw.
+    if (useLookup) lookupEffect_->SetInput(0, blurSnapshot_.get());
+    if (!useMatrix) {
+        context_->DrawImage(lookupEffect_.get(), effectOrigin_, effectSource_);
+        return;
+    }
 
     if (!matrixEffect_) {
         if (FAILED(context_->CreateEffect(CLSID_D2D1ColorMatrix, matrixEffect_.put()))) {
@@ -618,13 +693,17 @@ void Renderer::colorMatrix(const Rect& rect, const float matrix[20]) {
         }
         matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE,
                                 D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED);
+        lastMatrix_ = kIdentityMatrix;
     }
 
-    D2D1_MATRIX_5X4_F value{};
-    std::memcpy(&value, matrix, sizeof(float) * 20);
-
-    matrixEffect_->SetInput(0, blurSnapshot_.get());
-    matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, value);
+    if (!std::equal(lastMatrix_.begin(), lastMatrix_.end(), matrix)) {
+        D2D1_MATRIX_5X4_F value{};
+        std::memcpy(&value, matrix, sizeof(value));
+        if (FAILED(matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, value))) return;
+        std::copy_n(matrix, lastMatrix_.size(), lastMatrix_.begin());
+    }
+    if (useLookup) matrixEffect_->SetInputEffect(0, lookupEffect_.get());
+    else matrixEffect_->SetInput(0, blurSnapshot_.get());
     context_->DrawImage(matrixEffect_.get(), effectOrigin_, effectSource_);
 }
 

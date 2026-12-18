@@ -1,21 +1,21 @@
-//! Translate a single Java fragment colour pass to Direct2D. No shader code,
-//! macros or includes are run. Each expression is evaluated symbolically as
-//! coefficients of (r, g, b, a, 1), so non-affine operations fail at import.
+//! Translate single-pixel Java colour passes to Direct2D matrices or sampled
+//! RGB curves. Imported GLSL cannot run on the GPU or open includes.
+mod program;
 use anyhow::{Context, Result, bail, ensure};
+pub use program::Program;
+use program::{Channel, Graph, PIXEL, ZERO, literal};
 use std::collections::HashMap;
 
-type Channel = [f32; 5];
 type Value = Vec<Channel>; // 1–4 components, or 9 for a column-major mat3
-const ZERO: Channel = [0.; 5];
-const ONE: Channel = [0., 0., 0., 0., 1.];
-const PIXEL: [Channel; 4] = [
-    [1., 0., 0., 0., 0.],
-    [0., 1., 0., 0., 0.],
-    [0., 0., 1., 0., 0.],
-    [0., 0., 0., 1., 0.],
-];
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn translate(source: &str) -> Result<[f32; 20]> {
+    compile(source)?
+        .affine()
+        .context("Le shader nécessite une table de couleurs.")
+}
+
+pub fn compile(source: &str) -> Result<Program> {
     ensure!(source.len() <= 65536, "Le fragment dépasse 64 Kio.");
     let words = tokenize(source.trim_start_matches('\u{feff}'))?;
     let mut parser = Parser {
@@ -23,24 +23,7 @@ pub fn translate(source: &str) -> Result<[f32; 20]> {
         ..Default::default()
     };
     let pixel = parser.fragment()?;
-    ensure!(
-        pixel[3] == PIXEL[3] || pixel[3] == ONE,
-        "La modification de la transparence est incompatible."
-    );
-    // The effect runs on the game surface. Preserve its opacity even when the
-    // Java fragment explicitly writes an opaque alpha.
-    let mut matrix = [0.; 20];
-    matrix[15] = 1.;
-    for (col, value) in pixel[..3].iter().enumerate() {
-        for (row, &coefficient) in value.iter().enumerate() {
-            ensure!(
-                coefficient.abs() <= 16.,
-                "Correction des couleurs trop forte."
-            );
-            matrix[row * 4 + col] = coefficient;
-        }
-    }
-    Ok(matrix)
+    parser.graph.finish(&pixel)
 }
 
 fn tokenize(mut src: &str) -> Result<Vec<&str>> {
@@ -138,76 +121,6 @@ fn tokenize(mut src: &str) -> Result<Vec<&str>> {
     Ok(tokens)
 }
 
-fn constant(x: &Channel) -> bool {
-    x[..4] == ZERO[..4]
-}
-
-fn plus(x: Channel, y: Channel) -> Channel {
-    std::array::from_fn(|i| x[i] + y[i])
-}
-
-fn times(x: Channel, y: Channel) -> Result<Channel> {
-    if constant(&x) {
-        Ok(y.map(|c| c * x[4]))
-    } else if constant(&y) {
-        Ok(x.map(|c| c * y[4]))
-    } else {
-        bail!("Le produit de deux couleurs nécessite un effet non linéaire.")
-    }
-}
-
-fn dot(x: &[Channel], y: &[Channel]) -> Result<Channel> {
-    ensure!(
-        x.len() == y.len() && x.len() <= 4,
-        "Vecteurs de dimensions incompatibles."
-    );
-    let mut sum = ZERO;
-    for (&a, &b) in x.iter().zip(y) {
-        sum = plus(sum, times(a, b)?);
-    }
-    Ok(sum)
-}
-
-fn binary(op: &str, x: Value, y: Value) -> Result<Value> {
-    if op == "*" && (x.len() == 9 || y.len() == 9) && x.len() != 1 && y.len() != 1 {
-        // GLSL constructors supply columns. A vector on the left is a row.
-        ensure!(
-            matches!(x.len(), 3 | 9) && matches!(y.len(), 3 | 9),
-            "Produit de matrice incompatible."
-        );
-        let mut result = Vec::new();
-        for column in y.as_chunks::<3>().0 {
-            for row in 0..x.len() / 3 {
-                let v = [x[row], x[row + x.len() / 3], x[row + 2 * x.len() / 3]];
-                result.push(dot(&v, column)?);
-            }
-        }
-        return Ok(result);
-    }
-    ensure!(
-        x.len() == y.len() || x.len() == 1 || y.len() == 1,
-        "Dimensions incompatibles."
-    );
-    let mut out = Vec::new();
-    for i in 0..x.len().max(y.len()) {
-        let (a, b) = (x[i % x.len()], y[i % y.len()]);
-        out.push(match op {
-            "+" => plus(a, b),
-            "-" => plus(a, b.map(|c| -c)),
-            "*" => times(a, b)?,
-            "/" => {
-                ensure!(
-                    constant(&b) && b[4] != 0.,
-                    "Division uniquement par une constante non nulle."
-                );
-                a.map(|c| c / b[4])
-            }
-            _ => bail!("Opération non prise en charge."),
-        });
-    }
-    Ok(out)
-}
-
 fn width(ty: &str) -> Option<usize> {
     Some(match ty {
         "float" => 1,
@@ -276,6 +189,7 @@ impl Binding {
 
 #[derive(Default)]
 struct Parser<'s> {
+    graph: Graph,
     words: &'s [&'s str],
     vars: HashMap<&'s str, Binding>,
     sampler: Option<&'s str>,
@@ -381,8 +295,9 @@ impl<'s> Parser<'s> {
                     self.expect("vec2")?;
                     let name = self.identifier()?;
                     ensure!(
-                        self.coord.is_none() && matches!(name, "texcoord" | "texCoord"),
-                        "Seules les coordonnées principales texcoord ou texCoord sont acceptées."
+                        self.coord.is_none()
+                            && matches!(name, "texcoord" | "texCoord" | "uv" | "vTexCoord"),
+                        "Utilise les coordonnées principales texcoord, texCoord, vTexCoord ou uv."
                     );
                     self.coord = Some(name);
                 }
@@ -443,7 +358,7 @@ impl<'s> Parser<'s> {
         }
         if immutable {
             ensure!(
-                var.written != 0 && var.data.iter().all(constant),
+                var.written != 0 && var.data.iter().all(Channel::constant),
                 "Constante GLSL incorrecte."
             );
             var.immutable = true;
@@ -498,7 +413,7 @@ impl<'s> Parser<'s> {
         if op != "=" {
             ensure!(var.written & mask == mask, "Variable non initialisée.");
             let old = indices.iter().map(|&i| var.data[i]).collect();
-            value = binary(&op[..1], old, value)?;
+            value = self.graph.binary(&op[..1], old, value)?;
             finite(&value)?;
         }
         ensure!(
@@ -574,18 +489,21 @@ impl<'s> Parser<'s> {
             return construct(n, args);
         }
         match (name, args.as_slice()) {
-            ("dot", [x, y]) => Ok(vec![dot(x, y)?]),
+            ("dot", [x, y]) => Ok(vec![self.graph.dot(x, y)?]),
             ("mix", [a, b, t]) => {
                 ensure!(
                     a.len() == b.len() && a.len() <= 4 && (t.len() == 1 || t.len() == a.len()),
                     "Dimensions incompatibles pour mix."
                 );
-                let diff = binary("-", b.clone(), a.clone())?;
-                binary("+", a.clone(), binary("*", diff, t.clone())?)
+                let diff = self.graph.binary("-", b.clone(), a.clone())?;
+                let scaled = self.graph.binary("*", diff, t.clone())?;
+                self.graph.binary("+", a.clone(), scaled)
             }
-            _ => bail!(
-                "Fonction « {name} » ou arguments incompatibles. Seuls les effets de couleur affines sont pris en charge."
-            ),
+            ("length", [x]) => {
+                let squared = self.graph.dot(x, x)?;
+                self.graph.function("sqrt", &[vec![squared]])
+            }
+            _ => self.graph.function(name, &args),
         }
     }
 
@@ -598,17 +516,16 @@ impl<'s> Parser<'s> {
                 v
             }
             "+" => self.expression(3, depth + 1)?,
-            "-" => self
-                .expression(3, depth + 1)?
-                .into_iter()
-                .map(|v| v.map(|c| -c))
-                .collect(),
+            "-" => {
+                let terms = self.expression(3, depth + 1)?;
+                self.graph.binary("-", vec![ZERO], terms)?
+            }
             s if s.as_bytes()[0].is_ascii_digit() || s.starts_with('.') => {
                 let n = s
                     .trim_end_matches(['f', 'F'])
                     .parse::<f32>()
                     .context("Nombre GLSL incorrect.")?;
-                vec![[0., 0., 0., 0., n]]
+                vec![literal(n)]
             }
             name if self.eat("(") => self.call(name, depth + 1)?,
             name => self
@@ -635,7 +552,7 @@ impl<'s> Parser<'s> {
             }
             let op = self.take()?;
             let right = self.expression(priority + 1, depth + 1)?;
-            out = binary(op, out, right)?;
+            out = self.graph.binary(op, out, right)?;
             finite(&out)?;
         }
         Ok(out)
@@ -644,7 +561,7 @@ impl<'s> Parser<'s> {
 
 fn finite(value: &Value) -> Result<()> {
     ensure!(
-        value.iter().flatten().all(|n| n.is_finite()),
+        value.iter().all(Channel::finite),
         "Correction de couleur non finie."
     );
     Ok(())
@@ -809,5 +726,112 @@ mod tests {
         ] {
             assert!(translate(&code).is_err());
         }
+    }
+
+    #[test]
+    fn nonlinear_composite_matches_reference_on_a_17_cubed_grid() -> Result<()> {
+        let source = "#version 120
+          /* DRAWBUFFERS:0 */
+          varying vec2 texcoord;
+          uniform sampler2D gcolor;
+          const float exposure = exp2(0.5);
+          void main(){
+            vec3 c = texture2D(gcolor,texcoord).rgb;
+            vec3 y = pow(max(c, 0.0), vec3(2.2)) * exposure;
+            vec3 mapped = y/(1.0+y);
+            float highlight = smoothstep(0.2,0.8,dot(c,vec3(0.25,0.5,0.25)));
+            vec3 result = mix(sqrt(mapped), 1.0-exp(-y), highlight);
+            gl_FragData[0]=vec4(clamp(result,0.0,1.0),1.0);
+          }";
+        let shader = compile(source)?;
+        assert!(shader.affine().is_none());
+        for i in 0..17 * 17 * 17 {
+            let input = [i % 17, i / 17 % 17, i / (17 * 17)].map(|n| n as f32 / 16.);
+            let [r, g, b] = input;
+            let t = (((r + 2. * g + b) * 0.25 - 0.2) / 0.6).clamp(0., 1.);
+            let blend = t * t * (3. - 2. * t);
+            let expected = input.map(|v| {
+                let y = v.powf(2.2) * 2.0_f32.sqrt();
+                (y / (1. + y)).sqrt() * (1. - blend) + (1. - (-y).exp()) * blend
+            });
+            for (actual, reference) in shader.eval(input)?.into_iter().zip(expected) {
+                assert!((actual - reference).abs() < 2e-6);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dead_channels_are_removed_and_live_channels_cannot_read_alpha() -> Result<()> {
+        let p = compile(&program(
+            "float unused=1.0/c.a; vec4 d=abs(c-0.5);
+            vec3 v=min(d.bgr*d.rgb,0.2); result=vec4(v, c.a);",
+        ))?;
+        assert_eq!(p.eval([0., 0.5, 1.])?, [0.2, 0., 0.2]);
+        for source in [
+            "result=vec4(c.aaa,1.);",
+            "result=vec4(c.rgb*sqrt(c.a),1.);",
+            "result=vec4(c.rga,1.);",
+            "result=vec4(c.rgb,c.b);",
+        ] {
+            assert!(compile(&program(source)).is_err(), "{source}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn constants_fold_and_affine_output_agrees_with_direct2d() -> Result<()> {
+        let shader = compile(&program(
+            "const float exposure=exp2(-1.);
+            vec3 v=c.rgb*exposure + vec3(log(1.), sqrt(0.25), 0.);
+            result=vec4(v.bgr,1.);",
+        ))?;
+        let matrix = shader.affine().unwrap();
+        let rgb = [0.6, 0.1, 0.3];
+        let reference = render(matrix, [rgb[0], rgb[1], rgb[2], 1.]);
+        assert_eq!(shader.eval(rgb)?, reference[..3]);
+        assert_eq!(shader.eval(rgb)?, [0.15, 0.55, 0.3]);
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_math_and_invalid_arguments_are_refused() -> Result<()> {
+        for expr in [
+            "pow(c.r,-1.)",
+            "pow(c.r-1.,2.)",
+            "log2(c.r)",
+            "sqrt(-c.b)",
+            "inversesqrt(c.r)",
+            "exp(c.b*1000.)",
+            "c.g/c.r",
+            "mod(c.b,c.r)",
+            "clamp(c.g,c.b,c.r)",
+            "smoothstep(c.b,c.r,c.g)",
+        ] {
+            let shader = compile(&program(&format!("result=vec4(vec3({expr}),1.);")))?;
+            assert!(shader.eval([0., 0.5, 1.]).is_err(), "{expr}");
+        }
+        for expr in [
+            "clamp(c.rgb,0.0)",
+            "smoothstep(vec2(0.),1.,c.rgb)",
+            "sqrt(c.rgb,1.)",
+            "pow(c.rgb,c.rr)",
+            "sin(mat3(1.0))",
+            "normalize(c.rgb)",
+        ] {
+            assert!(compile(&program(&format!("result=vec4({expr},1.);"))).is_err());
+        }
+        let p = compile(&program("result=c;"))?;
+        assert!(p.eval([0., f32::NAN, 0.]).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_operands_use_bounded_linear_work() -> Result<()> {
+        let repeated = |n| program(&format!("{} result=c;", "c.rgb*=c.rgb;".repeat(n)));
+        let p = compile(&repeated(170))?;
+        assert_eq!(p.eval([1., 0.5, 0.])?, [1., 0., 0.]);
+        assert!(compile(&repeated(171)).is_err());
+        Ok(())
     }
 }

@@ -35,6 +35,7 @@ const PAGES: [(Page, &str); 5] = [
 ];
 
 pub struct Launcher {
+    ctx: Context,
     root: PathBuf,
     library: Library,
     page: Page,
@@ -74,6 +75,7 @@ impl Launcher {
     pub fn new(ctx: &Context, root: PathBuf, library: Library) -> Self {
         configure(ctx, library.dark);
         let mut app = Self {
+            ctx: ctx.clone(),
             root,
             scene: panorama(ctx, library.dark),
             patcher: None,
@@ -147,7 +149,14 @@ impl Launcher {
         let library = self.library.clone();
         let (tx, rx) = mpsc::channel();
         self.task = Some(rx);
-        std::thread::spawn(move || engine::run(root, library, job, tx));
+        // Draw the busy state immediately. Wake the event loop as soon as the
+        // worker finishes, even when the launcher is idle or unfocused.
+        self.ctx.request_repaint();
+        let context = self.ctx.clone();
+        std::thread::spawn(move || {
+            engine::run(root, library, job, tx);
+            context.request_repaint();
+        });
     }
 
     fn receive(&mut self) {
@@ -321,7 +330,8 @@ impl Launcher {
     }
 
     fn setup(&mut self, ctx: &Context, mut choices: Preferences) {
-        let first = self.library.instances.is_empty() && !self.library.welcome_done;
+        let first = self.library.instances.is_empty()
+            && (!self.library.welcome_done || self.page == Page::Create);
         let action = CentralPanel::default()
             .frame(
                 Frame::new()
@@ -355,8 +365,8 @@ impl Launcher {
             return;
         }
         self.welcome = None;
-        if first && accepted {
-            self.navigate(Page::Create);
+        if first {
+            self.navigate(if accepted { Page::Create } else { Page::Home });
         }
     }
 
@@ -464,6 +474,7 @@ impl Launcher {
             .iter()
             .filter(|i| !i.archived)
             .count();
+        let single = count == 1 && !self.library.advanced && !self.archive;
         let accounts = self.library.accounts.len();
         let subtitle = format!(
             "{count} instance{}    /    {accounts} compte{}    /    {} en jeu",
@@ -476,6 +487,14 @@ impl Launcher {
         } else {
             match (count, self.active.len()) {
                 (0, _) => "Crée ta première instance pour commencer.".into(),
+                (1, 0) if single => {
+                    let i = self.library.instances.iter().find(|i| !i.archived).unwrap();
+                    if i.inject_velyx {
+                        format!("Profil   ·   {}", i.profile)
+                    } else {
+                        "Minecraft Bedrock".into()
+                    }
+                }
                 (_, 0) => "Choisis une ou plusieurs instances.".into(),
                 (_, 1) => "Une partie en cours".into(),
                 (_, n) => format!("{n} parties en cours"),
@@ -486,6 +505,8 @@ impl Launcher {
             &self.scene,
             if count == 0 {
                 "Bienvenue sur Velyx"
+            } else if single && self.active.is_empty() {
+                "Tout est prêt pour jouer"
             } else {
                 "Mes instances"
             },
@@ -527,9 +548,10 @@ impl Launcher {
             });
             return;
         }
+        let has_selection = !single && ready.iter().any(|id| self.selected.contains(id));
         ui.horizontal(|ui| {
             ui.spacing_mut().button_padding.x = 9.;
-            if !self.archive {
+            if !self.archive && !single {
                 let mut all =
                     !ready.is_empty() && ready.iter().all(|id| self.selected.contains(id));
                 if ui
@@ -644,7 +666,7 @@ impl Launcher {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let mut checked = self.selected.contains(&i.id);
-                            if !i.archived
+                            if !i.archived && !single
                                 && ui
                                     .add_enabled(
                                         running.is_none(),
@@ -713,8 +735,15 @@ impl Launcher {
                                     } else {format!("PID {pid}")};
                                     ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(hint);
                                     status_dot(ui,colors(ui).accent);
-                                } else if primary(ui, "  ▶    Jouer  ").clicked() {
-                                    self.job(Job::Launch(vec![i.id.clone()]));
+                                } else {
+                                    let play = if has_selection {
+                                        ui.add_sized([100., 44.], Button::new("Jouer"))
+                                    } else {
+                                        primary(ui, "  ▶    Jouer  ")
+                                    };
+                                    if play.clicked() {
+                                        self.job(Job::Launch(vec![i.id.clone()]));
+                                    }
                                 }
                                 if ui.button("Gérer").clicked() {
                                     self.account = self
@@ -831,10 +860,24 @@ impl Launcher {
     }
 
     fn create(&mut self, ui: &mut Ui) {
-        if ui.button("‹   Mes instances").clicked() {
-            self.navigate(Page::Home);
+        if self.library.instances.is_empty() && self.library.preferences.is_some() {
+            ui.horizontal(|ui| {
+                setup_progress(ui, 2);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("‹   Modifier mon profil").clicked() {
+                        self.welcome = self.library.preferences;
+                        self.status.clear();
+                        self.error = false;
+                    }
+                });
+            });
+            ui.heading("Prépare ta première partie");
+        } else {
+            if ui.button("‹   Mes instances").clicked() {
+                self.navigate(Page::Home);
+            }
+            ui.heading("Nouvelle instance");
         }
-        ui.heading("Nouvelle instance");
         ScrollArea::vertical().show(ui, |ui| {
             card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1444,7 +1487,10 @@ impl eframe::App for Launcher {
         if self.last_scan.elapsed() >= Duration::from_millis(interval) {
             self.scan();
         }
-        let busy = self.task.is_some();
+        if let Some(result) = self.editor.as_mut().and_then(Editor::poll_shader) {
+            self.set_status(result);
+        }
+        let busy = self.task.is_some() || self.editor.as_ref().is_some_and(|e| e.picker.busy());
         if ctx.input(|i| i.viewport().close_requested()) && (busy || self.protect_changes()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
@@ -1478,7 +1524,11 @@ impl eframe::App for Launcher {
                     ui.horizontal(|ui| {
                         if busy {
                             ui.spinner();
-                        } else if ui.small_button("×").clicked() {
+                        } else if ui
+                            .add_sized([36., 36.], Button::new("×"))
+                            .on_hover_text("Fermer")
+                            .clicked()
+                        {
                             self.status.clear();
                         }
                         ScrollArea::vertical().max_height(90.).show(ui, |ui| {

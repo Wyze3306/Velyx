@@ -33,7 +33,7 @@
 enum class ChatAction : unsigned char { Show, MaskAddress, Hide };
 extern "C" ChatAction velyx_filter_chat(const char* text, size_t length, const char* words,
                                        size_t size, bool addresses);
-extern "C" bool velyx_shader_load(const char*, size_t, float*);
+extern "C" std::uint8_t velyx_shader_load(const char*, size_t, float*, std::uint8_t*);
 extern "C" bool velyx_performance_active(bool engaged, bool always, float fps, int start, int stop);
 
 namespace velyx {
@@ -269,11 +269,13 @@ public:
         settings.toggle("skipMenus", "Leave the client's own menus unfiltered", true);
 
         auto& shader = settings.text("javaShader", "Java shader", "");
-        // The launcher provides a file picker instead of exposing matrix data.
+        // The launcher provides a file picker instead of exposing encoded colour data.
         shader.visibleWhen = [] { return false; };
         shader.onChange = [this] {
             const auto& encoded = settings.get<std::string>("javaShader");
-            hasShader_ = velyx_shader_load(encoded.data(), encoded.size(), shader_.data());
+            shaderMode_ = velyx_shader_load(encoded.data(), encoded.size(), shader_.data(),
+                                            cube_.data());
+            ++revision_;
         };
 
         on(&ScreenFilters::onRender, EventPriority::First);
@@ -282,7 +284,9 @@ public:
 
 private:
     ColorMatrix shader_ = kIdentityMatrix;
-    bool hasShader_ = false;
+    std::array<std::uint8_t, 17 * 17 * 17 * 4> cube_{};
+    std::uint64_t revision_ = 0;
+    std::uint8_t shaderMode_ = 0;
 
     void onRender(ColourPassEvent& event) {
         if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
@@ -290,7 +294,11 @@ private:
             settings.value<float>("nightShift", 0.f), settings.value<float>("saturation", 1.f),
             settings.value<float>("contrast", 1.f),
             settings.value<std::string>("colourBlind", "None").c_str());
-        if (hasShader_) event.append(shader_.data());
+        if (shaderMode_ == 1) event.append(shader_.data());
+        if (shaderMode_ == 2) {
+            event.lut = cube_.data();
+            event.revision = revision_;
+        }
         if (grade.active) event.append(grade.matrix);
     }
 };

@@ -362,7 +362,7 @@ impl Setup {
             true,
             json!({
                 "limit":self.active, "capUnfocused":true, "unfocusedLimit":self.background,
-                "capInMenus":true, "menuLimit":self.menu,"matchDisplay":false, "precise":!self.battery
+                "capInMenus":true, "menuLimit":self.menu,"matchDisplay":false, "precise":!self.battery && self.background != 10
             }),
         )?;
         patch_module(
@@ -460,14 +460,20 @@ impl Editor {
                                 ui.separator();
                                 ui.horizontal(|ui| {
                                     let mut on = self.document["modules"][id]["enabled"]==true;
-                                    if toggle(ui,&mut on,title).changed() {
-                                        result = Some(patch_module(&mut self.document,id,on,Value::Null).map(|_|String::new()));
-                                    }
-                                    ui.vertical(|ui| {
+                                    let changed = toggle(ui, &mut on, title).changed();
+                                    let label = ui.vertical(|ui| {
+                                        ui.set_width(ui.available_width());
+                                        ui.set_min_height(44.);
                                         ui.spacing_mut().item_spacing.y = 3.;
                                         ui.strong(title);
                                         ui.label(dim(ui, hint).small());
                                     });
+                                    let pressed = ui.interact(label.response.rect, ui.id().with("toggle_label"), egui::Sense::click())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                                    if changed || pressed {
+                                        if !changed { on = !on; }
+                                        result = Some(patch_module(&mut self.document,id,on,Value::Null).map(|_|String::new()));
+                                    }
                                 });
                             });
                         }
@@ -495,6 +501,7 @@ pub struct Editor {
     query: String,
     category: String,
     new_name: String,
+    pub picker: crate::shaders::Picker,
 }
 impl Editor {
     pub fn open(root: &Path, i: &Instance, name: &str) -> Result<Self> {
@@ -529,6 +536,7 @@ impl Editor {
             query: String::new(),
             category: "Tous".into(),
             new_name: String::new(),
+            picker: Default::default(),
         })
     }
 
@@ -539,8 +547,11 @@ impl Editor {
     }
 
     pub fn shaders(&mut self, ui: &mut Ui) -> Option<Result<String>> {
-        crate::shaders::dropped(ui, &mut self.document)
-            .or_else(|| crate::shaders::menu(ui, &mut self.document))
+        self.picker.show(ui, &mut self.document)
+    }
+
+    pub fn poll_shader(&mut self) -> Option<Result<String>> {
+        self.picker.poll(&mut self.document)
     }
 
     pub fn dirty(&self) -> bool {

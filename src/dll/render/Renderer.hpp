@@ -4,6 +4,7 @@
 #include <d2d1effects.h>
 #include <wincodec.h>
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <array>
@@ -84,7 +85,10 @@ public:
 
     void blurBehind(const Rect& rect, float sigma, float radius = 0.f);
 
-    void colorMatrix(const Rect& rect, const float matrix[20]);
+    // The optional 17³ RGBA8 table is borrowed for this call. Increment
+    // revision whenever its contents, including baked intensity, change.
+    void colorMatrix(const Rect& rect, const float matrix[20],
+                     const std::uint8_t* lut = nullptr, std::uint64_t revision = 0);
 
     void setEffectsEnabled(bool blur, bool shadows) {
         blurEnabled_ = blur;
@@ -116,6 +120,7 @@ private:
     void drawLayout(IDWriteTextLayout* layout, Vec2 origin, const Color& color);
 
     ID2D1DeviceContext* context_ = nullptr;
+    ID2D1DeviceContext* resourceContext_ = nullptr; // non-owning identity between frames
     Vec2 screenSize_;
     float delta_ = 0.f;
 
@@ -134,6 +139,10 @@ private:
     ComPtr<ID2D1Effect> blurEffect_;
     ComPtr<ID2D1Effect> cropEffect_;
     ComPtr<ID2D1Effect> matrixEffect_;
+    std::array<float, 20> lastMatrix_{};
+    ComPtr<ID2D1Effect> lookupEffect_;
+    std::uint64_t lookupRevision_ = 0;
+    bool lookupUnavailable_ = false;
     ComPtr<ID2D1Bitmap1> blurSnapshot_;
     D2D1_SIZE_U blurSnapshotSize_{};
     D2D1_PIXEL_FORMAT snapshotFormat_{};
@@ -141,6 +150,7 @@ private:
     D2D1_RECT_F effectSource_{};
 
     bool snapshot(const Rect& rect);
+    bool prepareLookup(const std::uint8_t* lut, std::uint64_t revision);
 
     int clipDepth_ = 0;
     std::vector<D2D1_MATRIX_3X2_F> transformStack_;

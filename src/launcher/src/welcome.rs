@@ -103,9 +103,6 @@ impl Preferences {
             doc["modules"][*key] = item.clone();
         }
         editor::apply_setup(&mut doc, self.setup())?;
-        if self.priority == Priority::Several {
-            doc["modules"]["frame_limiter"]["settings"]["precise"] = json!(false);
-        }
         Ok(doc)
     }
 
@@ -161,9 +158,14 @@ pub fn show(
 ) -> Option<Action> {
     let mut result = None;
     let c = colors(ui);
-    let gap = (12. + (ui.available_height() - 555.) * 0.05).clamp(10., 19.);
+    let room = (ui.available_height() - 544.).max(0.);
+    let gap = (9. + room * 0.07).min(19.);
+    let card_height = (88. + room * 0.14).min(108.);
     ScrollArea::vertical().id_salt("welcome").show(ui, |ui| {
         ui.spacing_mut().item_spacing = vec2(14., gap);
+        if first {
+            setup_progress(ui, 1);
+        }
         horizon(
             ui,
             scene,
@@ -189,13 +191,7 @@ pub fn show(
                 "Les FPS et rien de plus à l’écran",
             ),
         ];
-        ui.columns(3, |columns| {
-            for (i, (value, label, desc)) in modes.into_iter().enumerate() {
-                if choice(&mut columns[i], i, label, desc, answers.play == value) {
-                    answers.play = value;
-                }
-            }
-        });
+        choices(ui, &mut answers.play, modes, 0, card_height);
         ui.add_space(1.);
         ui.heading("Quelle est ta priorité ?");
         let priorities = [
@@ -215,24 +211,13 @@ pub fn show(
                 "60 FPS en jeu, 40 sur batterie",
             ),
         ];
-        ui.columns(3, |columns| {
-            for (i, (value, label, desc)) in priorities.into_iter().enumerate() {
-                if choice(
-                    &mut columns[i],
-                    i + 3,
-                    label,
-                    desc,
-                    answers.priority == value,
-                ) {
-                    answers.priority = value;
-                }
-            }
-        });
+        choices(ui, &mut answers.priority, priorities, 3, card_height);
         ui.add_space(2.);
         ui.separator();
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
-                ui.set_width(ui.available_width() - 365.);
+                ui.set_width(ui.available_width() - 285.);
+                ui.spacing_mut().item_spacing.y = 4.;
                 ui.label(
                     RichText::new(answers.label())
                         .color(c.accent)
@@ -243,7 +228,7 @@ pub fn show(
                     dim(
                         ui,
                         if first {
-                            "Modifiable à tout moment. Les FPS indiqués sont des plafonds."
+                            "Les limites de FPS et le profil restent modifiables."
                         } else {
                             "Pour les prochaines instances. Tes profils actuels sont conservés."
                         },
@@ -252,22 +237,19 @@ pub fn show(
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(
-                    ui,
-                    if first {
-                        "Créer ma première instance"
-                    } else {
-                        "Enregistrer"
-                    },
-                )
-                .clicked()
-                {
+                ui.spacing_mut().interact_size.y = 44.;
+                ui.spacing_mut().button_padding.x = 24.;
+                if primary(ui, if first { "Continuer" } else { "Enregistrer" }).clicked() {
                     result = Some(Action::Save);
                 }
-                if ui
-                    .button(if first { "Passer" } else { "Annuler" })
-                    .clicked()
-                {
+                let secondary = Button::new(dim(ui, if first { "Passer" } else { "Annuler" }))
+                    .frame(false)
+                    .min_size(vec2(84., 44.));
+                let skip = ui.add(secondary).on_hover_cursor(CursorIcon::PointingHand);
+                if skip.has_focus() {
+                    focus_ring(ui, skip.rect, 9);
+                }
+                if skip.clicked() {
                     result = Some(Action::Skip);
                 }
             });
@@ -276,22 +258,87 @@ pub fn show(
     result
 }
 
-fn choice(ui: &mut Ui, index: usize, label: &str, hint: &str, selected: bool) -> bool {
+// Each group is one Tab stop. Arrow keys move the selection within it.
+fn choices<T: Copy + Eq>(
+    ui: &mut Ui,
+    selected: &mut T,
+    options: [(T, &str, &str); 3],
+    icon_offset: usize,
+    height: f32,
+) {
+    let gap = ui.spacing().item_spacing.x;
+    let (row, group) = ui.allocate_exact_size(
+        vec2(ui.available_width(), height),
+        Sense::focusable_noninteractive(),
+    );
+    let width = (row.width() - 2. * gap) / 3.;
+    let cards = [0, 1, 2].map(|i| {
+        let start = row.min + vec2((width + gap) * i as f32, 0.);
+        let rect = Rect::from_min_size(start, vec2(width, height));
+        ui.interact(
+            rect,
+            group.id.with(i),
+            Sense::click() - Sense::focusable_noninteractive(),
+        )
+        .on_hover_cursor(CursorIcon::PointingHand)
+    });
+    if let Some(i) = cards.iter().position(Response::clicked) {
+        *selected = options[i].0;
+        group.request_focus();
+    }
+    if group.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                group.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let delta = ui.input_mut(|input| {
+            if input.consume_key(Modifiers::NONE, Key::ArrowRight) {
+                1
+            } else if input.consume_key(Modifiers::NONE, Key::ArrowLeft) {
+                2
+            } else {
+                0
+            }
+        });
+        if delta != 0 {
+            let i = options
+                .iter()
+                .position(|o| o.0 == *selected)
+                .unwrap_or_default();
+            *selected = options[(i + delta) % 3].0;
+        }
+    }
+    for (i, (value, label, hint)) in options.into_iter().enumerate() {
+        let active = value == *selected;
+        let card = &cards[i];
+        choice(ui, card, icon_offset + i, label, hint, active);
+        if active && group.has_focus() && !card.hovered() {
+            focus_ring(ui, card.rect, 15);
+        }
+    }
+}
+
+fn choice(ui: &Ui, response: &Response, index: usize, label: &str, hint: &str, selected: bool) {
     let c = colors(ui);
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 104.), Sense::click());
+    let r = response.rect;
     let p = ui.painter();
-    let hover = response.hovered() || response.has_focus();
+    let hover = response.hovered();
     p.rect_filled(r, 15, if selected { c.selected } else { c.panel });
     p.rect_stroke(
         r,
         15,
         Stroke::new(
-            if selected { 1.8_f32 } else { 1_f32 },
+            if selected { 2_f32 } else { 1_f32 },
             if selected || hover { c.accent } else { c.line },
         ),
         StrokeKind::Inside,
     );
-    let o = r.min + vec2(29., 31.);
+    let o = r.min + vec2(29., r.height() * 0.32);
     let at = |x, y| o + vec2(x, y);
     let stroke = Stroke::new(1.85_f32, c.accent);
     let line = |x, y, u, v| p.line_segment([at(x, y), at(u, v)], stroke);
@@ -345,14 +392,19 @@ fn choice(ui: &mut Ui, index: usize, label: &str, hint: &str, selected: bool) ->
             );
         }
     }
-    let dot = r.right_top() + vec2(-21., 21.);
-    p.circle_stroke(
-        dot,
-        7.,
-        Stroke::new(1.6_f32, if selected { c.accent } else { c.line }),
-    );
+    let dot = pos2(r.right() - 26., o.y);
     if selected {
-        p.circle_filled(dot, 4., c.accent);
+        p.circle_filled(dot, 10., c.accent);
+        let check = Stroke::new(2_f32, c.on_accent);
+        let joint = dot + vec2(-1., 3.);
+        p.line_segment([dot + vec2(-5., -1.), joint], check);
+        p.line_segment([joint, dot + vec2(5., -4.)], check);
+    } else {
+        p.circle_stroke(
+            dot,
+            8.,
+            Stroke::new(1.5_f32, if hover { c.accent } else { c.muted }),
+        );
     }
     p.text(
         at(23., 0.),
@@ -367,17 +419,69 @@ fn choice(ui: &mut Ui, index: usize, label: &str, hint: &str, selected: bool) ->
         c.muted,
         r.width() - 32.,
     );
-    p.galley(r.min + vec2(17., 56.), note, c.muted);
+    p.galley(at(-12., 23.), note, c.muted);
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, label)
     });
-    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::model::Kind;
+
+    #[test]
+    fn wizard_accepts_keyboard_selection_at_minimum_size() {
+        let ctx = Context::default();
+        configure(&ctx, false);
+        let scene = panorama(&ctx, false);
+        let mut answers = Preferences::default();
+        let mut result = None;
+        for key in [
+            None,
+            Some(Key::Tab),
+            Some(Key::ArrowRight),
+            Some(Key::Tab),
+            Some(Key::ArrowLeft),
+            Some(Key::Tab),
+            Some(Key::Enter),
+        ] {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 600.))),
+                events: key
+                    .into_iter()
+                    .map(|key| Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let frame = ctx.run(input, |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::new().inner_margin(28))
+                    .show(ctx, |ui| {
+                        result = show(ui, &scene, &mut answers, true);
+                    });
+            });
+            for shape in frame.shapes {
+                if let Shape::Text(text) = shape.shape {
+                    assert!(
+                        shape.clip_rect.contains_rect(text.visual_bounding_rect()),
+                        "Clipped text: {}",
+                        text.galley.text()
+                    );
+                }
+            }
+        }
+        assert_eq!(answers.play, Play::Duel);
+        assert_eq!(answers.priority, Priority::Laptop);
+        assert!(matches!(result, Some(Action::Save)));
+    }
+
     #[test]
     fn nine_profiles_have_valid_limits_and_do_not_automate_gameplay() {
         let mut names = std::collections::BTreeSet::new();

@@ -124,10 +124,31 @@ void checkColourPass(ModuleManager& registry) {
     events().emit(combined);
     require(combined.matrix[16] > 0.f && combined.matrix[10] < combined.matrix[5], "effects must compose");
     bright->setEnabled(false);
+    auto table = config;
+    table["matrix"] = kIdentityMatrix;
+    table["passes"] = 2;
+    std::string hex;
+    for (int i = 0; i < 17*17*17; ++i) hex += "ff0080";
+    table["lut"] = hex;
+    filters->settings.set("javaShader", table.dump());
+    ColourPassEvent cube;
+    events().emit(cube);
+    require(cube.lut && cube.revision && cube.matrix == kIdentityMatrix, "missing colour cube");
+    require(cube.lut[0] == 128 && cube.lut[1] == 0 && cube.lut[2] == 64 && cube.lut[3] == 255,
+            "wrong RGB order or cube intensity");
+    ColourPassEvent cached;
+    events().emit(cached);
+    require(cached.lut == cube.lut && cached.revision == cube.revision, "cube rebuilt mid-profile");
+    table["intensity"] = 100;
+    filters->settings.set("javaShader", table.dump());
+    ColourPassEvent changed;
+    events().emit(changed);
+    require(changed.lut && changed.lut[0] == 255 && changed.revision != cube.revision,
+            "cached intensity leaked");
     filters->settings.set("javaShader", std::string("malformed"));
     ColourPassEvent broken;
     events().emit(broken);
-    require(broken.matrix == kIdentityMatrix, "invalid shader retained");
+    require(!broken.lut && broken.matrix == kIdentityMatrix, "invalid shader retained");
     filters->setEnabled(false);
     filters->load(before);
     bright->load(initial);

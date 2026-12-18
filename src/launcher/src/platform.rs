@@ -3,7 +3,7 @@ use crate::{
     model::{Instance, Kind},
 };
 use anyhow::{Context, Result, ensure};
-use std::collections::{BTreeMap, HashMap, hash_map::Entry};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -14,6 +14,7 @@ pub struct Process {
     pub family: String,
 }
 
+#[cfg(any(windows, test))]
 fn normalized(path: &Path) -> String {
     let path = path.to_string_lossy();
     let path = path.trim_start_matches(r"\\?\");
@@ -28,43 +29,95 @@ fn matches_family(instance: &Instance, family: &str) -> bool {
     if instance.kind == Kind::Gdk || family.is_empty() {
         return true;
     }
-    let expected = format!("Velyx.{}_", instance.id);
-    family
-        .get(..expected.len())
-        .is_some_and(|s| s.eq_ignore_ascii_case(&expected))
+    // A package must match the complete ID, including its terminating underscore.
+    family.split_once('_').is_some_and(|(package, _)| {
+        package.split_once('.').is_some_and(|(owner, id)| {
+            owner.eq_ignore_ascii_case("Velyx") && id.eq_ignore_ascii_case(&instance.id)
+        })
+    })
+}
+
+fn instances_dir(root: &Path) -> String {
+    root.join("instances")
+        .to_string_lossy()
+        .trim_start_matches(r"\\?\")
+        .replace('/', r"\")
+}
+
+// Extract a borrowed instance ID only from a complete, verified executable
+// path. Keep Unicode case folding for non-ASCII Windows user profile names.
+fn instance_id<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
+    let path = path.trim_start_matches(r"\\?\");
+    let (parent, exe) = path.rsplit_once(['\\', '/'])?;
+    if !exe.eq_ignore_ascii_case(GAME) {
+        return None;
+    }
+    let (base, id) = parent.rsplit_once(['\\', '/'])?;
+    if base != dir && !base.eq_ignore_ascii_case(dir) {
+        // A different ASCII directory cannot match after Unicode folding.
+        if base.is_ascii() && dir.is_ascii() && !base.contains('/') {
+            return None;
+        }
+        let base = base.replace('/', r"\");
+        if !base.eq_ignore_ascii_case(dir) && base.to_lowercase() != dir.to_lowercase() {
+            return None;
+        }
+    }
+    Some(id)
 }
 
 pub fn pid(root: &Path, instance: &Instance, processes: &[Process]) -> Option<u32> {
     if processes.is_empty() {
         return None;
     }
-    let game = normalized(&instance.dir(root).join(GAME));
-    processes
-        .iter()
-        .find(|p| normalized(&p.path) == game && matches_family(instance, &p.family))
-        .map(|p| p.pid)
+    let dir = instances_dir(root);
+    processes.iter().find_map(|p| {
+        let path = p.path.to_string_lossy();
+        let id = instance_id(&dir, &path)?;
+        (id.eq_ignore_ascii_case(&instance.id) && matches_family(instance, &p.family))
+            .then_some(p.pid)
+    })
 }
 
-/// Match a whole snapshot. Library IDs are unique ignoring ASCII case, so
-/// each executable path has a single owner. Only consume a path on a valid
-/// family match, keeping the same first matching PID as a standalone lookup.
+// Validated library IDs are ASCII and usually already lowercase.
+fn key(id: &str) -> std::borrow::Cow<'_, str> {
+    if id.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(id.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(id)
+    }
+}
+
+/// Index IDs, not repeated copies of the entire Windows profile path. Small
+/// snapshots can use a direct lookup without allocating a temporary table.
 pub fn active(root: &Path, instances: &[Instance], processes: &[Process]) -> BTreeMap<String, u32> {
     let mut active = BTreeMap::new();
-    if processes.is_empty() {
+    if processes.is_empty() || instances.is_empty() {
         return active;
     }
-    let mut waiting: HashMap<_, _> = instances
-        .iter()
-        .map(|i| (normalized(&i.dir(root).join(GAME)), i))
-        .collect();
+    let dir = instances_dir(root);
+    let index = (processes.len() > 4 && instances.len() > 8).then(|| {
+        instances
+            .iter()
+            .map(|i| (key(&i.id), i))
+            .collect::<HashMap<_, _>>()
+    });
     for process in processes {
-        if waiting.is_empty() {
-            break;
-        }
-        if let Entry::Occupied(entry) = waiting.entry(normalized(&process.path))
-            && matches_family(entry.get(), &process.family)
+        let path = process.path.to_string_lossy();
+        let Some(id) = instance_id(&dir, &path) else {
+            continue;
+        };
+        let row = match &index {
+            Some(map) => map.get(key(id).as_ref()).copied(),
+            None => instances.iter().find(|i| i.id.eq_ignore_ascii_case(id)),
+        };
+        if let Some(i) = row
+            && matches_family(i, &process.family)
         {
-            active.insert(entry.remove().id.clone(), process.pid);
+            active.entry(i.id.clone()).or_insert(process.pid);
+            if active.len() == instances.len() {
+                break;
+            }
         }
     }
     active
@@ -108,7 +161,9 @@ mod win {
         ptr::null_mut,
     };
     use windows_sys::Win32::{
-        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        Foundation::{
+            CloseHandle, ERROR_INSUFFICIENT_BUFFER, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+        },
         Storage::Packaging::Appx::GetPackageFamilyName,
         System::{
             Diagnostics::ToolHelp::*,
@@ -256,23 +311,50 @@ mod win {
 
     pub fn processes() -> Result<Vec<Process>> {
         let ids = game_ids()?;
-        let mut list = Vec::new();
+        let mut list = Vec::with_capacity(ids.len());
         if ids.is_empty() {
             return Ok(list);
         }
-        let mut path = Vec::new();
-        let owner = crate::identity::current()?;
+        // Avoid zero-filling 64 KiB on every poll for ordinary installation
+        // paths. A single fallback buffer handles every longer path in this scan.
+        let mut short = [0u16; 512];
+        let mut long = Vec::new();
+        // Each runas session has a separate launcher process. Cache only the
+        // launcher's own SID. A game's owner must be checked on every scan.
+        static OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        if OWNER.get().is_none() {
+            let _ = OWNER.set(crate::identity::current()?);
+        }
+        let owner = OWNER.get().context("Identité Windows indisponible")?;
         for pid in ids {
             let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
             if !raw.is_null() {
                 let handle = Handle(raw);
-                path.resize(32768, 0u16);
+                let mut path = if long.is_empty() {
+                    short.as_mut_slice()
+                } else {
+                    long.as_mut_slice()
+                };
                 let mut len = path.len() as u32;
                 if unsafe { QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut len) }
-                    != 0
-                    && crate::identity::process(handle.0)
-                        .as_ref()
-                        .is_ok_and(|sid| sid == &owner)
+                    == 0
+                {
+                    if unsafe { GetLastError() } != ERROR_INSUFFICIENT_BUFFER || !long.is_empty() {
+                        continue;
+                    }
+                    long.resize(32768, 0u16);
+                    path = long.as_mut_slice();
+                    len = path.len() as u32;
+                    if unsafe {
+                        QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut len)
+                    } == 0
+                    {
+                        continue;
+                    }
+                }
+                if crate::identity::process(handle.0)
+                    .as_ref()
+                    .is_ok_and(|sid| sid == owner)
                 {
                     let path = PathBuf::from(OsString::from_wide(&path[..len as usize]));
                     let mut family = [0u16; 256];
@@ -632,7 +714,101 @@ mod tests {
         assert!(active(root, &instances, &[]).is_empty());
     }
 
-    // Keep an exact copy of the pre-index scan as the benchmark baseline.
+    #[test]
+    fn sparse_and_indexed_paths_require_the_entire_directory_and_family() {
+        let root = Path::new(r"\\?\C:\Users\Éloïse\AppData\Roaming\Velyx");
+        let instances: Vec<_> = (0..24)
+            .map(|k| Instance::new(format!("Slot-{k}"), String::new(), String::new(), Kind::Uwp))
+            .collect();
+        let process = |pid, path: &str, family: &str| Process {
+            pid,
+            path: path.into(),
+            family: family.into(),
+        };
+        let dir = r"C:\Users\Éloïse\AppData\Roaming\Velyx\instances";
+        let good = format!(r"{dir}\Slot-2\{GAME}");
+        let mut list = vec![
+            process(1, &format!(r"X{good}"), "Velyx.Slot-2_a"),
+            process(2, &format!(r"{dir}\other\Slot-2\{GAME}"), "Velyx.Slot-2_a"),
+            process(3, &format!("{good}.old"), "Velyx.Slot-2_a"),
+            process(4, &format!(r"{dir}\Slot-2\{GAME}\"), "Velyx.Slot-2_a"),
+            process(5, &good, "Velyx.Slot-23_a"),
+            process(6, &good, "Velyx.Slot-2"),
+            process(7, &good, "Velyx.Slot-2_a"),
+            process(8, &good, ""),
+            process(9, &format!(r"{dir}\SLOT-23\{GAME}"), "velyx.slot-23_a"),
+        ];
+        for snapshot in [&list[..4], &list[5..], &list[..]] {
+            let got = active(root, &instances, snapshot);
+            assert_eq!(got, v030_active(root, &instances, snapshot));
+            for i in &instances {
+                assert_eq!(got.get(&i.id).copied(), pid(root, i, snapshot));
+            }
+        }
+        let got = active(root, &instances, &list);
+        assert_eq!(
+            got,
+            BTreeMap::from([("Slot-2".into(), 7), ("Slot-23".into(), 9)])
+        );
+        // A later snapshot can reuse the same PID under a different owner.
+        list[6].path = instances[1].dir(root).join(GAME);
+        list[6].family = "Velyx.Slot-1_xyz".into();
+        let got = active(root, &instances, &list);
+        assert_eq!(got["Slot-1"], 7);
+        assert_eq!(got["Slot-2"], 8);
+    }
+
+    #[test]
+    fn unusually_long_profile_paths_match_without_truncating_the_instance() {
+        let root = PathBuf::from(format!(r"C:\Users\{}\Velyx", "a\\".repeat(300)));
+        let instance = Instance::new("one".into(), "One".into(), String::new(), Kind::Gdk);
+        let list = [Process {
+            pid: 8,
+            path: instance.dir(&root).join(GAME),
+            family: String::new(),
+        }];
+        assert_eq!(pid(&root, &instance, &list), Some(8));
+        assert_eq!(active(&root, &[instance], &list)["one"], 8);
+    }
+
+    // The full-path index shipped in v0.3.0, used by equivalence tests and benchmarks.
+    fn v030_family(instance: &Instance, family: &str) -> bool {
+        if instance.kind == Kind::Gdk || family.is_empty() {
+            return true;
+        }
+        let expected = format!("Velyx.{}_", instance.id);
+        family
+            .get(..expected.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(&expected))
+    }
+
+    fn v030_active(
+        root: &Path,
+        instances: &[Instance],
+        processes: &[Process],
+    ) -> BTreeMap<String, u32> {
+        let mut active = BTreeMap::new();
+        if processes.is_empty() {
+            return active;
+        }
+        let mut waiting: HashMap<_, _> = instances
+            .iter()
+            .map(|i| (normalized(&i.dir(root).join(GAME)), i))
+            .collect();
+        for process in processes {
+            if waiting.is_empty() {
+                break;
+            }
+            if let std::collections::hash_map::Entry::Occupied(entry) =
+                waiting.entry(normalized(&process.path))
+                && v030_family(entry.get(), &process.family)
+            {
+                active.insert(entry.remove().id.clone(), process.pid);
+            }
+        }
+        active
+    }
+
     fn scan_reference(
         root: &Path,
         instances: &[Instance],
@@ -667,7 +843,7 @@ mod tests {
     fn benchmark_process_matching() {
         use std::{hint::black_box, time::Instant};
         let root = Path::new(r"C:\Users\Player\AppData\Roaming\Velyx");
-        for n in [4, 16, 64] {
+        for (n, live) in [(4, 4), (16, 16), (64, 64), (256, 4), (256, 256)] {
             let instances: Vec<_> = (0..n)
                 .map(|k| {
                     let kind = if k % 2 == 0 { Kind::Uwp } else { Kind::Gdk };
@@ -683,6 +859,7 @@ mod tests {
                 .iter()
                 .enumerate()
                 .rev()
+                .take(live)
                 .map(|(k, i)| Process {
                     pid: 10_000 + k as u32,
                     path: format!(r"{}\instances\{}\{}", root.display(), i.id, GAME).into(),
@@ -693,12 +870,13 @@ mod tests {
                     },
                 })
                 .collect();
-            let old = || scan_reference(black_box(root), black_box(&instances), black_box(&list));
+            let old = || v030_active(black_box(root), black_box(&instances), black_box(&list));
             let new = || active(black_box(root), black_box(&instances), black_box(&list));
             assert_eq!(old(), new());
-            assert_eq!(new().len(), n);
+            assert_eq!(scan_reference(root, &instances, &list), new());
+            assert_eq!(new().len(), live);
             let time = |lookup: &dyn Fn() -> BTreeMap<String, u32>| {
-                let loops = 4096 / n;
+                let loops = 8192 / n;
                 let mut samples = [0.; 5];
                 for micros in &mut samples {
                     let start = Instant::now();
@@ -711,7 +889,7 @@ mod tests {
                 samples[samples.len() / 2]
             };
             println!(
-                "{n} instances: scan {:.2} µs, indexed {:.2} µs per snapshot (median of 5 batches)",
+                "{n} instances, {live} game paths, v0.3.0 {:.2} µs, now {:.2} µs per snapshot (median of 5 batches)",
                 time(&old),
                 time(&new)
             );

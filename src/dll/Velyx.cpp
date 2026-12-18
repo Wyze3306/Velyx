@@ -326,9 +326,9 @@ void Velyx::presentFrame(IDXGISwapChain* swapChain) {
         pass.guiOpen = render.guiOpen;
         pass.deltaSeconds = delta_;
         events().emit(pass);
-        if (pass.matrix != kIdentityMatrix) {
+        if (pass.lut || pass.matrix != kIdentityMatrix) {
             renderer_.colorMatrix(Rect::fromSize(0.f, 0.f, screenSize_.x, screenSize_.y),
-                                  pass.matrix.data());
+                                  pass.matrix.data(), pass.lut, pass.revision);
         }
         events().emit(render);
 
