@@ -40,7 +40,11 @@ public:
     [[nodiscard]] std::filesystem::path asset(std::string_view relative) const;
 
     [[nodiscard]] bool screenshotMode() const { return screenshotMode_; }
-    void setScreenshotMode(bool enabled) { screenshotMode_ = enabled; }
+    [[nodiscard]] bool hideClientUi() const { return hideClientUi_; }
+    void setScreenshotMode(bool hideHud, bool hideUi = false) {
+        screenshotMode_ = hideHud;
+        hideClientUi_ = hideUi;
+    }
 
 private:
     Velyx() = default;
@@ -72,6 +76,7 @@ private:
 
     bool graphicsInitialised_ = false;
     bool screenshotMode_ = false;
+    bool hideClientUi_ = false;
 
     float delta_ = 0.f;
     float fps_ = 0.f;

@@ -15,7 +15,7 @@ A Rust launcher and an optional in-game utility client for Minecraft Bedrock on 
 
 </div>
 
-This branch builds a single `Velyx.exe`. The French desktop interface, library, launch coordinator and shared profile resolver are written in Rust. The in-game renderer, hooks and module implementations still use C++23. The launcher includes its own matching DLL. Minecraft must already be installed and licensed.
+This branch builds a single `Velyx.exe`. Rust powers the French desktop interface, instance management, launching, profile resolution, zoom and field-of-view calculations, frame rate thresholds and streamer chat filtering. The in-game renderer, hooks and remaining module implementations use C++23. The launcher includes its own matching DLL. Minecraft must already be installed and licensed.
 
 ![Group selection with sample instances](docs/images/instances.png)
 

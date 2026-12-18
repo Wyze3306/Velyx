@@ -85,10 +85,10 @@ public:
 
     void colorMatrix(const Rect& rect, const float matrix[20]);
 
-    // Whether the *decorative* effects are wanted: the blur behind a panel and the
-    // drop shadows. Follows the theme, and performance mode turns it off to buy frames.
-    void setEffectsEnabled(bool enabled) { effectsEnabled_ = enabled; }
-    [[nodiscard]] bool effectsEnabled() const { return effectsEnabled_; }
+    void setEffectsEnabled(bool blur, bool shadows) {
+        blurEnabled_ = blur;
+        shadowsEnabled_ = shadows;
+    }
 
     // Whether the device can run a D2D effect at all. Latched off the first time one
     // fails to be created, and cleared again when the device is rebuilt. Grading the
@@ -136,7 +136,8 @@ private:
     std::vector<float> opacityStack_;
     std::vector<bool> clipIsLayer_;
 
-    bool effectsEnabled_ = true;
+    bool blurEnabled_ = true;
+    bool shadowsEnabled_ = true;
     bool effectsSupported_ = true;
     FrameStats stats_;
 };

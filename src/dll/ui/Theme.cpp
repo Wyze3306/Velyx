@@ -193,6 +193,32 @@ ThemeManager& ThemeManager::get() {
     return instance;
 }
 
+void ThemeManager::setLimits(ThemeLayer layer, ThemeLimits limits) {
+    auto& previous = limits_[static_cast<size_t>(layer)];
+    if (previous == limits) return;
+    previous = limits;
+    dirty_ = true;
+}
+
+const Theme& ThemeManager::active() {
+    auto& manager = get();
+    if (!manager.dirty_) return manager.effective_;
+
+    const auto& access = manager.limits_[static_cast<size_t>(ThemeLayer::Accessibility)];
+    const auto* contrast = access.contrast ? manager.find("Contrast") : nullptr;
+    auto& effective = manager.effective_;
+    effective = contrast ? *contrast : manager.current_;
+    for (const auto& layer : manager.limits_) {
+        if (layer.noBlur) effective.blur = false;
+        if (layer.noShadows) effective.shadows = false;
+        if (layer.noMotion) effective.animationSpeed = 0.f;
+        if (layer.thickBorders) effective.borderWidth = std::max(2.f, effective.borderWidth);
+        if (layer.textScale > 0.f) effective.fontScale = layer.textScale;
+    }
+    manager.dirty_ = false;
+    return effective;
+}
+
 bool ThemeManager::isBuiltIn(const std::string& name) {
     return std::ranges::any_of(kBuiltInNames,
                                [&](const char* builtIn) { return name == builtIn; });
@@ -288,7 +314,7 @@ void ThemeManager::load() {
         ++loaded;
     }
 
-    current_ = themes_.front();
+    mutableCurrent() = themes_.front();
     Log::info(kLog, "{} built-in + {} user theme(s)", std::size(kBuiltInNames), loaded);
 }
 
@@ -304,7 +330,7 @@ bool ThemeManager::apply(const std::string& name) {
         return false;
     }
 
-    current_ = *found;
+    mutableCurrent() = *found;
 
     ThemeChangeEvent event;
     event.name = name;
@@ -336,7 +362,7 @@ bool ThemeManager::save(const Theme& theme) {
         themes_.push_back(copy);
     }
 
-    current_ = copy;
+    mutableCurrent() = copy;
 
     ThemeChangeEvent event;
     event.name = copy.name;

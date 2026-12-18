@@ -7,7 +7,7 @@ Velyx.exe (Rust / eframe)
   ├─ launcher.json, instance files and per-instance settings
   ├─ Windows UWP activation or Xbox / GDK process start
   └─ embedded Velyx.dll (optional, one copy per instance)
-       ├─ velyx-client-core (Rust profile resolver and starter profiles)
+       ├─ velyx-client-core (Rust profile resolver, starter profiles and module logic)
        └─ native C++23 game interfaces, modules and rendering
 ```
 
@@ -384,20 +384,11 @@ last one is what makes the interface move rather than merely redraw.
 Widget ids are hashes of a name plus an index, so a row inside a loop keeps its
 hover state from one frame to the next.
 
-## Themes
+## Themes and module settings
 
-`Theme` is a serialisable struct holding every visual decision: fourteen
-colours, four shape values, typography, effects and animation speed. No drawing
-code invents a colour or a radius; it all goes through `theme()`.
+The theme editor changes the underlying theme. Battery, performance and accessibility modes each supply temporary display preferences. The theme manager combines them into a cached view for rendering. Turning off one module only removes its own preferences. Editing or saving a theme while those modes are active preserves the original user settings.
 
-The surfaces are neutral graphite, not tinted. Mint is the accent and nothing
-else uses it: an element is green because it is active, selected or primary. That
-is the whole colour rule, and it is why the client reads as calm rather than as a
-wall of one hue.
-
-That is what makes the theme editor a real feature rather than an accent colour
-picker. A theme can drop the blur, round differently, enlarge the text and
-disable animation, which is exactly what accessibility mode needs.
+The native client dispatches events to module adapters. `src/client-core/src/modules.rs` calculates zoom transitions, field of view and frame rate thresholds, and checks formatted chat against streamer filters. The C++ layer retains event subscriptions, game interfaces, graphics, file access and OS integration. The standalone registry test exercises these paths with synthetic events.
 
 ## The launcher
 

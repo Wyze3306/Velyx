@@ -4,6 +4,8 @@
 #include <iostream>
 #include <set>
 #include "core/Paths.hpp"
+#include "dll/Velyx.hpp"
+#include "dll/ui/Theme.hpp"
 #include "dll/config/ProfileManager.hpp"
 #include "dll/feature/Services.hpp"
 #include "dll/module/ModuleManager.hpp"
@@ -21,6 +23,8 @@ int main(int argc, char** argv) try {
     require(std::filesystem::create_directory(root), "test directory in use");
     Paths::setRoot(root);
     Paths::ensureLayout();
+    auto& themes = ThemeManager::get();
+    themes.load();
     auto& registry = modules();
     registry.initialize();
 
@@ -86,10 +90,20 @@ int main(int argc, char** argv) try {
     require(pm.switchTo("Global"), "return to Global");
     require(registry.find("auto_perspective")->unavailable(), "missing player data");
     auto* zoom = registry.find("zoom");
+    FrameEvent frame;
+    frame.deltaSeconds = 0.1f;
     const auto listeners = events().listenerCount();
     for (int i = 0; i < 3; ++i) {
         zoom->setEnabled(true);
+        events().emit(frame);
+        FovEvent pressed;
+        events().emit(pressed);
+        require(pressed.fov < 60.f, "zoom on press");
         zoom->setEnabled(false);
+        for (int n = 0; n < 8; ++n) events().emit(frame);
+        FovEvent released;
+        events().emit(released);
+        require(released.fov == 70.f, "zoom did not release");
         require(events().listenerCount() == listeners, "lost permanent listener");
     }
     auto* privacy = registry.find("privacy_mode");
@@ -100,7 +114,57 @@ int main(int argc, char** argv) try {
     require(Privacy::get().hidePlayerName && Privacy::get().hideCoordinates, "privacy conflict");
     stream->settings.set("hideEverything", false);
     require(!Privacy::get().hidePlayerName, "live setting");
+    stream->settings.set("extraWords", std::string("private, été"));
+    ChatReceiveEvent secret;
+    secret.message = "§aÉ§bté";
+    events().emit(secret);
+    require(secret.cancelled, "formatted chat filter");
+    ChatReceiveEvent invite;
+    invite.message = "join [2001:db8::1]:19132";
+    events().emit(invite);
+    require(invite.message == "[address hidden]", "stream address filter");
     stream->setEnabled(false);
+
+    auto* battery = registry.find("battery_mode");
+    auto* performance = registry.find("performance_mode");
+    auto* access = registry.find("accessibility");
+    auto& base = themes.mutableCurrent();
+    base.blur = true;
+    base.shadows = true;
+    base.animationSpeed = 1.f;
+    battery->settings.set("autoDetect", false);
+    battery->setEnabled(true);
+    events().emit(frame);
+    require(!theme().blur && !theme().shadows && base.blur, "temporary battery limits");
+    performance->settings.set("trigger", std::string("Always on"));
+    performance->settings.set("disableShadows", false);
+    performance->setEnabled(true);
+    events().emit(frame);
+    battery->setEnabled(false);
+    require(!theme().blur && theme().shadows, "performance and battery conflict");
+    access->settings.set("applyTheme", false);
+    access->setEnabled(true);
+    performance->setEnabled(false);
+    require(!theme().blur && theme().animationSpeed == 0.f, "accessibility conflict");
+    access->settings.set("noBlur", false);
+    require(theme().blur, "live blur setting");
+    themes.mutableCurrent().animationSpeed = 1.5f;
+    access->setEnabled(false);
+    require(theme().animationSpeed == 1.5f && theme().shadows, "lost theme edit");
+
+    auto* capture = registry.find("screenshot_mode");
+    KeyEvent f2;
+    f2.down = true;
+    f2.key = VK_F2;
+    events().emit(f2);
+    require(!Velyx::get().screenshotMode(), "disabled capture key");
+    capture->settings.set("hideHud", false);
+    capture->setEnabled(true);
+    events().emit(f2);
+    require(!Velyx::get().screenshotMode() && Velyx::get().hideClientUi(), "independent capture flags");
+    capture->setEnabled(false);
+    require(!Velyx::get().hideClientUi(), "cancelled capture left the menu hidden");
+
     pm.saveCurrent();
     registry.setSafeMode(true);
     fps->setEnabled(true);

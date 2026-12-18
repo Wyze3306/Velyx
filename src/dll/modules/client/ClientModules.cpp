@@ -28,6 +28,11 @@
 #include "dll/ui/Notifications.hpp"
 #include "dll/ui/Theme.hpp"
 
+enum class ChatAction : unsigned char { Show, MaskAddress, Hide };
+extern "C" ChatAction velyx_filter_chat(const char* text, size_t length, const char* words,
+                                       size_t size, bool addresses);
+extern "C" bool velyx_performance_active(bool engaged, bool always, float fps, int start, int stop);
+
 namespace velyx {
 namespace {
 
@@ -91,35 +96,12 @@ private:
     void onChat(ChatReceiveEvent& event) {
         if (!settings.value<bool>("filterChat", true)) return;
 
-        if (settings.value<bool>("censorInvites", true) && looksLikeAddress(event.message)) {
-            event.message = "[address hidden]";
-            return;
-        }
-
-        for (const std::string& word :
-             strings::split(settings.value<std::string>("extraWords", ""), ',')) {
-            const auto trimmed = std::string(strings::trim(word));
-            if (trimmed.empty()) continue;
-            if (strings::containsInsensitive(event.message, trimmed)) {
-                event.cancel();
-                return;
-            }
-        }
-    }
-
-    static bool looksLikeAddress(const std::string& text) {
-        int digits = 0;
-        int dots = 0;
-
-        for (const char c : text) {
-            if (std::isdigit(static_cast<unsigned char>(c))) ++digits;
-            if (c == '.') ++dots;
-        }
-
-        if (dots >= 3 && digits >= 4) return true;
-        return strings::containsInsensitive(text, "discord.gg") ||
-               strings::containsInsensitive(text, "http://") ||
-               strings::containsInsensitive(text, "https://");
+        const auto words = settings.value<std::string>("extraWords", "");
+        const auto action = velyx_filter_chat(event.message.data(), event.message.size(),
+                                              words.data(), words.size(),
+                                              settings.value<bool>("censorInvites", true));
+        if (action == ChatAction::Hide) event.cancel();
+        if (action == ChatAction::MaskAddress) event.message = "[address hidden]";
     }
 };
 
@@ -147,77 +129,36 @@ public:
         addKeywords({"performance", "fps", "optimisation", "effects"});
     }
 
-    void onEnable() override { engaged_ = false; }
-
     void onDisable() override {
-        if (engaged_) restore();
+        engaged_ = false;
+        ThemeManager::get().setLimits(ThemeLayer::Performance, {});
     }
 
 private:
-    void onFrame(FrameEvent& event) {
-        const bool always =
-            settings.value<std::string>("trigger", "Automatic") == "Always on";
-        const float fps = Velyx::get().fps();
+    void onFrame(FrameEvent&) {
+        const bool always = settings.value<std::string>("trigger", "Automatic") == "Always on";
+        const bool wanted = velyx_performance_active(
+            engaged_, always, Velyx::get().fps(), settings.value<int>("dropBelow", 55),
+            settings.value<int>("restoreAbove", 75));
 
-        bool wanted = engaged_;
-        if (always) {
-            wanted = true;
-        } else if (!engaged_ && fps > 0.f &&
-                   fps < static_cast<float>(settings.value<int>("dropBelow", 55))) {
-            wanted = true;
-        } else if (engaged_ && fps > static_cast<float>(settings.value<int>("restoreAbove", 75))) {
-            wanted = false;
-        }
-
-        if (wanted == engaged_) return;
-
+        ThemeLimits limits;
         if (wanted) {
-            engage();
-        } else {
-            restore();
+            limits.noBlur = settings.value<bool>("disableBlur", true);
+            limits.noShadows = settings.value<bool>("disableShadows", true);
+            limits.noMotion = settings.value<bool>("reduceAnimations", false);
         }
-    }
-
-    void engage() {
-        Theme& active = ThemeManager::get().mutableCurrent();
-
-        savedBlur_ = active.blur;
-        savedShadows_ = active.shadows;
-        savedAnimation_ = active.animationSpeed;
-
-        if (settings.value<bool>("disableBlur", true)) active.blur = false;
-        if (settings.value<bool>("disableShadows", true)) active.shadows = false;
-        if (settings.value<bool>("reduceAnimations", false)) active.animationSpeed = 0.f;
-
-        Velyx::get().renderer().setEffectsEnabled(active.blur);
-
-        engaged_ = true;
-
-        if (settings.value<bool>("notify", true)) {
+        ThemeManager::get().setLimits(ThemeLayer::Performance, limits);
+        if (engaged_ == wanted) return;
+        engaged_ = wanted;
+        if (!settings.value<bool>("notify", true)) return;
+        if (engaged_) {
             Notifications::warning("Performance mode", "Effects cut back to win framerate.");
-        }
-    }
-
-    void restore() {
-        Theme& active = ThemeManager::get().mutableCurrent();
-
-        active.blur = savedBlur_;
-        active.shadows = savedShadows_;
-        active.animationSpeed = savedAnimation_;
-
-        Velyx::get().renderer().setEffectsEnabled(active.blur);
-
-        engaged_ = false;
-
-        if (settings.value<bool>("notify", true)) {
+        } else {
             Notifications::success("Performance mode", "Effects restored.");
         }
     }
 
     bool engaged_ = false;
-    bool savedBlur_ = true;
-    bool savedShadows_ = true;
-    float savedAnimation_ = 1.f;
 };
 
 class BatteryMode final : public Module {
@@ -234,29 +175,18 @@ public:
         addKeywords({"battery", "laptop", "saving", "battery life"});
     }
 
-    void onDisable() override { throttling_ = false; }
+    void onDisable() override {
+        throttling_ = false;
+        ThemeManager::get().setLimits(ThemeLayer::Battery, {});
+    }
 
 private:
     void onFrame(FrameEvent& event) {
-        const bool onBattery = settings.value<bool>("autoDetect", true) ? runningOnBattery() : true;
-
+        const bool onBattery = !settings.value<bool>("autoDetect", true) || runningOnBattery();
+        const bool cut = onBattery && settings.value<bool>("cutEffects", true);
+        ThemeManager::get().setLimits(ThemeLayer::Battery, {.noBlur = cut, .noShadows = cut});
         if (onBattery != throttling_) {
             throttling_ = onBattery;
-
-            if (settings.value<bool>("cutEffects", true)) {
-                Theme& active = ThemeManager::get().mutableCurrent();
-                if (onBattery) {
-                    savedBlur_ = active.blur;
-                    savedShadows_ = active.shadows;
-                    active.blur = false;
-                    active.shadows = false;
-                } else {
-                    active.blur = savedBlur_;
-                    active.shadows = savedShadows_;
-                }
-                Velyx::get().renderer().setEffectsEnabled(active.blur);
-            }
-
             if (settings.value<bool>("notify", true)) {
                 Notifications::info(onBattery ? "On battery" : "On mains",
                                     onBattery ? "Framerate capped to save battery."
@@ -285,8 +215,6 @@ private:
     }
 
     bool throttling_ = false;
-    bool savedBlur_ = true;
-    bool savedShadows_ = true;
 };
 
 class AccessibilityMode final : public Module {
@@ -300,7 +228,7 @@ public:
         settings.toggle("thickBorders", "Thick borders", true);
         settings.toggle("noBlur", "Remove the blur", true);
 
-        for (const char* id : {"textScale", "stopAnimations", "thickBorders", "noBlur"}) {
+        for (const char* id : {"applyTheme", "textScale", "stopAnimations", "thickBorders", "noBlur"}) {
             settings.find(id)->onChange = [this] { apply(); };
         }
 
@@ -308,50 +236,23 @@ public:
     }
 
     void onEnable() override {
-        const Theme& active = theme();
-        savedTheme_ = active.name;
-        savedScale_ = active.fontScale;
-        savedAnimation_ = active.animationSpeed;
-        savedBorder_ = active.borderWidth;
-        savedBlur_ = active.blur;
-
-        if (settings.value<bool>("applyTheme", true)) ThemeManager::get().apply("Contrast");
         apply();
-
         Notifications::info("Accessibility mode on");
     }
 
-    void onDisable() override {
-        if (settings.value<bool>("applyTheme", true) && !savedTheme_.empty()) {
-            ThemeManager::get().apply(savedTheme_);
-            return;
-        }
-
-        Theme& active = ThemeManager::get().mutableCurrent();
-        active.fontScale = savedScale_;
-        active.animationSpeed = savedAnimation_;
-        active.borderWidth = savedBorder_;
-        active.blur = savedBlur_;
-    }
+    void onDisable() override { ThemeManager::get().setLimits(ThemeLayer::Accessibility, {}); }
 
 private:
     void apply() {
         if (!enabled()) return;
-
-        Theme& active = ThemeManager::get().mutableCurrent();
-        active.fontScale = settings.value<float>("textScale", 1.2f);
-        if (settings.value<bool>("stopAnimations", true)) active.animationSpeed = 0.f;
-        if (settings.value<bool>("thickBorders", true)) active.borderWidth = 2.f;
-        if (settings.value<bool>("noBlur", true)) active.blur = false;
-
-        Velyx::get().renderer().setEffectsEnabled(active.blur);
+        ThemeLimits limits;
+        limits.noBlur = settings.value<bool>("noBlur", true);
+        limits.noMotion = settings.value<bool>("stopAnimations", true);
+        limits.contrast = settings.value<bool>("applyTheme", true);
+        limits.thickBorders = settings.value<bool>("thickBorders", true);
+        limits.textScale = settings.value<float>("textScale", 1.2f);
+        ThemeManager::get().setLimits(ThemeLayer::Accessibility, limits);
     }
-
-    std::string savedTheme_;
-    float savedScale_ = 1.f;
-    float savedAnimation_ = 1.f;
-    float savedBorder_ = 1.f;
-    bool savedBlur_ = true;
 };
 
 class ScreenFilters final : public Module {
@@ -416,6 +317,11 @@ public:
         addKeywords({"capture", "screenshot", "photo", "f2"});
     }
 
+    void onDisable() override {
+        pending_ = 0;
+        Velyx::get().setScreenshotMode(false);
+    }
+
 private:
     void onKey(KeyEvent& event) {
         if (!event.down || event.repeat) return;
@@ -430,8 +336,10 @@ private:
     void request() {
         if (pending_ > 0) return;
 
-        pending_ = settings.value<bool>("hideHud", true) ? 3 : 1;
-        if (settings.value<bool>("hideHud", true)) Velyx::get().setScreenshotMode(true);
+        const bool hideHud = settings.value<bool>("hideHud", true);
+        const bool hideUi = settings.value<bool>("hideClientUi", true);
+        pending_ = hideHud || hideUi ? 3 : 1;
+        Velyx::get().setScreenshotMode(hideHud, hideUi);
     }
 
     void onCapture(RenderTopEvent& event) {
@@ -444,18 +352,18 @@ private:
         const std::string server =
             world.serverAddress.empty() ? world.worldName : world.serverAddress;
 
+        // The current overlay has already been drawn. Release both flags
+        // before any filesystem or capture operation can fail.
+        Velyx::get().setScreenshotMode(false);
         const auto result = screenshot::capture(screenshot::suggestedPath(server));
 
-        Velyx::get().setScreenshotMode(false);
-
+        if (result.ok && settings.value<bool>("openFolder", false)) {
+            screenshot::revealInExplorer(result.path);
+        }
         if (!settings.value<bool>("notify", true)) return;
-
         if (result.ok) {
             Notifications::success("Screenshot saved",
-                                   result.path.filename().string());
-            if (settings.value<bool>("openFolder", false)) {
-                screenshot::revealInExplorer(result.path);
-            }
+                                   strings::toUtf8(result.path.filename().native()));
         } else {
             Notifications::error("Capture failed", result.error);
         }
@@ -527,7 +435,7 @@ private:
         Theme& active = ThemeManager::get().mutableCurrent();
         active.blur = blur;
         active.shadows = shadows;
-        Velyx::get().renderer().setEffectsEnabled(blur);
+        Velyx::get().renderer().setEffectsEnabled(theme().blur, theme().shadows);
     }
 
     void onRender(RenderTopEvent& event) {

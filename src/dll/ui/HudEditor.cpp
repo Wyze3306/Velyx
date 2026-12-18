@@ -414,6 +414,7 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
 }
 
 void HudEditor::onRender(RenderTopEvent& event) {
+    if (Velyx::get().hideClientUi()) return;
     processInput();
 
     Renderer& renderer = *event.renderer;

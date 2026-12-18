@@ -1,4 +1,5 @@
 //! Profile data shared by the Windows client and the launcher.
+mod modules;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::LazyLock;

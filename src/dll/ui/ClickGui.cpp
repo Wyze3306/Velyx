@@ -199,6 +199,7 @@ std::vector<Module*> ClickGui::visibleModules() const {
 }
 
 void ClickGui::onRender(RenderTopEvent& event) {
+    if (Velyx::get().hideClientUi()) return;
     Renderer& renderer = *event.renderer;
     const auto& active = theme();
 
@@ -1448,17 +1449,17 @@ void ClickGui::drawCapturesPage(const Rect& rect) {
                  "and by date.",
                  gallery, active.textMuted, 12.5f, FontWeight::Regular, TextAlign::Center);
     } else {
-        constexpr int kColumns = 3;
-        const float cellWidth = (gallery.width() - 12.f * (kColumns - 1)) / kColumns;
+        constexpr int kGalleryColumns = 3;
+        const float cellWidth = (gallery.width() - 12.f * (kGalleryColumns - 1)) / kGalleryColumns;
         const float cellHeight = cellWidth * 0.62f;
-        const int rows = (static_cast<int>(shots.size()) + kColumns - 1) / kColumns;
+        const int rows = (static_cast<int>(shots.size()) + kGalleryColumns - 1) / kGalleryColumns;
 
         const float offset = gui.beginScroll(UiId("shot_grid"), gallery,
                                              static_cast<float>(rows) * (cellHeight + 34.f));
 
         for (size_t i = 0; i < shots.size(); ++i) {
-            const int column = static_cast<int>(i) % kColumns;
-            const int row = static_cast<int>(i) / kColumns;
+            const int column = static_cast<int>(i) % kGalleryColumns;
+            const int row = static_cast<int>(i) / kGalleryColumns;
 
             const float x = gallery.left + static_cast<float>(column) * (cellWidth + 12.f);
             const float y = gallery.top + offset + static_cast<float>(row) * (cellHeight + 34.f);

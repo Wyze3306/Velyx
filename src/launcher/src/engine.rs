@@ -35,10 +35,10 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
             let list = platform::sources(&root);
             let count = list.len();
             let _ = tx.send(Update::Sources(list));
-            Ok(if count == 0 {
-                "Choisis le dossier contenant Minecraft.Windows.exe.".into()
-            } else {
-                format!("{count} version(s) disponible(s)")
+            Ok(match count {
+                0 => "Choisis le dossier contenant Minecraft.Windows.exe.".into(),
+                1 => "Une installation détectée.".into(),
+                _ => format!("{count} installations détectées."),
             })
         }
         Job::Install {
@@ -144,7 +144,10 @@ fn install(
         }
         return Err(e);
     }
-    Ok(format!("{} est prête.", library.instances[index].name))
+    Ok(format!(
+        "L’instance « {} » est prête.",
+        library.instances[index].name
+    ))
 }
 
 fn start_one(root: &Path, i: &mut Instance, language: &str, timeout: u32) -> Result<String> {

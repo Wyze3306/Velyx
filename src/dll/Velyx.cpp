@@ -313,7 +313,7 @@ void Velyx::presentFrame(IDXGISwapChain* swapChain) {
     if (!graphics.beginFrame()) return;
 
     if (renderer_.begin(graphics.d2d(), screenSize_, delta_)) {
-        renderer_.setEffectsEnabled(theme().blur);
+        renderer_.setEffectsEnabled(theme().blur, theme().shadows);
 
         ui().beginOverlayFrame();
 

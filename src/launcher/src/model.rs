@@ -55,6 +55,15 @@ pub enum Kind {
     Gdk,
 }
 
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Uwp => "UWP",
+            Self::Gdk => "GDK",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Account {

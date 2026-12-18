@@ -262,7 +262,7 @@ void Onboarding::drawUsage(const Rect& body) {
 void Onboarding::drawKeys(const Rect& body) {
     Ui& gui = ui();
     const auto& active = theme();
-    ClientConfig& settings = config();
+    ClientConfig& keys = config();
 
     gui.text("Your keybinds", Rect{body.left, body.top, body.right, body.top + 34.f}, active.text,
              22.f, FontWeight::Bold);
@@ -270,10 +270,10 @@ void Onboarding::drawKeys(const Rect& body) {
              Rect{body.left, body.top + 34.f, body.right, body.top + 60.f}, active.textMuted, 13.f);
 
     const std::array<std::pair<const char*, Keybind*>, 4> binds{{
-        {"Open the menu", &settings.guiKey},
-        {"Open the menu on the search", &settings.searchKey},
-        {"HUD editor", &settings.hudEditorKey},
-        {"Screenshot", &settings.screenshotKey},
+        {"Open the menu", &keys.guiKey},
+        {"Open the menu on the search", &keys.searchKey},
+        {"HUD editor", &keys.hudEditorKey},
+        {"Screenshot", &keys.screenshotKey},
     }};
 
     float y = body.top + 80.f;
@@ -291,18 +291,18 @@ void Onboarding::drawKeys(const Rect& body) {
                              value)) {
             *bind = value;
 
-            if (bind == &settings.guiKey) {
+            if (bind == &keys.guiKey) {
                 if (Module* menu = modules().find("clickgui")) menu->keybind() = value;
-            } else if (bind == &settings.hudEditorKey) {
+            } else if (bind == &keys.hudEditorKey) {
                 if (Module* editor = modules().find("hud_editor")) editor->keybind() = value;
-            } else if (bind == &settings.screenshotKey) {
+            } else if (bind == &keys.screenshotKey) {
                 // The capture mode carries its own key rather than a module keybind,
                 // so this one has to be written where the module actually reads it.
                 if (Module* capture = modules().find("screenshot_mode")) {
                     capture->settings.set("captureKey", SettingValue{value});
                 }
             }
-            settings.save();
+            keys.save();
         }
     }
 }
@@ -343,6 +343,7 @@ void Onboarding::drawDone(const Rect& body) {
 }
 
 void Onboarding::onRender(RenderTopEvent& event) {
+    if (Velyx::get().hideClientUi()) return;
     if (finishRequested_.exchange(false, std::memory_order_acq_rel)) {
         finish();
         return;

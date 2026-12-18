@@ -418,7 +418,7 @@ void Renderer::fillPolygon(const std::vector<Vec2>& points, const Color& color) 
 
 void Renderer::dropShadow(const Rect& rect, const Color& color, float radius, float spread,
                           Vec2 offset) {
-    if (!context_ || !effectsEnabled_ || color.a <= 0.f || spread <= 0.f) return;
+    if (!context_ || !shadowsEnabled_ || color.a <= 0.f || spread <= 0.f) return;
 
     const int steps = static_cast<int>(clamp(spread, 1.f, 24.f));
     for (int i = steps; i >= 1; --i) {
@@ -626,7 +626,7 @@ bool Renderer::snapshot(const Rect& rect) {
 }
 
 void Renderer::blurBehind(const Rect& rect, float sigma, float radius) {
-    if (!context_ || !effectsEnabled_ || !effectsSupported_ || sigma <= 0.f) return;
+    if (!context_ || !blurEnabled_ || !effectsSupported_ || sigma <= 0.f) return;
     if (!snapshot(rect)) return;
 
     if (!blurEffect_) {
@@ -649,7 +649,7 @@ void Renderer::blurBehind(const Rect& rect, float sigma, float radius) {
 }
 
 void Renderer::colorMatrix(const Rect& rect, const float matrix[20]) {
-    // Deliberately not gated on effectsEnabled_: see the note on effectsSupported().
+    // Independent of the decorative effects: see the note on effectsSupported().
     if (!context_ || !effectsSupported_ || !matrix) return;
     if (!snapshot(rect)) return;
 

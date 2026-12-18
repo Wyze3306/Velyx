@@ -65,7 +65,7 @@ target_include_directories(velyx_flags INTERFACE
 if (MSVC)
     target_compile_options(velyx_flags INTERFACE
             /utf-8 /bigobj /permissive- /W4 /wd4100 /wd4201 /wd4324
-            /Zc:preprocessor
+            /Zc:preprocessor $<$<COMPILE_LANGUAGE:CXX>:/MP4>
             $<$<CONFIG:Release>:/O2 /Oi /Ot /Gy /Gw /GF /Ob2>
             $<$<BOOL:${VELYX_WERROR}>:/WX>)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

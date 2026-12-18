@@ -1,4 +1,5 @@
 #include "Notifications.hpp"
+#include "dll/Velyx.hpp"
 
 #include <chrono>
 
@@ -129,6 +130,7 @@ void Notifications::onThemeChange(ThemeChangeEvent& event) {
 }
 
 void Notifications::onRender(RenderTopEvent& event) {
+    if (Velyx::get().hideClientUi()) return;
     if (active_.empty() || !enabled() || Privacy::get().quietNotifications) return;
 
     Renderer& renderer = *event.renderer;

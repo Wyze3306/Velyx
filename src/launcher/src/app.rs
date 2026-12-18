@@ -483,11 +483,7 @@ impl Launcher {
                                     self.draft = Some(i.clone());
                                     self.navigate(Page::Detail);
                                 }
-                                ui.label(
-                                    dim(format!("{:?}", i.kind).to_uppercase())
-                                        .monospace()
-                                        .small(),
-                                );
+                                ui.label(dim(i.kind.label()).monospace().small());
                             });
                         });
                     });
@@ -504,8 +500,14 @@ impl Launcher {
             }
         });
         if !self.sources.is_empty() {
-            let label =
-                |s: &Source| format!("{}  ·  {:?}  ·  {}", s.version, s.kind, s.path.display());
+            let label = |s: &Source| {
+                format!(
+                    "{}  ·  {}  ·  {}",
+                    s.version,
+                    s.kind.label(),
+                    s.path.display()
+                )
+            };
             ComboBox::from_id_salt("source")
                 .width((ui.available_width() - 14.).max(200.))
                 .wrap_mode(TextWrapMode::Truncate)
@@ -524,7 +526,7 @@ impl Launcher {
         ui.horizontal(|ui| {
             ui.add(
                 TextEdit::singleline(&mut self.manual)
-                    .desired_width(ui.available_width() - 132.)
+                    .desired_width((ui.available_width() - 190.).max(96.))
                     .hint_text(r"C:\XboxGames\Minecraft for Windows\Content"),
             );
             if ui.button("Utiliser ce dossier").clicked() {
@@ -629,7 +631,7 @@ impl Launcher {
                         block(ui, &item.id);
                         ui.vertical(|ui| {
                             ui.heading(&item.name);
-                            ui.label(dim(format!("{:?}   ·   {}   ·   {} min enregistrées", item.kind, item.game_version, item.total_play_seconds / 60)));
+                            ui.label(dim(format!("{}   ·   {}   ·   {} min enregistrées", item.kind.label(), item.game_version, item.total_play_seconds / 60)));
                         });
                     });
                     ui.separator();
@@ -886,6 +888,8 @@ impl Launcher {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Modules");
             ComboBox::from_id_salt("item")
+                .width(165.)
+                .wrap_mode(TextWrapMode::Truncate)
                 .selected_text(&i.name)
                 .show_ui(ui, |ui| {
                     for row in self.library.instances.iter().filter(|i| !i.archived) {
@@ -1162,6 +1166,8 @@ fn find_mut<'a>(lib: &'a mut Library, id: &str) -> Result<&'a mut Instance> {
 }
 fn profile_combo(ui: &mut Ui, profile: &mut String, names: Vec<String>) {
     ComboBox::from_id_salt("profile")
+        .width(124.)
+        .wrap_mode(TextWrapMode::Truncate)
         .selected_text(&*profile)
         .show_ui(ui, |ui| {
             for name in names {

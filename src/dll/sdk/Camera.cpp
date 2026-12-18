@@ -92,8 +92,8 @@ bool Camera::readGameMatrix() {
         origin_ = memory::read<Vec3>(instance + static_cast<uintptr_t>(originOffset), origin_);
     }
     if (const int fovOffset = sig::offset(kFieldOfView); fovOffset >= 0) {
-        const float read = memory::read<float>(instance + static_cast<uintptr_t>(fovOffset), fov_);
-        if (read > 10.f && read < 179.f) fov_ = read;
+        const float measured = memory::read<float>(instance + static_cast<uintptr_t>(fovOffset), fov_);
+        if (measured > 10.f && measured < 179.f) fov_ = measured;
     }
 
     return true;

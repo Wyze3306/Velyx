@@ -12,6 +12,10 @@
 #include "dll/module/ModuleManager.hpp"
 #include "dll/sdk/Game.hpp"
 
+extern "C" float velyx_transition(float current, float target, float delta, float speed);
+extern "C" float velyx_zoom(float fov, float amount, float progress);
+extern "C" float velyx_custom_fov(float fov, float target, bool absolute);
+
 namespace velyx {
 namespace {
 
@@ -51,25 +55,22 @@ public:
         addKeywords({"zoom", "fov", "magnify"});
     }
 
-    void onEnable() override { progress_.to(1.f); }
-    void onDisable() override { progress_.to(0.f); }
+    void onEnable() override {
+        lastYaw_ = 0.f;
+        lastPitch_ = 0.f;
+    }
 
 private:
     // The animation runs on the frame. The game asks for its field of view more than
     // once a frame, and an animation stepped on every ask runs twice as fast as set.
     void onFrame(FrameEvent& event) {
-        progress_.speed = settings.value<float>("smoothing", 14.f);
-        progress_.update(event.deltaSeconds);
-
-        const float amount = settings.value<float>("amount", 3.f);
-        currentFactor_ = lerp(1.f, amount, progress_.value);
+        progress_ = velyx_transition(progress_, enabled() ? 1.f : 0.f, event.deltaSeconds,
+                                     settings.value<float>("smoothing", 14.f));
+        currentFactor_ = lerp(1.f, settings.value<float>("amount", 3.f), progress_);
     }
 
     void onFov(FovEvent& event) {
-        if (progress_.value <= 0.001f) return;
-
-        const float amount = settings.value<float>("amount", 3.f);
-        event.fov = lerp(event.fov, event.fov / amount, progress_.value);
+        event.fov = velyx_zoom(event.fov, settings.value<float>("amount", 3.f), progress_);
     }
 
     void onTurn(TurnDeltaEvent& event) {
@@ -87,7 +88,7 @@ private:
         }
     }
 
-    Animated progress_{0.f, 14.f};
+    float progress_ = 0.f;
     float currentFactor_ = 1.f;
     float lastYaw_ = 0.f;
     float lastPitch_ = 0.f;
@@ -110,9 +111,7 @@ public:
 private:
     void onFov(FovEvent& event) {
         const float target = settings.value<float>("fov", 90.f);
-        event.fov = settings.value<bool>("overrideAll", false)
-                        ? target
-                        : target * (event.fov / 70.f);
+        event.fov = velyx_custom_fov(event.fov, target, settings.value<bool>("overrideAll", false));
     }
 };
 
@@ -132,21 +131,20 @@ public:
         addKeywords({"fov", "sprint", "java", "dynamic"});
     }
 
-    void onEnable() override { factor_.set(1.f); }
+    void onEnable() override { factor_ = 1.f; }
 
 private:
     void onFrame(FrameEvent& event) {
         const auto& player = sdk::game().player();
 
-        factor_.speed = settings.value<float>("speed", 8.f);
-        factor_.to(player.valid && sprinting(player) ? settings.value<float>("sprintBoost", 1.15f)
-                                                     : 1.f);
-        factor_.update(event.deltaSeconds);
+        const float target = player.valid && sprinting(player)
+                                 ? settings.value<float>("sprintBoost", 1.15f) : 1.f;
+        factor_ = velyx_transition(factor_, target, event.deltaSeconds, settings.value<float>("speed", 8.f));
     }
 
-    void onFov(FovEvent& event) { event.fov *= factor_.value; }
+    void onFov(FovEvent& event) { event.fov *= factor_; }
 
-    Animated factor_{1.f, 8.f};
+    float factor_ = 1.f;
 };
 
 class SensMultiplier final : public Module {

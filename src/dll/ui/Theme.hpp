@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -62,6 +63,18 @@ struct Theme {
     [[nodiscard]] float scaled(float size) const { return size * fontScale; }
 };
 
+// Temporary effects are independent of the saved theme and each other.
+enum class ThemeLayer { Performance, Battery, Accessibility };
+struct ThemeLimits {
+    bool noBlur = false;
+    bool noShadows = false;
+    bool noMotion = false;
+    bool contrast = false;
+    bool thickBorders = false;
+    float textScale = 0.f;
+    bool operator==(const ThemeLimits&) const = default;
+};
+
 class ThemeManager {
 public:
     static ThemeManager& get();
@@ -69,7 +82,11 @@ public:
     void load();
 
     [[nodiscard]] const Theme& current() const { return current_; }
-    [[nodiscard]] Theme& mutableCurrent() { return current_; }
+    [[nodiscard]] Theme& mutableCurrent() {
+        dirty_ = true;
+        return current_;
+    }
+    void setLimits(ThemeLayer layer, ThemeLimits limits);
 
     bool apply(const std::string& name);
 
@@ -89,7 +106,7 @@ public:
     [[nodiscard]] const std::vector<Theme>& all() const { return themes_; }
     [[nodiscard]] static bool isBuiltIn(const std::string& name);
 
-    [[nodiscard]] static const Theme& active() { return get().current(); }
+    [[nodiscard]] static const Theme& active();
 
 private:
     ThemeManager() = default;
@@ -99,6 +116,9 @@ private:
 
     std::vector<Theme> themes_;
     Theme current_;
+    Theme effective_;
+    std::array<ThemeLimits, 3> limits_{};
+    bool dirty_ = true;
 };
 
 inline const Theme& theme() { return ThemeManager::active(); }

@@ -521,8 +521,12 @@ impl Editor {
                             ui.label(RichText::new(m.permissions.iter().map(|s| tr(s)).collect::<Vec<_>>().join("  ·  ")).small().color(AMBER));
                         }
                         ui.separator();
-                        ui.horizontal_wrapped(|ui| {
+                        let compact = ui.available_width() < 480.;
+                        if compact {
                             ui.label("Raccourci");
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            if !compact { ui.label("Raccourci"); }
                             bind(ui, &mut key);
                             let mut mode = key["mode"].as_u64().unwrap_or(0).min(2) as usize;
                             let modes = ["Basculer", "Maintenir", "Une fois"];
