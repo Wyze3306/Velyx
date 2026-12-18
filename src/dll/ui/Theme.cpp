@@ -226,28 +226,45 @@ bool ThemeManager::isBuiltIn(const std::string& name) {
 
 void ThemeManager::registerBuiltIns() {
     Theme velyx;
-    velyx.description = "Graphite surfaces, mint accent. The default theme.";
+    velyx.description = "Lavender on midnight blue.";
+    velyx.background = Color::rgb8(25, 24, 46);
+    velyx.backgroundDeep = Color::rgb8(17, 15, 34);
+    velyx.surface = Color::rgb8(36, 33, 61);
+    velyx.surfaceHover = Color::rgb8(50, 45, 80);
+    velyx.border = Color::rgb8(71, 66, 103);
+    velyx.accent = Color::rgb8(188, 166, 255);
+    velyx.accentDeep = Color::rgb8(146, 121, 233);
+    velyx.accentGlow = Color::rgb8(225, 195, 255);
+    velyx.text = Color::rgb8(246, 243, 255);
+    velyx.textMuted = Color::rgb8(196, 190, 222);
+    velyx.textDim = Color::rgb8(169, 163, 201);
+    velyx.warning = Color::rgb8(255, 190, 149);
+    velyx.radius = 11.f;
+    velyx.panelRadius = 18.f;
     themes_.push_back(velyx);
 
     Theme light = velyx;
     light.name = "Velyx Light";
-    light.description = "The same grammar, on a light background.";
-    light.background = Color::rgb8(247, 248, 249);
-    light.backgroundDeep = Color::rgb8(233, 236, 238);
+    light.description = "Violet on soft white.";
+    light.background = Color::rgb8(246, 245, 254);
+    light.backgroundDeep = Color::rgb8(234, 231, 251);
     light.surface = Color::rgb8(255, 255, 255);
-    light.surfaceHover = Color::rgb8(240, 242, 244);
-    light.border = Color::rgb8(219, 223, 227);
-    light.accent = Color::rgb8(26, 152, 88);
-    light.accentDeep = Color::rgb8(17, 120, 68);
-    light.accentGlow = Color::rgb8(61, 220, 132);
-    light.text = Color::rgb8(24, 27, 31);
-    light.textMuted = Color::rgb8(96, 105, 115);
-    light.textDim = Color::rgb8(140, 149, 158);
-    light.shadowColor = Color::rgb8(20, 24, 30, 38);
+    light.surfaceHover = Color::rgb8(238, 234, 255);
+    light.border = Color::rgb8(210, 204, 230);
+    light.accent = Color::rgb8(103, 72, 221);
+    light.accentDeep = Color::rgb8(81, 52, 192);
+    light.accentGlow = Color::rgb8(166, 143, 254);
+    light.text = Color::rgb8(37, 33, 68);
+    light.textMuted = Color::rgb8(84, 79, 114);
+    light.textDim = Color::rgb8(102, 95, 131);
+    light.success = Color::rgb8(23, 117, 84);
+    light.warning = Color::rgb8(155, 67, 25);
+    light.danger = Color::rgb8(184, 45, 69);
+    light.shadowColor = Color::rgb8(35, 29, 66, 38);
     light.panelOpacity = 0.98f;
     themes_.push_back(light);
 
-    Theme contrast = velyx;
+    Theme contrast;
     contrast.name = "Night";
     contrast.description = "Darker and tighter, for PvP.";
     contrast.background = Color::rgb8(10, 11, 13);
@@ -263,7 +280,7 @@ void ThemeManager::registerBuiltIns() {
     contrast.shadowSpread = 10.f;
     themes_.push_back(contrast);
 
-    Theme access = velyx;
+    Theme access;
     access.name = "Contrast";
     access.description = "No animation, no blur, maximum contrast.";
     access.background = Color::rgb8(0, 0, 0);

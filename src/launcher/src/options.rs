@@ -25,6 +25,7 @@ pub enum Preset {
     Fast,
     Balanced,
     Restore,
+    Camera { bobbing: bool, shake: bool },
 }
 
 fn patch(input: &str, preset: Preset) -> String {
@@ -39,49 +40,57 @@ fn patch(input: &str, preset: Preset) -> String {
             result.push_str(line);
             continue;
         };
-        let replacement = match key {
-            "gfx_viewdistance" => match value.parse::<u32>() {
-                Ok(n) if n > 32 => {
+        let replacement = if let Preset::Camera { bobbing, shake } = preset {
+            match key {
+                "gfx_bobview" | "gfx_viewbobbing" if bobbing => "0",
+                "gfx_camerashake" if shake => "0",
+                _ => value,
+            }
+        } else {
+            match key {
+                "gfx_viewdistance" => match value.parse::<u32>() {
+                    Ok(n) if n > 32 => {
+                        if fast {
+                            "96"
+                        } else {
+                            "160"
+                        }
+                    }
+                    Ok(n) if n > 0 => {
+                        if fast {
+                            "6"
+                        } else {
+                            "10"
+                        }
+                    }
+                    _ => value,
+                },
+                "gfx_fancygraphics"
+                | "gfx_fancyleaves"
+                | "gfx_transparentleaves"
+                | "gfx_vsync"
+                | "gfx_texel_aa_enabled" => "0",
+                "gfx_msaa" => "1",
+                "gfx_smoothlighting" => {
                     if fast {
-                        "96"
+                        "0"
                     } else {
-                        "160"
+                        "1"
                     }
                 }
-                Ok(n) if n > 0 => {
-                    if fast {
-                        "6"
-                    } else {
-                        "10"
-                    }
+                "gfx_render_clouds"
+                | "gfx_renderclouds"
+                | "gfx_particleviewdistance"
+                | "gfx_bobview"
+                | "gfx_viewbobbing"
+                | "gfx_screenanimations"
+                | "gfx_camerashake"
+                    if fast =>
+                {
+                    "0"
                 }
                 _ => value,
-            },
-            "gfx_fancygraphics"
-            | "gfx_fancyleaves"
-            | "gfx_transparentleaves"
-            | "gfx_vsync"
-            | "gfx_texel_aa_enabled" => "0",
-            "gfx_msaa" => "1",
-            "gfx_smoothlighting" => {
-                if fast {
-                    "0"
-                } else {
-                    "1"
-                }
             }
-            "gfx_render_clouds"
-            | "gfx_renderclouds"
-            | "gfx_particleviewdistance"
-            | "gfx_bobview"
-            | "gfx_viewbobbing"
-            | "gfx_screenanimations"
-            | "gfx_camerashake"
-                if fast =>
-            {
-                "0"
-            }
-            _ => value,
         };
         result.push_str(key);
         result.push(':');
@@ -116,6 +125,18 @@ fn apply_to(path: &Path, preset: Preset) -> Result<()> {
     Ok(())
 }
 
+pub fn from_patcher(root: &Path, i: &Instance) -> Result<()> {
+    let conf = crate::patcher::Patcher::open(root)?;
+    ensure!(conf.exists(), "Aucun fichier Patcher à importer.");
+    let bobbing = conf.minimal_bobbing();
+    let shake = conf.no_hurt_cam();
+    ensure!(
+        bobbing || shake,
+        "Aucune réduction des mouvements activée dans Patcher."
+    );
+    apply(root, i, Preset::Camera { bobbing, shake })
+}
+
 pub fn apply(root: &Path, i: &Instance, preset: Preset) -> Result<()> {
     let processes = platform::processes()?;
     ensure!(
@@ -145,6 +166,30 @@ mod tests {
         assert_eq!(
             patch("gfx_viewdistance:20x\n", Preset::Fast),
             "gfx_viewdistance:20x\n"
+        );
+    }
+    #[test]
+    fn camera_import_limits_changes_to_existing_preferences() {
+        let input = "gfx_viewbobbing:1\r\ngfx_vsync:1\r\ngfx_camerashake:1";
+        assert_eq!(
+            patch(
+                input,
+                Preset::Camera {
+                    bobbing: true,
+                    shake: false
+                }
+            ),
+            input.replacen(":1", ":0", 1)
+        );
+        assert_eq!(
+            patch(
+                input,
+                Preset::Camera {
+                    bobbing: false,
+                    shake: true
+                }
+            ),
+            input.replace("shake:1", "shake:0")
         );
     }
     #[test]

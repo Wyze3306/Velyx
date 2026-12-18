@@ -1,39 +1,82 @@
 use eframe::egui::*;
 
-pub const BG: Color32 = Color32::from_rgb(14, 18, 24);
-pub const PANEL: Color32 = Color32::from_rgb(21, 27, 35);
-pub const LINE: Color32 = Color32::from_rgb(40, 50, 61);
-pub const TEXT: Color32 = Color32::from_rgb(233, 242, 245);
-pub const MUTED: Color32 = Color32::from_rgb(157, 171, 184);
-pub const MINT: Color32 = Color32::from_rgb(96, 235, 177);
-pub const AMBER: Color32 = Color32::from_rgb(255, 198, 120);
-pub const SELECT: Color32 = Color32::from_rgb(25, 57, 51);
-
-pub fn dim(s: impl Into<String>) -> RichText {
-    RichText::new(s).color(MUTED)
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub bg: Color32,
+    pub panel: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub accent: Color32,
+    pub warn: Color32,
+    pub selected: Color32,
+    pub on_accent: Color32,
 }
-pub fn card() -> Frame {
+
+fn rgb(hex: u32) -> Color32 {
+    let [_, r, g, b] = hex.to_be_bytes();
+    Color32::from_rgb(r, g, b)
+}
+
+pub fn palette(dark: bool) -> Palette {
+    if dark {
+        Palette {
+            bg: rgb(0x19182e),
+            panel: rgb(0x24213d),
+            line: rgb(0x393654),
+            text: rgb(0xf6f3ff),
+            muted: rgb(0xbcb8d6),
+            accent: rgb(0xbca6ff),
+            warn: rgb(0xffc28a),
+            selected: rgb(0x423565),
+            on_accent: rgb(0x241948),
+        }
+    } else {
+        Palette {
+            bg: rgb(0xf6f5fe),
+            panel: Color32::WHITE,
+            line: rgb(0xe4e1f3),
+            text: rgb(0x252144),
+            muted: rgb(0x67637f),
+            accent: rgb(0x6242da),
+            warn: rgb(0x9c4613),
+            selected: rgb(0xede8ff),
+            on_accent: Color32::WHITE,
+        }
+    }
+}
+
+pub fn colors(ui: &Ui) -> Palette {
+    palette(ui.visuals().dark_mode)
+}
+pub fn dim(ui: &Ui, s: impl Into<String>) -> RichText {
+    RichText::new(s).color(colors(ui).muted)
+}
+pub fn card(ui: &Ui) -> Frame {
+    let c = colors(ui);
     Frame::new()
-        .fill(PANEL)
-        .corner_radius(12)
-        .stroke(Stroke::new(1_f32, LINE))
+        .fill(c.panel)
+        .corner_radius(15)
+        .stroke(Stroke::new(1_f32, c.line))
         .inner_margin(16)
 }
 pub fn primary(ui: &mut Ui, label: &str) -> Response {
-    ui.add(
-        Button::new(RichText::new(label).strong().color(BG))
-            .min_size(vec2(0., 36.))
-            .corner_radius(8)
-            .fill(MINT),
-    )
+    let c = colors(ui);
+    let response = ui.add(
+        Button::new(RichText::new(label).strong().color(c.on_accent))
+            .min_size(vec2(0., 38.))
+            .corner_radius(11)
+            .stroke(Stroke::NONE)
+            .fill(c.accent),
+    );
+    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 pub fn status_dot(ui: &mut Ui, color: Color32) {
     let (r, _) = ui.allocate_exact_size(vec2(10., 14.), Sense::hover());
     ui.painter().circle_filled(r.center(), 4., color);
 }
 
-pub fn configure(ctx: &Context) {
-    ctx.set_theme(Theme::Dark);
+pub fn configure(ctx: &Context, dark: bool) {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
         "Space".into(),
@@ -60,57 +103,95 @@ pub fn configure(ctx: &Context) {
             .insert(0, name.into());
     }
     ctx.set_fonts(fonts);
+    set_theme(ctx, dark);
+}
+
+pub fn set_theme(ctx: &Context, dark: bool) {
+    let c = palette(dark);
     let mut style = (*ctx.style()).clone();
-    style.visuals = Visuals::dark();
+    style.visuals = if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
     let v = &mut style.visuals;
-    v.panel_fill = BG;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = Color32::from_rgb(10, 14, 18);
-    v.faint_bg_color = LINE;
-    v.override_text_color = Some(TEXT);
-    v.selection.bg_fill = SELECT;
-    v.selection.stroke = Stroke::new(1.7_f32, MINT);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, LINE);
-    v.widgets.inactive.weak_bg_fill = LINE;
-    v.widgets.inactive.bg_fill = LINE;
-    v.widgets.inactive.bg_stroke = Stroke::new(1_f32, Color32::from_rgb(65, 80, 89));
-    v.widgets.inactive.fg_stroke = Stroke::new(2_f32, MINT);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(50, 72, 78);
-    v.widgets.hovered.bg_stroke = Stroke::new(1_f32, MINT);
-    v.widgets.active.bg_fill = SELECT;
+    v.panel_fill = c.bg;
+    v.window_fill = c.panel;
+    v.extreme_bg_color = c.panel;
+    v.faint_bg_color = c.bg;
+    v.override_text_color = Some(c.text);
+    v.selection.bg_fill = c.selected;
+    v.selection.stroke = Stroke::new(1.7_f32, c.accent);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1_f32, c.line);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1_f32, c.text);
+    v.widgets.inactive.weak_bg_fill = if dark { c.line } else { c.bg };
+    v.widgets.inactive.bg_fill = c.line;
+    v.widgets.inactive.bg_stroke = Stroke::new(1_f32, c.line);
+    v.widgets.inactive.fg_stroke = Stroke::new(2_f32, c.accent);
+    v.widgets.hovered.weak_bg_fill = c.selected;
+    v.widgets.hovered.bg_fill = c.selected;
+    v.widgets.hovered.bg_stroke = Stroke::new(1_f32, c.accent);
+    v.widgets.hovered.fg_stroke = Stroke::new(2_f32, c.accent);
+    v.widgets.active.bg_fill = c.selected;
+    v.widgets.active.fg_stroke = Stroke::new(2_f32, c.text);
     for widget in [
         &mut v.widgets.inactive,
         &mut v.widgets.hovered,
         &mut v.widgets.active,
     ] {
-        widget.corner_radius = 7.into();
+        widget.corner_radius = 9.into();
     }
-    style
-        .text_styles
-        .insert(TextStyle::Body, FontId::proportional(14.5));
-    style
-        .text_styles
-        .insert(TextStyle::Button, FontId::proportional(14.5));
-    style
-        .text_styles
-        .insert(TextStyle::Heading, FontId::proportional(21.));
-    style
-        .text_styles
-        .insert(TextStyle::Small, FontId::proportional(12.));
+    for (style_id, size) in [
+        (TextStyle::Body, 14.5),
+        (TextStyle::Button, 14.5),
+        (TextStyle::Heading, 22.),
+        (TextStyle::Small, 12.5),
+    ] {
+        style
+            .text_styles
+            .insert(style_id, FontId::proportional(size));
+    }
     style.spacing.item_spacing = vec2(10., 9.);
-    style.spacing.interact_size.y = 30.;
+    style.spacing.interact_size.y = 31.;
     style.spacing.button_padding = vec2(12., 6.);
     style.spacing.slider_width = 122.;
     ctx.set_style(style);
 }
 
+pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
+    let c = colors(ui);
+    let (r, mut response) = ui.allocate_exact_size(vec2(42., 24.), Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    response
+        .widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *on, label));
+    let t = ui.ctx().animate_bool(response.id, *on);
+    let p = ui.painter();
+    p.rect_filled(r, 12, if *on { c.accent } else { c.muted });
+    p.circle_filled(
+        r.left_center() + vec2(12. + t * 18., 0.),
+        9.,
+        if *on { c.on_accent } else { c.panel },
+    );
+    if response.has_focus() || response.hovered() {
+        p.rect_stroke(
+            r.expand(2.),
+            13,
+            Stroke::new(1_f32, c.accent),
+            StrokeKind::Outside,
+        );
+    }
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
 pub fn icon(ui: &mut Ui, tex: TextureId) {
     let (rect, _) = ui.allocate_exact_size(vec2(39., 39.), Sense::hover());
     ui.painter().image(
         tex,
         rect,
         Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)),
-        MINT,
+        colors(ui).accent,
     );
 }
 
@@ -129,9 +210,21 @@ pub fn nav(ui: &mut Ui, index: usize, label: &str, active: bool) -> Response {
     let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
     let p = ui.painter();
     if active || response.hovered() {
-        p.rect_filled(r, 9, if active { SELECT } else { LINE });
+        p.rect_filled(
+            r,
+            9,
+            if active {
+                colors(ui).selected
+            } else {
+                colors(ui).line
+            },
+        );
     }
-    let c = if active { MINT } else { TEXT };
+    let c = if active {
+        colors(ui).accent
+    } else {
+        colors(ui).text
+    };
     let stroke = Stroke::new(1.65_f32, c);
     let o = r.left_center() + vec2(24., 0.);
     let at = |x, y| o + vec2(x, y);
@@ -174,6 +267,18 @@ pub fn nav(ui: &mut Ui, index: usize, label: &str, active: bool) -> Response {
                 }
             }
         }
+        3 => {
+            line(vec![
+                at(-8., -3.),
+                at(-3., -8.),
+                at(6., 1.),
+                at(1., 6.),
+                at(-8., -3.),
+            ]);
+            line(vec![at(-3., 2.), at(2., -3.)]);
+            p.line_segment([at(5., -7.), at(9., -7.)], stroke);
+            p.line_segment([at(7., -9.), at(7., -5.)], stroke);
+        }
         _ => {
             for (x, y) in [(-3., -6.), (4., 0.), (-3., 6.)] {
                 p.line_segment([at(-9., y), at(9., y)], stroke);
@@ -198,15 +303,18 @@ pub fn block(ui: &mut Ui, id: &str) {
         .bytes()
         .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
     let color = [
-        MINT,
+        rgb(0x62d7ab),
         Color32::from_rgb(165, 156, 255),
         Color32::from_rgb(124, 204, 255),
-        AMBER,
+        rgb(0xffaa7e),
     ][seed % 4];
     let top = r.center_top() + vec2(0., 2.);
     let x = vec2(21., 11.);
     let y = vec2(-21., 11.);
     let z = vec2(0., 23.);
+    if !ui.is_rect_visible(r) {
+        return;
+    }
     for (origin, a, b, shade) in [
         (top, x, y, 1.),
         (top + y, x, z, 0.78),
@@ -223,7 +331,10 @@ pub fn block(ui: &mut Ui, id: &str) {
                         start + (a + b) * 0.215,
                         start + b * 0.215,
                     ],
-                    color.gamma_multiply(shade * (1. - tone)),
+                    {
+                        let tint = |v: u8| (v as f32 * shade * (1. - tone)) as u8;
+                        Color32::from_rgb(tint(color.r()), tint(color.g()), tint(color.b()))
+                    },
                     Stroke::NONE,
                 ));
             }
@@ -231,109 +342,142 @@ pub fn block(ui: &mut Ui, id: &str) {
     }
 }
 
-/// A small voxel landscape drawn from the window size. The left stays quiet
-/// so the heading remains legible at any scale.
-pub fn horizon(ui: &mut Ui, title: &str, subtitle: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 144.), Sense::hover());
-    let p = ui.painter().with_clip_rect(r);
-    let sky = Color32::from_rgb(22, 39, 48);
-    p.rect_filled(r, 14, sky);
-    let px = 4.;
-    let right = r.right() - 5.;
-    let step = |i: i32, j: i32| pos2(right - i as f32 * px, r.top() + j as f32 * px);
-    let dot = |i, j, w: i32, h: i32, c| {
-        p.rect_filled(
-            Rect::from_min_size(step(i, j), vec2(w as f32 * px, h as f32 * px)),
-            0,
-            c,
-        );
+/// A tiny pixel-art panorama. Upload once per theme, even when the window is resized.
+pub fn panorama(ctx: &Context, dark: bool) -> TextureHandle {
+    const W: usize = 240;
+    const H: usize = 44;
+    let mut scene = ColorImage::new([W, H], Color32::TRANSPARENT);
+    let shade = |day, night| rgb(if dark { night } else { day });
+    let mix = |a: Color32, b: Color32, t: f32| {
+        let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t.clamp(0., 1.)) as u8;
+        Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
     };
-    let count = (r.width() / px) as i32;
-    for y in 1..35 {
-        let t = (1. - (y as f32 - 23.).abs() / 23.).max(0.);
-        let c = Color32::from_rgb(
-            (19. + 44. * t) as u8,
-            (37. + 105. * t) as u8,
-            (54. + 71. * t) as u8,
-        );
-        dot(count - 4, y, count - 4, 1, c);
+    let top = shade(0x9d9afa, 0x231e5b);
+    let horizon = shade(0xffc7ba, 0xb06ba7);
+    let sun = shade(0xfff7ce, 0xffeff2);
+    for y in 0..H {
+        for x in 0..W {
+            let d = ((x as f32 - 176.).powi(2) + (y as f32 - 16.).powi(2)).sqrt();
+            let sky = mix(top, horizon, y as f32 / 26.);
+            scene[(x, y)] = if d < 7. {
+                sun
+            } else {
+                mix(
+                    sky,
+                    shade(0xffdfae, 0xf3cbff),
+                    (1. - d / 31.).max(0.).powi(2),
+                )
+            };
+        }
     }
-    for k in 0..35 {
-        let x = 4 + (k * 37 + 7) % 135;
-        let y = 2 + (k * 13 + k * k) % 14;
-        dot(
-            x,
-            y,
-            1,
-            1,
-            Color32::from_white_alpha(if k % 3 == 0 { 150 } else { 65 }),
-        );
+    for i in 0..23 {
+        let x = 97 + (i * 37 + 3) % 140;
+        let y = 2 + (i * i + 3 * i) % 17;
+        let c = mix(scene[(x, y)], Color32::WHITE, 0.8);
+        scene[(x, y)] = c;
+        if i % 5 == 1 {
+            for (dx, dy) in [(0, 1), (1, 0), (2, 1), (1, 2)] {
+                scene[(x + dx - 1, y + dy - 1)] = c;
+            }
+        }
     }
-    let moon = Color32::from_rgb(202, 255, 207);
-    p.circle_filled(
-        step(47, 12),
-        39.,
-        Color32::from_rgba_unmultiplied(150, 255, 195, 23),
-    );
-    for (x, y, w, h) in [(49, 7, 5, 11), (51, 8, 9, 9), (52, 10, 11, 5)] {
-        dot(x, y, w, h, moon);
+    for (x, y) in [(112, 11), (153, 6), (189, 14), (215, 4), (136, 15)] {
+        for (start, width, height) in [(0, 24, 1), (3, 17, 2), (6, 6, 3), (10, 6, 4)] {
+            for j in 0..height {
+                for k in 0..width {
+                    let p = (x + start + k, y - j);
+                    scene[p] = mix(
+                        scene[p],
+                        shade(0xffefe3, 0xceacfa),
+                        if dark { 0.17 } else { 0.45 },
+                    );
+                }
+            }
+        }
     }
-    for (k, c) in [
-        Color32::from_rgb(51, 119, 111),
-        Color32::from_rgb(31, 83, 82),
-        Color32::from_rgb(17, 53, 60),
-        Color32::from_rgb(12, 35, 43),
-    ]
-    .iter()
-    .enumerate()
+    // Terraces, pine silhouettes and a band of reflected sky in the valley.
+    for x in 0..W {
+        let t = (x / 2 * 2) as f32;
+        let ridge =
+            25. + (t * 0.18).sin() * 3. + (t * 0.39).cos() * 1.7 - ((t - 145.) * 0.1).cos() * 3.;
+        let hills = 31. + (t * 0.084).sin() * 5. + (t * 0.22).sin() * 2.2;
+        for y in ridge as usize..H {
+            let c = if y >= 32 {
+                if (x + 3 * y) % 19 < 8 && x.abs_diff(176) < y - 21 {
+                    shade(0xffdebf, 0xe7a1dd)
+                } else {
+                    shade(0xc0adf5, 0x7458a3)
+                }
+            } else if y >= hills as usize {
+                shade(0x8e78cf, 0x493782)
+            } else {
+                shade(0xd295c6, 0x805595)
+            };
+            scene[(x, y)] = c;
+        }
+    }
+    for (i, color) in [shade(0x7962bf, 0x3e3376), shade(0x514599, 0x272450)]
+        .iter()
+        .enumerate()
     {
-        let k = k as i32;
-        for i in 1..count - 4 {
-            let t = i as f32;
-            let y = 18
-                + k * 5
-                + (4. * (t * 0.079 + k as f32 * 1.7).sin() + 2.1 * (t * 0.16).cos()).round() as i32;
-            dot(i, y, 1, 35 - y.min(35), *c);
-            if k >= 2 && (i * 3 + k * 13) % 17 == 1 && y < 35 && i > 5 {
-                let h = 6 + (i * 7) % 7;
-                dot(i, y - h, 1, h, *c);
-                for (offset, w) in [(2, 3), (4, 5), (6, 7)] {
-                    if offset < h {
-                        dot(i + w / 2, y - h + offset, w, 2, *c);
+        for x in 99..W {
+            let t = (x / 3 * 3) as f32;
+            let y = (36. + (t * 0.125).cos() * 4. + ((t - 176.) * 0.07).cos() * 6. + i as f32 * 4.)
+                as usize;
+            for k in y..H {
+                scene[(x, k)] = if k < y + 2 && i == 1 {
+                    shade(0x9576dd, 0x5c4ba2)
+                } else {
+                    *color
+                };
+            }
+            if ((x * 37 + 11 * i) % 17 < 3) && y < 39 && x < 237 {
+                let height = 5 + (x * 7 + 4 * i) % 10;
+                for k in 0..height {
+                    let w = (k / 3).min(3);
+                    for sx in x - w..=x + w {
+                        if k + 2 < height || sx == x {
+                            scene[(sx, y - height + k + 2)] = *color;
+                        }
                     }
                 }
             }
         }
     }
-    for i in 1..count - 3 {
-        let opacity = ((i as f32 / count as f32 - 0.18) * 2.1).clamp(0., 1.);
-        dot(
-            i,
-            1,
-            1,
-            34,
-            Color32::from_rgba_unmultiplied(sky.r(), sky.g(), sky.b(), (255. * opacity) as u8),
-        );
+    let base = shade(0xece6ff, 0x322c5c);
+    for y in 0..H {
+        for x in 0..151 {
+            let t = ((x as f32 - 65.) / 86.).clamp(0., 1.);
+            scene[(x, y)] = mix(base, scene[(x, y)], t * t * (3. - 2. * t));
+        }
     }
+    ctx.load_texture("Velyx landscape", scene, TextureOptions::NEAREST)
+}
+
+pub fn horizon(ui: &mut Ui, scene: &TextureHandle, title: &str, subtitle: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 154.), Sense::hover());
+    Image::from_texture(scene).corner_radius(18).paint_at(ui, r);
+    let p = ui.painter();
+    let c = colors(ui);
     p.text(
-        r.min + vec2(26., 26.),
+        r.min + vec2(28., 26.),
         Align2::LEFT_TOP,
-        "MINECRAFT   /   BEDROCK",
-        FontId::monospace(11.5),
-        MINT,
+        "Minecraft Bedrock",
+        FontId::proportional(15.),
+        c.accent,
     );
     p.text(
-        r.min + vec2(24., 49.),
+        r.min + vec2(26., 48.),
         Align2::LEFT_TOP,
         title,
-        FontId::proportional(32.),
-        TEXT,
+        FontId::proportional(33.),
+        c.text,
     );
     p.text(
-        r.min + vec2(26., 100.),
+        r.min + vec2(28., 104.),
         Align2::LEFT_TOP,
         subtitle,
-        FontId::proportional(14.),
-        TEXT,
+        FontId::proportional(15.),
+        c.text,
     );
 }

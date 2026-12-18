@@ -33,7 +33,8 @@ private:
 
     void drawHeader(const Rect& rect);
     void drawSidebar(const Rect& rect);
-    void drawCategoryBar(const Rect& rect);
+    float drawCategoryBar(const Rect& rect);
+    void setSimpleMode(bool simple);
     void drawModuleGrid(const Rect& rect);
     void drawSettings(const Rect& rect);
     void drawFooter(const Rect& rect);
@@ -48,7 +49,7 @@ private:
     float drawSetting(const Rect& rect, Module& owner, Setting& setting, int index);
     [[nodiscard]] static float settingHeight(const Setting& setting);
 
-    [[nodiscard]] std::vector<Module*> visibleModules() const;
+    [[nodiscard]] const std::vector<Module*>& visibleModules();
 
     Rect window_;
     Page page_ = Page::Modules;
@@ -57,6 +58,9 @@ private:
     Module* selected_ = nullptr;
 
     std::string search_;
+    std::string lastQuery_;
+    std::string lastLanguage_;
+    std::vector<Module*> visible_;
 
     // Set from the message thread by the search key, read and cleared by the frame:
     // page_ and the rest of the interface state belong to the render thread.

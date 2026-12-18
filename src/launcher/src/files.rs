@@ -16,7 +16,7 @@ pub struct Source {
     pub kind: Kind,
 }
 
-fn regular(path: &Path) -> Result<fs::Metadata> {
+pub(crate) fn regular(path: &Path) -> Result<fs::Metadata> {
     let meta = path.symlink_metadata()?;
     #[cfg(windows)]
     {
@@ -314,7 +314,7 @@ pub fn seed_client(root: &Path, i: &Instance) -> Result<()> {
     Ok(())
 }
 
-pub fn setup_client(root: &Path, i: &Instance, language: &str) -> Result<()> {
+pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> Result<()> {
     seed_client(root, i)?;
     let file = i.client(root).join("config/client.json");
     let mut config = read::<Value>(&file)?.unwrap_or_else(|| json!({}));
@@ -322,6 +322,7 @@ pub fn setup_client(root: &Path, i: &Instance, language: &str) -> Result<()> {
         bail!("Configuration du client invalide")
     }
     config["formatVersion"] = json!(1);
+    config["simpleMode"] = json!(simple);
     if !i.profile.is_empty() {
         config["activeProfile"] = json!(i.profile);
     }
@@ -406,7 +407,11 @@ mod tests {
         write(&root.join("profiles/A/profile.json"), b"{}").unwrap();
         for id in ["a", "b", "a"] {
             let i = Instance::new(id.into(), id.into(), String::new(), Kind::Gdk);
-            setup_client(root, &i, "fr").unwrap();
+            setup_client(root, &i, "fr", id == "a").unwrap();
+            let config = read::<Value>(&i.client(root).join("config/client.json"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(config["simpleMode"], id == "a");
             let file = i.client(root).join("profiles/A/profile.json");
             if id == "a" {
                 fs::write(file, b"local").unwrap();

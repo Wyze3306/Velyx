@@ -5,6 +5,7 @@ mod engine;
 mod files;
 mod model;
 mod options;
+mod patcher;
 mod platform;
 mod style;
 mod tuning;

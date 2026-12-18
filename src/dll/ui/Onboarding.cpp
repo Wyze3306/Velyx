@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <format>
@@ -27,16 +28,12 @@ struct Preset {
     const char* title;
     const char* description;
     const char* profile;
-    const char* theme;
 };
 
 constexpr std::array<Preset, 3> kPresets{{
-    {"pvp", "PvP", "Hitboxes, target card and reach, on a compact HUD.", "PvP",
-     "Night"},
-    {"survival", "Survival", "Coordinates, compass, armour, waypoints and light.", "Survival",
-     "Velyx"},
-    {"stream", "Streaming", "Personal details hidden, screenshots filed away.", "Global",
-     "Velyx"},
+    {"pvp", "PvP", "Hitboxes, target card and reach, on a compact HUD.", "PvP"},
+    {"survival", "Survival", "Coordinates, compass, armour, waypoints and light.", "Survival"},
+    {"stream", "Streaming", "Personal details hidden, screenshots filed away.", "Global"},
 }};
 
 const char* const kPvpModules[] = {"fps",        "cps",        "ping",     "keystrokes",
@@ -89,7 +86,14 @@ void Onboarding::onKey(KeyEvent& event) {
 }
 
 void Onboarding::applyPreset(const std::string& preset) {
-    preset_ = preset;
+    // Switching saves the previous profile. Do that before enabling the
+    // selected modules so the outgoing profile is left untouched.
+    const auto chosen = std::ranges::find(kPresets, preset, &Preset::id);
+    if (chosen == kPresets.end() || !profiles().exists(chosen->profile) ||
+        !profiles().switchTo(chosen->profile)) {
+        return;
+    }
+    config().activeProfile = chosen->profile;
 
     const auto enable = [](const char* const* ids, size_t count) {
         for (size_t i = 0; i < count; ++i) {
@@ -103,18 +107,6 @@ void Onboarding::applyPreset(const std::string& preset) {
         enable(kSurvivalModules, std::size(kSurvivalModules));
     } else {
         enable(kStreamModules, std::size(kStreamModules));
-    }
-
-    for (const Preset& entry : kPresets) {
-        if (preset != entry.id) continue;
-
-        ThemeManager::get().apply(entry.theme);
-        config().theme = entry.theme;
-
-        if (profiles().exists(entry.profile)) {
-            profiles().switchTo(entry.profile);
-            config().activeProfile = entry.profile;
-        }
     }
 }
 
@@ -226,7 +218,7 @@ void Onboarding::drawUsage(const Rect& body) {
 
     gui.text("How do you play?", Rect{body.left, body.top, body.right, body.top + 34.f},
              active.text, 22.f, FontWeight::Bold);
-    gui.text("Velyx switches on a first set of modules and the profile that goes with it.",
+    gui.text("Optional. Leave this blank to keep your current profile.",
              Rect{body.left, body.top + 34.f, body.right, body.top + 60.f}, active.textMuted, 13.f);
 
     float y = body.top + 78.f;
@@ -255,7 +247,7 @@ void Onboarding::drawUsage(const Rect& body) {
                                           card.bottom - 8.f},
                  active.textMuted, 12.f);
 
-        if (pressed) applyPreset(preset.id);
+        if (pressed) preset_ = selected ? "" : preset.id;
     }
 }
 
@@ -329,11 +321,7 @@ void Onboarding::drawDone(const Rect& body) {
              Rect{banner.left + 14.f, banner.top + 10.f, banner.right - 14.f, banner.top + 34.f},
              healthy ? active.success : active.warning, 13.5f, FontWeight::SemiBold);
 
-    gui.text(healthy
-                 ? std::format("Minecraft {} detected, every module is available.",
-                               signatures.gameVersion())
-                 : "Modules that read the game will show -- until a pack is "
-                   "installed. Everything else works.",
+    gui.text("See Diagnostics for the modules available on this version.",
              Rect{banner.left + 14.f, banner.top + 32.f, banner.right - 14.f, banner.bottom - 8.f},
              active.textMuted, 12.f);
 
@@ -365,7 +353,8 @@ void Onboarding::onRender(RenderTopEvent& event) {
                       active.backgroundDeep.withAlpha(0.72f * show));
 
     const float width = std::min(kCardWidth, event.screenSize.x - 60.f);
-    const float height = std::min(kCardHeight, event.screenSize.y - 60.f);
+    const bool simple = config().simpleMode;
+    const float height = std::min(simple ? 302.f : kCardHeight, event.screenSize.y - 60.f);
     const Rect card = Rect::fromSize((event.screenSize.x - width) * 0.5f,
                                      (event.screenSize.y - height) * 0.5f, width, height);
 
@@ -375,6 +364,43 @@ void Onboarding::onRender(RenderTopEvent& event) {
     gui.panel(card, active.panelRadius, true);
 
     const Rect body{card.left + 32.f, card.top + 28.f, card.right - 32.f, card.bottom - 76.f};
+
+    if (simple) {
+        gui.text("Welcome to Velyx", Rect{body.left, body.top, body.right, body.top + 34.f},
+                 active.text, 23.f, FontWeight::Bold);
+        gui.text("Your profile is ready. You can change it at any time.",
+                 Rect{body.left, body.top + 36.f, body.right, body.top + 62.f},
+                 active.textMuted, 13.f);
+        const std::array<std::pair<const char*, const Keybind*>, 3> shortcuts{{
+            {"Open the menu", &config().guiKey},
+            {"Search", &config().searchKey},
+            {"HUD editor", &config().hudEditorKey},
+        }};
+        float y = body.top + 76.f;
+        const float row = std::clamp((body.bottom - y) / 3.f, 18.f, 38.f);
+        for (const auto& [label, key] : shortcuts) {
+            if (y + row > body.bottom + 1.f) break;
+            gui.text(label, Rect{body.left, y, body.right - 120.f, y + row}, active.text, 14.f);
+            gui.text(describeKeybind(*key), Rect{body.right - 120.f, y, body.right, y + row},
+                     active.liveAccent(), 14.f, FontWeight::SemiBold, TextAlign::Right);
+            y += row;
+        }
+        const float middle = card.center().x;
+        if (gui.button(UiId("first_menu"),
+                       Rect{body.left, card.bottom - 60.f, middle - 6.f, card.bottom - 22.f},
+                       "Open the menu")) {
+            finish();
+            if (Module* menu = modules().find("clickgui")) menu->setEnabled(true);
+        } else if (gui.button(UiId("first_play"),
+                              Rect{middle + 6.f, card.bottom - 60.f, body.right, card.bottom - 22.f},
+                              "Play", true)) {
+            finish();
+        }
+        renderer.popOpacity();
+        renderer.popTransform();
+        gui.endFrame();
+        return;
+    }
 
     switch (step_) {
         case 0: drawWelcome(body); break;
@@ -406,13 +432,13 @@ void Onboarding::onRender(RenderTopEvent& event) {
     }
 
     const bool last = step_ >= kStepCount - 1;
-    const bool blocked = step_ == 2 && preset_.empty();
 
     if (gui.button(UiId("onboard_next"),
                    Rect{card.right - 170.f, card.bottom - 58.f, card.right - 32.f,
                         card.bottom - 26.f},
-                   last ? "Open the menu" : "Continue", true, !blocked)) {
+                   last ? "Open the menu" : "Continue", true)) {
         if (last) {
+            if (!preset_.empty()) applyPreset(preset_);
             finish();
             if (Module* menu = modules().find("clickgui")) menu->setEnabled(true);
         } else {

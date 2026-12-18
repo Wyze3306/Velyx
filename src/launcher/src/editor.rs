@@ -241,6 +241,201 @@ pub fn profiles(root: &Path, i: &Instance) -> Vec<String> {
     names
 }
 
+// A quick setup edits the same document as the advanced inspector. Leave
+// unrelated modules, custom settings, HUD positions and server rules alone.
+#[derive(Clone, Copy)]
+struct Setup {
+    title: &'static str,
+    active: u16,
+    background: u16,
+    menu: u16,
+    battery: bool,
+}
+const SETUPS: [Setup; 3] = [
+    Setup {
+        title: "Équilibré",
+        active: 120,
+        background: 30,
+        menu: 60,
+        battery: false,
+    },
+    Setup {
+        title: "Multi-instance",
+        active: 90,
+        background: 10,
+        menu: 30,
+        battery: false,
+    },
+    Setup {
+        title: "Portable",
+        active: 60,
+        background: 15,
+        menu: 30,
+        battery: true,
+    },
+];
+
+const QUICK: [(&str, &str, &str); 6] = [
+    ("fps", "Compteur de FPS", "Affiche la fluidité du jeu."),
+    (
+        "crosshair",
+        "Viseur",
+        "Ajoute un repère au centre de l’écran.",
+    ),
+    (
+        "keystrokes",
+        "Touches",
+        "Montre les touches que tu utilises.",
+    ),
+    ("fullbright", "Clarté", "Éclaircit les zones sombres."),
+    (
+        "streamer_mode",
+        "Mode streamer",
+        "Masque les infos personnelles du HUD.",
+    ),
+    (
+        "accessibility",
+        "Lecture facile",
+        "Agrandit le texte du client.",
+    ),
+];
+
+fn patch_module(doc: &mut Value, id: &str, enabled: bool, settings: Value) -> Result<()> {
+    let row = &mut doc["modules"][id];
+    ensure!(
+        row.is_object() || row.is_null(),
+        "Module {id} illisible. Ouvre le mode Avancé."
+    );
+    ensure!(
+        row["keybind"]["mode"].as_i64().unwrap_or_default() == 0,
+        "Le module {id} utilise un raccourci temporaire. Choisis « Basculer » en mode Avancé."
+    );
+    if let Some(fields) = settings.as_object() {
+        ensure!(
+            row["settings"].is_object() || row["settings"].is_null(),
+            "Réglages de {id} illisibles."
+        );
+        for (k, v) in fields {
+            row["settings"][k] = v.clone();
+        }
+    }
+    row["enabled"] = json!(enabled);
+    Ok(())
+}
+
+impl Setup {
+    fn apply(self, doc: &mut Value) -> Result<()> {
+        let mut next = doc.clone();
+        patch_module(
+            &mut next,
+            "frame_limiter",
+            true,
+            json!({
+                "limit":self.active, "capUnfocused":true, "unfocusedLimit":self.background,
+                "capInMenus":true, "menuLimit":self.menu,"matchDisplay":false, "precise":!self.battery
+            }),
+        )?;
+        patch_module(
+            &mut next,
+            "performance_mode",
+            true,
+            json!({
+                "trigger":"Automatic", "dropBelow":45, "restoreAbove":55,
+                "disableBlur":true, "disableShadows":true
+            }),
+        )?;
+        patch_module(
+            &mut next,
+            "battery_mode",
+            self.battery,
+            if self.battery {
+                json!({"autoDetect":true,"limit":40,"cutEffects":true})
+            } else {
+                Value::Null
+            },
+        )?;
+        *doc = next;
+        Ok(())
+    }
+}
+
+impl Editor {
+    pub fn simple(&mut self, ui: &mut Ui, root: &Path, i: &Instance) -> Option<Result<String>> {
+        let mut result = None;
+        ui.horizontal(|ui| {
+            ui.label(dim(
+                ui,
+                format!("Profil de démarrage   ·   {}", self.profile),
+            ));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(self.dirty(), |ui| {
+                    if primary(ui, "Enregistrer").clicked() {
+                        result = Some(
+                            self.save(root, i)
+                                .map(|_| "C’est prêt pour ta prochaine partie.".into()),
+                        );
+                    }
+                });
+            });
+        });
+        egui::ScrollArea::vertical().id_salt("simple").show(ui, |ui| {
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Fluidité");
+                ui.label(dim(ui, "Choisis tes limites de FPS. Les effets du menu s’adaptent quand le jeu ralentit."));
+                let row = &self.document["modules"]["frame_limiter"];
+                let current = &row["settings"];
+                let limit = if row["enabled"]==true && current["matchDisplay"]!=true && current["capUnfocused"]!=false {
+                    Some((current["limit"].as_u64().unwrap_or(120),current["unfocusedLimit"].as_u64().unwrap_or(20)))
+                } else {None};
+                ui.columns(3,|columns| {
+                    for (col, setup) in columns.iter_mut().zip(SETUPS) {
+                        let selected = limit == Some((setup.active as u64, setup.background as u64));
+                        let c = colors(col);
+                        let name = RichText::new(setup.title).size(16.).color(if selected {c.accent} else {c.text});
+                        let response = col.add_sized([col.available_width(),40.],egui::Button::new(name).selected(selected).corner_radius(10))
+                            .on_hover_text(if setup.battery {"40 FPS sur batterie et 30 dans les menus."}else if setup.background==10 {"30 FPS dans les menus. Idéal pour plusieurs fenêtres."} else {"60 FPS dans les menus."});
+                        if response.clicked() {
+                            result = Some(setup.apply(&mut self.document).map(|_| format!("{} · Enregistre pour appliquer tes changements.", setup.title)));
+                        }
+                        col.vertical_centered(|ui| {
+                            ui.label(dim(ui, format!("{} en jeu  ·  {} en fond",setup.active,setup.background)).size(13.));
+                        });
+                    }
+                });
+                ui.add_space(2.);
+            });
+            ui.add_space(3.);
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Mes essentiels");
+                for pair in QUICK.as_chunks::<2>().0 {
+                    ui.columns(2, |cols| {
+                        for (col,&(id,title,hint)) in cols.iter_mut().zip(pair) {
+                            col.push_id(id, |ui| {
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    let mut on = self.document["modules"][id]["enabled"]==true;
+                                    if toggle(ui,&mut on,title).changed() {
+                                        result = Some(patch_module(&mut self.document,id,on,Value::Null).map(|_|String::new()));
+                                    }
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 3.;
+                                        ui.strong(title);
+                                        ui.label(dim(ui, hint).small());
+                                    });
+                                });
+                            });
+                        }
+                    });
+                }
+            });
+            ui.label(dim(ui, "Pour régler chaque détail ou créer d’autres profils, passe en mode Avancé.").small());
+        });
+        result
+    }
+}
+
 pub struct Editor {
     pub id: String,
     pub profile: String,
@@ -404,6 +599,32 @@ impl Editor {
                 });
             ui.menu_button("Profil", |ui| {
                 ui.set_width(290.);
+                ui.strong("Fluidité");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().button_padding.x = 6.;
+                    for setup in SETUPS {
+                        if ui.button(setup.title).clicked() {
+                            result = Some(setup.apply(&mut self.document).map(|_| {
+                                format!("{} · Pense à enregistrer le profil.", setup.title)
+                            }));
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if ui.button("Importer Fullbright depuis Patcher").clicked() {
+                    result = Some((|| {
+                        let source = crate::patcher::Patcher::open(root)?;
+                        ensure!(source.exists(), "Aucun fichier Patcher à importer.");
+                        let on = source.fullbright();
+                        patch_module(&mut self.document, "fullbright", on, Value::Null)?;
+                        Ok(format!(
+                            "Clarté {} dans le profil. Enregistre pour confirmer.",
+                            if on { "activée" } else { "désactivée" }
+                        ))
+                    })());
+                    ui.close_menu();
+                }
+                ui.separator();
                 ui.strong("Dupliquer ce profil");
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_name)
@@ -425,7 +646,7 @@ impl Editor {
                         meta["autoSwitch"] = json!(enabled);
                     }
                     if enabled {
-                        ui.label(dim("Un nom ou une adresse par ligne"));
+                        ui.label(dim(ui, "Un nom ou une adresse par ligne"));
                         let mut servers = meta["serverMatches"]
                             .as_array()
                             .into_iter()
@@ -471,7 +692,8 @@ impl Editor {
             .enumerate()
             .filter(|(_, m)| {
                 (self.category == "Tous" || self.category == m.category)
-                    && (found(&m.name)
+                    && (query.is_empty()
+                        || found(&m.name)
                         || found(&m.id)
                         || m.settings.iter().any(|s| found(&s.label)))
             })
@@ -488,7 +710,7 @@ impl Editor {
                 egui::ScrollArea::vertical().id_salt("modules").auto_shrink([false, false]).show(ui, |ui| {
                     for (n, m) in hits {
                         let on = self.document["modules"][&m.id]["enabled"].as_bool().unwrap_or(false);
-                        let name = RichText::new(tr(&m.name)).color(if on { MINT } else { TEXT });
+                        let name = RichText::new(tr(&m.name)).color(if on { colors(ui).accent } else { colors(ui).text });
                         if ui.add_sized([194., 30.], egui::SelectableLabel::new(self.selected == n, name)).clicked() {
                             self.selected = n;
                         }
@@ -498,7 +720,7 @@ impl Editor {
             let m = &CATALOG[self.selected];
             ui.allocate_ui_with_layout(egui::vec2(width - 222., height), egui::Layout::top_down(egui::Align::Min), |ui| {
                 egui::ScrollArea::vertical().id_salt(("settings", self.selected)).auto_shrink([false, false]).show(ui, |ui| {
-                    card().show(ui, |ui| {
+                    card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         let original = self.document["modules"][&m.id].clone();
                         let mut row = if original.is_object() { original.clone() } else { json!({}) };
@@ -513,12 +735,12 @@ impl Editor {
                             ui.add_enabled(!transient && (!m.unavailable || active),
                                 egui::Checkbox::new(&mut active, "Activé"));
                         });
-                        ui.label(dim(tr(&m.description)));
+                        ui.label(dim(ui, tr(&m.description)));
                         if let Some(hint) = m.requirement() {
-                            ui.colored_label(if m.unavailable { AMBER } else { MINT }, hint);
+                            ui.colored_label(if m.unavailable { colors(ui).warn } else { colors(ui).accent }, hint);
                         }
                         if !m.permissions.is_empty() {
-                            ui.label(RichText::new(m.permissions.iter().map(|s| tr(s)).collect::<Vec<_>>().join("  ·  ")).small().color(AMBER));
+                            ui.label(RichText::new(m.permissions.iter().map(|s| tr(s)).collect::<Vec<_>>().join("  ·  ")).small().color(colors(ui).warn));
                         }
                         ui.separator();
                         let compact = ui.available_width() < 480.;
@@ -540,7 +762,7 @@ impl Editor {
                             }
                         });
                         if key["mode"].as_u64().unwrap_or(0) != 0 {
-                            ui.label(dim("Ce raccourci active le module uniquement pendant son utilisation."));
+                            ui.label(dim(ui, "Ce raccourci active le module uniquement pendant son utilisation."));
                             active = false;
                         }
                         let changed_key = key != key_before;
@@ -560,7 +782,7 @@ impl Editor {
                             ui.push_id(&s.id, |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     if !query.is_empty() && found(&s.label) {
-                                        ui.colored_label(MINT, "•");
+                                        ui.colored_label(colors(ui).accent, "•");
                                     }
                                     control(ui, s, &mut v);
                                 });
@@ -592,6 +814,41 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::model::Kind;
+    #[test]
+    fn quick_setups_are_reversible_partial_and_match_the_client_schema() {
+        for setup in SETUPS {
+            let mut profile = json!({"modules":{"frame_limiter":{"settings":{"showTarget":true}}, "clock":{"enabled":true}}});
+            setup.apply(&mut profile).unwrap();
+            assert_eq!(profile["modules"]["clock"]["enabled"], true);
+            let cap = &profile["modules"]["frame_limiter"];
+            assert_eq!(cap["settings"]["unfocusedLimit"], setup.background);
+            assert_eq!(cap["settings"]["showTarget"], true);
+            for (id, m) in profile["modules"].as_object().unwrap() {
+                let schema = CATALOG.iter().find(|row| &row.id == id).unwrap();
+                for (key, value) in m["settings"].as_object().into_iter().flatten() {
+                    let s = schema.settings.iter().find(|s| &s.id == key).unwrap();
+                    if let Some(n) = value.as_f64() {
+                        assert!((s.min..=s.max).contains(&n));
+                    }
+                    if let Some(v) = value.as_str() {
+                        assert!(s.options.iter().any(|o| o == v));
+                    }
+                    assert_eq!(value.is_boolean(), s.value.is_boolean());
+                }
+            }
+            profile["modules"]["battery_mode"]["keybind"]["mode"] = json!(1);
+            let old = profile.clone();
+            assert!(SETUPS[0].apply(&mut profile).is_err());
+            assert_eq!(old, profile);
+        }
+        for (id, _, _) in QUICK {
+            assert!(
+                CATALOG
+                    .iter()
+                    .any(|m| m.id == id && m.keybind["mode"] == 0 && !m.unavailable)
+            );
+        }
+    }
     #[test]
     fn catalog_has_every_starter_and_unique_settings() {
         assert_eq!(CATALOG.len(), 60);

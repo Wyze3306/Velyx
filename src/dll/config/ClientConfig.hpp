@@ -24,6 +24,7 @@ public:
     // The look of the client is the client's, not a profile's: the theme and the
     // interfaces' own settings stay the same whichever profile is active.
     std::string theme = "Velyx";
+    bool simpleMode = true;
     nlohmann::json interfaceState = nlohmann::json::object();
 
     bool onboardingCompleted = false;

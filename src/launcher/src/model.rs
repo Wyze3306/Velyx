@@ -170,6 +170,12 @@ pub struct Library {
     pub launch_timeout: u32,
     pub language: String,
     pub high_power: bool,
+    #[serde(default)]
+    pub advanced: bool,
+    #[serde(default)]
+    pub dark: bool,
+    #[serde(default)]
+    pub group: Vec<String>,
 }
 
 impl Default for Library {
@@ -182,6 +188,9 @@ impl Default for Library {
             launch_timeout: 35,
             language: "fr".into(),
             high_power: false,
+            advanced: false,
+            dark: false,
+            group: Vec::new(),
         }
     }
 }
@@ -279,6 +288,36 @@ impl Library {
         )
     }
 
+    pub fn suggested_name(&self, account: &str) -> String {
+        let taken: HashSet<_> = self
+            .instances
+            .iter()
+            .map(|i| i.name.to_lowercase())
+            .collect();
+        if let Some(a) = self
+            .accounts
+            .iter()
+            .find(|a| a.id == account && !account.is_empty())
+        {
+            let name = a.label.trim();
+            if !name.is_empty() && !taken.contains(&name.to_lowercase()) {
+                return name.into();
+            }
+        }
+        let mut n = 1;
+        loop {
+            let name = if n == 1 {
+                "Ma partie".to_string()
+            } else {
+                format!("Ma partie {n}")
+            };
+            if !taken.contains(&name.to_lowercase()) {
+                return name;
+            }
+            n += 1;
+        }
+    }
+
     pub fn next_id(&self, root: &Path, name: &str) -> String {
         let mut slug = String::new();
         for c in name.chars() {
@@ -306,6 +345,17 @@ impl Library {
             id = format!("{base}-{n}");
         }
         id
+    }
+
+    /// Keep a shortcut by ID, even if an instance is renamed. Never start a
+    /// missing, archived, already running or duplicated member.
+    pub fn group_targets(&self, ready: &[String]) -> Vec<String> {
+        let saved: HashSet<_> = self.group.iter().collect();
+        ready
+            .iter()
+            .filter(|id| saved.contains(id))
+            .cloned()
+            .collect()
     }
 
     pub fn account(&self, instance: &str) -> Option<&Account> {
@@ -365,6 +415,48 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn suggested_names_use_the_account_and_avoid_archived_names() {
+        let mut lib = Library::default();
+        let id = lib.add_account("Créatif").unwrap();
+        assert_eq!(lib.suggested_name(&id), "Créatif");
+        assert_eq!(lib.suggested_name(""), "Ma partie");
+        for name in ["créatif", "MA PARTIE", "ma partie 2"] {
+            let mut i = Instance::new(name.into(), name.into(), String::new(), Kind::Gdk);
+            i.archived = true;
+            lib.instances.push(i);
+        }
+        assert_eq!(lib.suggested_name(&id), "Ma partie 3");
+    }
+
+    #[test]
+    fn old_libraries_start_simple_and_shortcuts_only_launch_ready_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut old = serde_json::to_value(Library::default()).unwrap();
+        for field in ["advanced", "dark", "group"] {
+            old.as_object_mut().unwrap().remove(field);
+        }
+        write(
+            &dir.path().join("launcher.json"),
+            &serde_json::to_vec(&old).unwrap(),
+        )
+        .unwrap();
+        let mut lib = Library::open(dir.path()).unwrap();
+        assert!(!lib.advanced && !lib.dark && lib.group.is_empty());
+        lib.group = ["running", "ready", "ready", "archived"]
+            .map(String::from)
+            .to_vec();
+        lib.advanced = true;
+        lib.dark = true;
+        lib.save(dir.path()).unwrap();
+        let lib = Library::open(dir.path()).unwrap();
+        assert!(lib.dark && lib.advanced);
+        assert_eq!(
+            lib.group_targets(&["ready".into(), "unrelated".into()]),
+            ["ready"]
+        );
+    }
+
     #[test]
     fn legacy_store_migrates_without_overwriting_or_trusting_paths() {
         let d = tempfile::tempdir().unwrap();

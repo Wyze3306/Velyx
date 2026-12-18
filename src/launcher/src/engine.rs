@@ -150,7 +150,13 @@ fn install(
     ))
 }
 
-fn start_one(root: &Path, i: &mut Instance, language: &str, timeout: u32) -> Result<String> {
+fn start_one(
+    root: &Path,
+    i: &mut Instance,
+    language: &str,
+    timeout: u32,
+    simple: bool,
+) -> Result<String> {
     let folder = i.dir(root);
     files::managed(&folder)?;
     let source = files::inspect(&folder)?;
@@ -162,7 +168,7 @@ fn start_one(root: &Path, i: &mut Instance, language: &str, timeout: u32) -> Res
     );
     platform::register(root, i, false)?;
     if i.inject_velyx {
-        files::setup_client(root, i, language)?;
+        files::setup_client(root, i, language, simple)?;
         platform::prepare(root, i)?;
     }
     let mut child = platform::start(root, i)?;
@@ -181,7 +187,11 @@ fn start_one(root: &Path, i: &mut Instance, language: &str, timeout: u32) -> Res
                 if i.inject_velyx {
                     platform::client(root, i, game).context("Jeu ouvert sans le client Velyx")?;
                 }
-                return Ok(format!("{}   ·   PID {game}", i.name));
+                return Ok(if simple {
+                    format!("{} est ouverte.", i.name)
+                } else {
+                    format!("{}   ·   PID {game}", i.name)
+                });
             }
         } else {
             candidate = None;
@@ -230,6 +240,7 @@ fn launch(
         .filter(|i| !i.archived && ids.contains(&i.id));
     let language = &library.language;
     let timeout = library.launch_timeout;
+    let simple = !library.advanced;
     loop {
         let group: Vec<_> = selected.by_ref().take(4).collect();
         if group.is_empty() {
@@ -249,7 +260,7 @@ fn launch(
                 .map(|i| {
                     scope.spawn(move || {
                         let before = i.last_played_ms;
-                        let result = start_one(root, i, language, timeout);
+                        let result = start_one(root, i, language, timeout, simple);
                         (i, before, result)
                     })
                 })

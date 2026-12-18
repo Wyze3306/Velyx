@@ -52,6 +52,9 @@ void ClientConfig::load() try {
     if (formatVersion >= 1) language = json.value("language", language);
     updateChannel = json.value("updateChannel", updateChannel);
     theme = json.value("theme", theme);
+    if (const auto it = json.find("simpleMode"); it != json.end() && it->is_boolean()) {
+        simpleMode = it->get<bool>();
+    }
 
     if (json.contains("interface") && json["interface"].is_object()) {
         interfaceState = json["interface"];
@@ -89,6 +92,7 @@ void ClientConfig::save() const {
     json["language"] = language;
     json["updateChannel"] = updateChannel;
     json["theme"] = theme;
+    json["simpleMode"] = simpleMode;
     json["interface"] = interfaceState;
     json["onboardingCompleted"] = onboardingCompleted;
     json["telemetry"] = telemetry;

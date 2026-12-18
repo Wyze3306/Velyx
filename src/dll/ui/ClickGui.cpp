@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <span>
 
 #include <velyx/Version.hpp>
 
@@ -37,12 +38,10 @@ namespace {
 constexpr float kWindowWidth = 1160.f;
 constexpr float kWindowHeight = 680.f;
 constexpr float kHeaderHeight = 52.f;
-constexpr float kFilterHeight = 54.f;
 constexpr float kFooterHeight = 34.f;
 constexpr float kSidebarWidth = 220.f;
 constexpr float kCardHeight = 64.f;
 constexpr float kCardGap = 12.f;
-constexpr int kColumns = 3;
 
 struct FilterItem {
     const char* label;
@@ -55,6 +54,34 @@ const FilterItem kFilters[] = {
     {"All", 0}, {"Favourites", 1}, {"Combat", 9}, {"Movement", 2}, {"HUD", 3},
     {"Render", 4}, {"Utility", 5}, {"Misc", 6}, {"Scripts", 7}, {"Client", 8},
 };
+constexpr FilterItem kSimpleFilters[] = {{"Essentials", 0}, {"Favourites", 1}};
+
+// Keep the first view short and stable. The controls below still edit the very
+// same settings as the full catalogue, including the user's existing values.
+struct Essential {
+    std::string_view id;
+    std::string_view hint;
+    std::array<std::string_view, 4> controls;
+};
+constexpr Essential kEssentials[] = {
+    {"fps", "See your frame rate.", {"scale", "background", "showLows"}},
+    {"crosshair", "Customise your crosshair.", {"scale", "thickness", "useThemeAccent"}},
+    {"keystrokes", "Show your movement keys and clicks.", {"keySize", "showMouse", "showSpace"}},
+    {"fullbright", "Brighten dark places.", {"lift", "skipMenus", "fade"}},
+    {"frame_limiter", "Save power in background windows.",
+     {"limit", "matchDisplay", "capUnfocused", "unfocusedLimit"}},
+    {"performance_mode", "Reduce effects when FPS drop.",
+     {"disableBlur", "disableShadows", "reduceAnimations"}},
+    {"streamer_mode", "Hide personal details on stream.",
+     {"hideEverything", "filterChat", "quietNotifications"}},
+    {"accessibility", "Make text larger and reduce motion.",
+     {"applyTheme", "textScale", "stopAnimations"}},
+};
+
+const Essential* essentialFor(const Module& module) {
+    const auto it = std::ranges::find(kEssentials, module.id(), &Essential::id);
+    return it == std::end(kEssentials) ? nullptr : it;
+}
 
 struct PageItem {
     const char* label;
@@ -65,6 +92,7 @@ const PageItem kPages[] = {
     {"Modules", 0}, {"Themes", 1}, {"Profiles", 2}, {"History", 5},
     {"Screenshots", 6}, {"Keybinds", 3}, {"Diagnostics", 4},
 };
+constexpr PageItem kSimplePages[] = {{"Modules", 0}, {"Themes", 1}, {"Diagnostics", 4}};
 
 ModuleCategory categoryForFilter(int filter) {
     switch (filter) {
@@ -170,32 +198,54 @@ void ClickGui::onChar(CharEvent& event) {
     event.cancel();
 }
 
-std::vector<Module*> ClickGui::visibleModules() const {
+const std::vector<Module*>& ClickGui::visibleModules() {
     if (!search_.empty()) {
-        std::vector<Module*> result;
+        // Search checks the labels of hundreds of settings in both languages.
+        // The labels and the registry stay fixed throughout a client session.
+        if (lastQuery_ == search_ && lastLanguage_ == lang::code()) return visible_;
+        lastQuery_ = search_;
+        lastLanguage_ = lang::code();
+        visible_.clear();
         for (const auto& hit : modules().search(search_, 60)) {
-            if (hit.setting) continue;
-            if (std::ranges::find(result, hit.module) == result.end()) result.push_back(hit.module);
+            if (std::ranges::find(visible_, hit.module) == visible_.end()) {
+                visible_.push_back(hit.module);
+            }
         }
-        return result;
+        return visible_;
     }
 
-    if (filter_ == Filter::Favourites) return modules().favourites();
-
-    if (filter_ == Filter::All) {
-        std::vector<Module*> result;
+    lastQuery_.clear();
+    visible_.clear();
+    if (filter_ == Filter::Favourites) {
+        visible_ = modules().favourites();
+    } else if (config().simpleMode) {
+        for (const auto& item : kEssentials) {
+            if (Module* module = modules().find(item.id)) visible_.push_back(module);
+        }
+    } else if (filter_ == Filter::All) {
         for (const auto& module : modules().all()) {
             if (module->category() == ModuleCategory::Client) continue;
-            result.push_back(module.get());
+            visible_.push_back(module.get());
         }
-        std::ranges::sort(result, [](const Module* a, const Module* b) {
+        std::ranges::sort(visible_, [](const Module* a, const Module* b) {
             if (a->enabled() != b->enabled()) return a->enabled();
             return a->name() < b->name();
         });
-        return result;
+    } else {
+        visible_ = modules().byCategory(categoryForFilter(static_cast<int>(filter_)));
     }
+    return visible_;
+}
 
-    return modules().byCategory(categoryForFilter(static_cast<int>(filter_)));
+void ClickGui::setSimpleMode(bool simple) {
+    if (simple == config().simpleMode) return;
+    config().simpleMode = simple;
+    config().save();
+    if (simple) {
+        if (page_ != Page::Themes && page_ != Page::Diagnostics) page_ = Page::Modules;
+        if (filter_ != Filter::Favourites) filter_ = Filter::All;
+        showAdvanced_ = false;
+    }
 }
 
 void ClickGui::onRender(RenderTopEvent& event) {
@@ -265,7 +315,8 @@ void ClickGui::onRender(RenderTopEvent& event) {
 
     drawHeader(header);
 
-    const Rect sidebar{body.left, body.top, body.left + kSidebarWidth, body.bottom};
+    const float sidebarWidth = body.width() < 840.f ? 166.f : kSidebarWidth;
+    const Rect sidebar{body.left, body.top, body.left + sidebarWidth, body.bottom};
     drawSidebar(sidebar);
 
     const Rect content{sidebar.right, body.top, body.right, body.bottom};
@@ -293,10 +344,8 @@ void ClickGui::onRender(RenderTopEvent& event) {
             if (showSettings_ && selected_) {
                 drawSettings(content);
             } else {
-                const Rect filters{content.left, content.top, content.right,
-                                   content.top + kFilterHeight};
-                drawCategoryBar(filters);
-                drawModuleGrid(Rect{content.left, filters.bottom, content.right, content.bottom});
+                const float gridTop = drawCategoryBar(content);
+                drawModuleGrid(Rect{content.left, gridTop, content.right, content.bottom});
             }
             break;
     }
@@ -335,9 +384,17 @@ void ClickGui::drawHeader(const Rect& rect) {
     gui.text("VELYX", Rect{rect.left + 52.f, rect.top, rect.left + 160.f, rect.bottom}, active.text,
              15.f, FontWeight::Bold);
 
-    gui.text(version::kString,
-             Rect{rect.left + 120.f, rect.top, rect.left + 184.f, rect.bottom}, active.textDim,
-             10.5f, FontWeight::Regular);
+    static const std::vector<std::string> modes{"Simple", "Advanced"};
+    const float modeWidth = std::min(rect.width() - 172.f, 196.f * active.fontScale);
+    const Rect selector{rect.right - modeWidth - 64.f, rect.center().y - 17.f,
+                        rect.right - 64.f, rect.center().y + 17.f};
+    const int mode = gui.segmented(UiId("menu_mode"), selector, modes, config().simpleMode ? 0 : 1);
+    setSimpleMode(mode == 0);
+    if (config().simpleMode && selector.left - rect.left > 570.f * active.fontScale) {
+        gui.text("Switch to Advanced for all modules and settings.",
+                 Rect{rect.left + 130.f, rect.top, selector.left - 18.f, rect.bottom},
+                 active.textMuted, 12.f, FontWeight::Regular, TextAlign::Right);
+    }
 
     // The way back to the game for anyone who would rather not remember which key it
     // was bound to.
@@ -354,24 +411,28 @@ void ClickGui::drawSidebar(const Rect& rect) {
     renderer.fillRect(rect, active.backgroundDeep.fade(0.5f));
     renderer.line({rect.right, rect.top}, {rect.right, rect.bottom}, active.border.fade(0.6f), 1.f);
 
-    gui.text("PROFILES", Rect{rect.left + 20.f, rect.top + 10.f, rect.right, rect.top + 28.f},
+    const bool simple = config().simpleMode;
+    const std::span<const PageItem> pages = simple ? std::span<const PageItem>(kSimplePages)
+                                                   : std::span<const PageItem>(kPages);
+    const float actionsTop = rect.bottom - (simple ? 48.f : 88.f);
+    const Rect nav{rect.left, rect.top, rect.right, actionsTop - 8.f};
+    const float navHeight = static_cast<float>(pages.size()) * 30.f;
+    const auto& all = profiles().all();
+    const float profileHeight = simple ? 36.f : 46.f;
+    const float contentHeight = 46.f + navHeight + static_cast<float>(all.size()) * profileHeight;
+    const float top = rect.top + gui.beginScroll(UiId("sidebar", simple), nav, contentHeight);
+    gui.pushModal(nav);
+    gui.text("PROFILES", Rect{rect.left + 20.f, top + 10.f, rect.right, top + 28.f},
              active.textDim, 10.5f, FontWeight::Bold);
 
-    // The two actions are pinned to the bottom; the page list follows the profiles from
-    // the top, so the sidebar reads as one column rather than two blocks with a hole
-    // between them.
-    const float navHeight = static_cast<float>(std::size(kPages)) * 30.f;
-    const float actionsTop = rect.bottom - 88.f;
-    const float navLimit = actionsTop - 20.f - navHeight;
-
-    float y = rect.top + 32.f;
-    const auto& all = profiles().all();
+    float y = top + 32.f;
+    std::string choice;
 
     for (size_t i = 0; i < all.size(); ++i) {
         const Profile& profile = all[i];
-        const Rect row{rect.left + 10.f, y, rect.right - 10.f, y + 44.f};
-        y += 46.f;
-        if (row.bottom > navLimit - 24.f) break;
+        const Rect row{rect.left + 10.f, y, rect.right - 10.f, y + profileHeight - 2.f};
+        y += profileHeight;
+        if (!row.intersects(nav)) continue;
 
         const bool current = profile.name == profiles().current().name;
         const UiId id("profile_row", static_cast<int>(i));
@@ -389,29 +450,26 @@ void ClickGui::drawSidebar(const Rect& rect) {
                             lerp(active.border, active.liveAccent(), on));
 
         gui.text(profile.name, Rect{row.left + 26.f, row.top + 6.f, row.right - 10.f,
-                                    row.top + 24.f},
+                                    simple ? row.bottom - 6.f : row.top + 24.f},
                  lerp(active.textMuted, active.text, std::max(hover, on)), 13.5f,
                  current ? FontWeight::SemiBold : FontWeight::Medium);
 
+        if (pressed && !current) choice = profile.name;
+        if (simple) continue;
         const std::string hint = !profile.description.empty() ? profile.description
                                  : profile.isDefault          ? "Default profile"
                                                               : "Manual profile";
         gui.text(hint, Rect{row.left + 26.f, row.top + 22.f, row.right - 10.f, row.bottom - 4.f},
                  active.textMuted, 11.5f, FontWeight::Regular);
-
-        if (pressed && !current) {
-            profiles().switchTo(profile.name);
-            config().activeProfile = profile.name;
-            config().save();
-        }
     }
+    if (!choice.empty() && profiles().switchTo(choice)) config().save();
 
-    float navY = std::min(y + 14.f, navLimit);
+    float navY = y + 14.f;
 
     renderer.line({rect.left + 20.f, navY - 12.f}, {rect.right - 20.f, navY - 12.f},
                   active.border.fade(0.5f), 1.f);
 
-    for (const PageItem& item : kPages) {
+    for (const PageItem& item : pages) {
         const Rect row{rect.left + 10.f, navY, rect.right - 10.f, navY + 28.f};
         navY += 30.f;
 
@@ -438,6 +496,9 @@ void ClickGui::drawSidebar(const Rect& rect) {
         }
     }
 
+    gui.popModal();
+    gui.endScroll();
+
     // The HUD editor is a screen of its own rather than a page of this one, so it gets
     // a button here instead of a row in the list above.
     if (gui.button(UiId("open_hud_editor"),
@@ -449,62 +510,57 @@ void ClickGui::drawSidebar(const Rect& rect) {
         }
     }
 
-    if (gui.button(UiId("new_profile"),
-                   Rect{rect.left + 12.f, rect.bottom - 48.f, rect.right - 12.f, rect.bottom - 16.f},
-                   "New profile")) {
+    const Rect create{rect.left + 12.f, rect.bottom - 48.f, rect.right - 12.f, rect.bottom - 16.f};
+    if (!simple && gui.button(UiId("new_profile"), create, "New profile")) {
         profiles().create("New profile");
     }
 }
 
-// The chips and the search field share one row, and a translated label is as long as
-// the language makes it. The padding between them is fitted to what is left rather
-// than fixed, so a category never ends up under the search field.
-void ClickGui::drawCategoryBar(const Rect& rect) {
+// Reserve space for search before laying out the filters. Narrow windows and
+// large text can then wrap the chips without covering the search field.
+float ClickGui::drawCategoryBar(const Rect& rect) {
     Ui& gui = ui();
     const auto& active = theme();
-
-    const Rect search{rect.right - 268.f, rect.center().y - 16.f, rect.right - 20.f,
-                      rect.center().y + 16.f};
-
-    FontSpec spec;
-    spec.family = active.fontFamily;
-    spec.size = 12.f * active.fontScale;
-    spec.weight = FontWeight::SemiBold;
-
-    float labels = 0.f;
-    for (const FilterItem& item : kFilters) {
-        labels += gui.renderer().measure(tr(item.label), spec).x;
-    }
-
-    constexpr auto kChips = static_cast<float>(std::size(kFilters));
-    const float available = std::max(0.f, (search.left - 12.f) - (rect.left + 20.f));
-
-    // Padding first, spacing after: chips that touch read worse than chips that are
-    // merely tight.
-    const float padding = clamp((available - labels - (kChips - 1.f) * 4.f) / kChips, 12.f, 26.f);
-    const float gap = clamp((available - labels - kChips * padding) / (kChips - 1.f), 2.f, 6.f);
-
-    float x = rect.left + 20.f;
-    for (const FilterItem& item : kFilters) {
-        const float width = gui.renderer().measure(tr(item.label), spec).x + padding;
-
-        const Rect chip{x, rect.center().y - 15.f, x + width, rect.center().y + 15.f};
-        x += width + gap;
-
-        if (gui.chip(UiId("filter", item.filter), chip, item.label,
-                     static_cast<int>(filter_) == item.filter)) {
-            filter_ = static_cast<Filter>(item.filter);
-            search_.clear();
-        }
-    }
-
+    const bool simple = config().simpleMode;
+    const std::span<const FilterItem> filters = simple ? std::span<const FilterItem>(kSimpleFilters)
+                                                      : std::span<const FilterItem>(kFilters);
+    const float left = rect.left + 20.f;
+    const float right = rect.right - 20.f;
+    const float top = rect.top + 11.f;
+    const Rect search{std::max(left, right - 248.f), top, right, top + 32.f};
     const UiId searchId("search");
     if (focusSearch_) {
         focusSearch_ = false;
         gui.focusText(searchId);
     }
+    gui.textField(searchId, search, search_,
+                  simple ? "Search all modules" : "Search a module or a setting", 48);
 
-    gui.textField(searchId, search, search_, "Search a module or a setting", 48);
+    FontSpec spec;
+    spec.family = active.fontFamily;
+    spec.size = 12.f * active.fontScale;
+    spec.weight = FontWeight::SemiBold;
+    spec.letterSpacing = active.letterSpacing;
+    float x = left;
+    float y = top + 1.f;
+    float end = search.left - 10.f;
+    for (const FilterItem& item : filters) {
+        const float label = gui.renderer().measure(tr(item.label), spec).x;
+        const float width = std::min(right - left, label + (simple ? 26.f : 14.f));
+        if (x + width > end) {
+            x = left;
+            y += 38.f;
+            end = right;
+        }
+        const Rect chip{x, y, x + width, y + 30.f};
+        x += width + 4.f;
+        if (gui.chip(UiId("filter", item.filter), chip, item.label,
+                     search_.empty() && static_cast<int>(filter_) == item.filter)) {
+            filter_ = static_cast<Filter>(item.filter);
+            search_.clear();
+        }
+    }
+    return y + 42.f;
 }
 
 void ClickGui::drawModuleGrid(const Rect& rect) {
@@ -512,37 +568,50 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
     Renderer& renderer = gui.renderer();
     const auto& active = theme();
 
-    const auto list = visibleModules();
+    const auto& list = visibleModules();
+    const bool simple = config().simpleMode;
 
     if (list.empty()) {
-        gui.text(search_.empty() ? "Nothing in this category." : "No results.", rect,
-                 active.textDim, 13.f, FontWeight::Regular, TextAlign::Center);
+        const char* message = filter_ == Filter::Favourites
+                                 ? "Open a module and select the star to add it here."
+                                 : "Nothing in this category.";
+        gui.text(search_.empty() ? message : "No results.", rect, active.textDim, 13.f,
+                 FontWeight::Regular, TextAlign::Center);
         return;
     }
 
     const Rect view{rect.left + 20.f, rect.top, rect.right - 12.f, rect.bottom - 8.f};
-    const float cardWidth = (view.width() - kCardGap * (kColumns - 1) - 8.f) / kColumns;
-    const int rows = (static_cast<int>(list.size()) + kColumns - 1) / kColumns;
-
-    const float offset = gui.beginScroll(UiId("module_grid"), view,
-                                         static_cast<float>(rows) * (kCardHeight + kCardGap));
+    if (view.height() <= 0.f) return;
+    const float minimum = 260.f * std::max(0.7f, active.fontScale);
+    const int columns = std::clamp(static_cast<int>(view.width() / minimum), 1, simple ? 2 : 3);
+    const float count = static_cast<float>(columns);
+    const float cardWidth = (view.width() - kCardGap * (count - 1.f) - 8.f) / count;
+    const float cardHeight = simple ? 74.f : kCardHeight;
+    const int rows = (static_cast<int>(list.size()) + columns - 1) / columns;
+    const UiId grid(simple ? "simple_grid" : "module_grid",
+                    search_.empty() ? static_cast<int>(filter_) : -1);
+    const float offset = gui.beginScroll(grid, view,
+                                         static_cast<float>(rows) * (cardHeight + kCardGap));
+    gui.pushModal(view);
 
     for (size_t i = 0; i < list.size(); ++i) {
         Module* module = list[i];
-
-        const int column = static_cast<int>(i) % kColumns;
-        const int row = static_cast<int>(i) / kColumns;
+        const int column = static_cast<int>(i) % columns;
+        const int row = static_cast<int>(i) / columns;
 
         const float x = view.left + static_cast<float>(column) * (cardWidth + kCardGap);
-        const float y = view.top + offset + static_cast<float>(row) * (kCardHeight + kCardGap);
+        const float y = view.top + offset + static_cast<float>(row) * (cardHeight + kCardGap);
 
-        const Rect card{x, y, x + cardWidth, y + kCardHeight};
-        if (card.bottom < view.top - 40.f || card.top > view.bottom + 40.f) continue;
+        const Rect card{x, y, x + cardWidth, y + cardHeight};
+        if (!card.intersects(view)) continue;
 
-        const UiId id("card", static_cast<int>(strings::hash32(module->id())));
-        const bool inside = card.contains(gui.mouse());
+        const int index = static_cast<int>(strings::hash32(module->id()));
+        const UiId id("card", index);
+        const Rect label{card.left, card.top, card.right - 74.f, card.bottom};
+        const bool pressed = gui.hoverAndClick(id, label);
+        const bool inside = view.contains(gui.mouse()) && card.contains(gui.mouse());
         const float hover = gui.animate(id, inside);
-        const float on = gui.animate(UiId("card_on", static_cast<int>(i)), module->enabled(), 18.f);
+        const float on = gui.animate(UiId("card_on", index), module->enabled(), 18.f);
 
         renderer.fillRounded(card, lerp(active.surface, active.surfaceHover, hover),
                              active.radius + 3.f);
@@ -555,42 +624,39 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
                                  active.liveAccent().fade(on), 1.f);
         }
 
-        gui.text(module->name(), Rect{card.left + 16.f, card.top + 10.f, card.right - 74.f,
-                                      card.top + 30.f},
-                 lerp(active.textMuted, active.text, on), 14.f, FontWeight::SemiBold);
+        gui.text(module->name(), Rect{card.left + 16.f, card.center().y - 22.f, card.right - 78.f,
+                                      card.center().y - 2.f},
+                 simple ? active.text : lerp(active.textMuted, active.text, on), 14.f,
+                 FontWeight::SemiBold);
 
         // A module that cannot act says so where it is switched on, rather than
         // letting the switch look like it did something.
         const std::string blocked = module->inertReason();
-        const Rect line{card.left + 16.f, card.top + 28.f, card.right - 74.f, card.bottom - 8.f};
+        const Rect line{card.left + 16.f, card.center().y, card.right - 78.f, card.bottom - 8.f};
 
         if (blocked.empty()) {
-            gui.text(module->description(), line, active.textMuted, 11.5f, FontWeight::Regular);
+            const auto* quick = simple ? essentialFor(*module) : nullptr;
+            gui.text(quick ? quick->hint : std::string_view(module->description()), line,
+                     active.textMuted, simple ? 12.5f : 11.5f, FontWeight::Regular);
         } else {
             gui.text(blocked, line, active.warning.fade(0.9f), 11.5f, FontWeight::Medium);
         }
 
-        const Rect gear{card.right - 70.f, card.center().y - 14.f, card.right - 42.f,
+        const Rect gear{card.right - 74.f, card.center().y - 14.f, card.right - 46.f,
                         card.center().y + 14.f};
-        if (gui.iconButton(UiId("gear", static_cast<int>(i)), gear, "⚙",
-                           active.textDim.fade(0.4f + hover * 0.6f))) {
+        if (gui.iconButton(UiId("gear", index), gear, "⚙",
+                           active.textDim.fade(0.7f + hover * 0.3f)) || pressed) {
             selected_ = module;
             showSettings_ = true;
         }
 
         bool enabled = module->enabled();
-        if (gui.toggle(UiId("card_toggle", static_cast<int>(i)),
-                       Rect{card.right - 40.f, card.top, card.right - 12.f, card.bottom}, enabled)) {
+        if (gui.toggle(UiId("card_toggle", index),
+                       Rect{card.right - 46.f, card.top, card.right - 12.f, card.bottom}, enabled)) {
             module->setEnabled(enabled);
         }
-
-        if (inside && gui.clicked() && !gear.contains(gui.mouse()) &&
-            gui.mouse().x < card.right - 44.f) {
-            selected_ = module;
-            showSettings_ = true;
-        }
     }
-
+    gui.popModal();
     gui.endScroll();
 }
 
@@ -729,6 +795,8 @@ void ClickGui::drawSettings(const Rect& rect) {
 
     Module& module = *selected_;
     Renderer& renderer = gui.renderer();
+    const bool simple = config().simpleMode;
+    const Essential* quick = simple ? essentialFor(module) : nullptr;
 
     const Rect header{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 76.f};
 
@@ -738,31 +806,34 @@ void ClickGui::drawSettings(const Rect& rect) {
         return;
     }
 
-    gui.text(module.name(), Rect{back.right + 12.f, header.top, header.right - 240.f,
+    const float labelRight = header.right - (simple ? 98.f : 240.f);
+    gui.text(module.name(), Rect{back.right + 12.f, header.top, labelRight,
                                  header.top + 26.f},
              active.text, 18.f, FontWeight::Bold);
-    gui.text(module.description(),
-             Rect{back.right + 12.f, header.top + 24.f, header.right - 240.f, header.top + 46.f},
-             active.textDim, 12.f, FontWeight::Regular);
+    const std::string blocked = module.inertReason();
+    const auto description = quick ? quick->hint : std::string_view(module.description());
+    gui.text(blocked.empty() ? description : std::string_view(blocked),
+             Rect{back.right + 12.f, header.top + 24.f, labelRight, header.top + 46.f},
+             blocked.empty() ? active.textDim : active.warning, 12.f, FontWeight::Regular);
 
     if (module.permissions().any()) {
-        const auto labels = module.permissions().describe();
-        gui.text("Access: " + strings::join(labels, " · "),
-                 Rect{back.right + 12.f, header.top + 44.f, header.right - 240.f, header.bottom},
+        auto labels = module.permissions().describe();
+        for (auto& label : labels) label = tr(label);
+        gui.text(std::string(tr("Access: ")) + strings::join(labels, " · "),
+                 Rect{back.right + 12.f, header.top + 44.f, labelRight, header.bottom},
                  active.warning.fade(0.85f), 10.5f, FontWeight::Medium);
     }
 
-    const Rect star{header.right - 210.f, header.top + 2.f, header.right - 182.f, header.top + 30.f};
+    const float starLeft = header.right - (simple ? 78.f : 210.f);
+    const Rect star{starLeft, header.top + 2.f, starLeft + 28.f, header.top + 30.f};
     if (gui.iconButton(UiId("settings_fav"), star, module.favourite() ? "★" : "☆",
                        module.favourite() ? active.liveAccent() : active.textDim)) {
         module.setFavourite(!module.favourite());
     }
 
     Keybind bind = module.keybind();
-    if (gui.keybindField(UiId("module_keybind"),
-                         Rect{header.right - 176.f, header.top + 2.f, header.right - 48.f,
-                              header.top + 30.f},
-                         bind)) {
+    const Rect keys{header.right - 176.f, header.top + 2.f, header.right - 48.f, header.top + 30.f};
+    if (!simple && gui.keybindField(UiId("module_keybind"), keys, bind)) {
         module.keybind() = bind;
     }
 
@@ -778,6 +849,46 @@ void ClickGui::drawSettings(const Rect& rect) {
 
     const Rect view{rect.left + 12.f, header.bottom + 8.f, rect.right - 12.f, rect.bottom - 8.f};
 
+    if (simple) {
+        std::array<Setting*, 4> controls{};
+        size_t count = 0;
+        if (quick) {
+            for (const auto id : quick->controls) {
+                if (id.empty()) continue;
+                if (auto* setting = module.settings.find(id); setting && setting->visible()) {
+                    controls[count++] = setting;
+                }
+            }
+        } else {
+            // Favourites and global search can also reach the rest of the catalogue.
+            for (Setting& setting : module.settings.list()) {
+                if (setting.type != SettingType::Toggle && setting.type != SettingType::Slider &&
+                    setting.type != SettingType::IntSlider) continue;
+                if (setting.advanced || !setting.visible()) continue;
+                controls[count++] = &setting;
+                if (count == controls.size()) break;
+            }
+        }
+        float height = 54.f;
+        for (size_t i = 0; i < count; ++i) height += settingHeight(*controls[i]);
+        const UiId id("quick_settings", static_cast<int>(strings::hash32(module.id())));
+        float y = view.top + gui.beginScroll(id, view, height);
+        gui.pushModal(view);
+        for (size_t i = 0; i < count; ++i) {
+            y += drawSetting({view.left, y, view.right - 8.f, view.bottom}, module,
+                             *controls[i], static_cast<int>(i));
+        }
+        if (gui.button(UiId("full_settings"),
+                       {view.left + 10.f, y + 8.f, view.left + 210.f, y + 40.f},
+                       "All settings")) {
+            setSimpleMode(false);
+            showAdvanced_ = true;
+        }
+        gui.popModal();
+        gui.endScroll();
+        return;
+    }
+
     float contentHeight = 8.f;
     for (const Setting& setting : module.settings.list()) {
         if (!setting.visible()) continue;
@@ -786,7 +897,9 @@ void ClickGui::drawSettings(const Rect& rect) {
     }
     contentHeight += 46.f;
 
-    const float offset = gui.beginScroll(UiId("settings_scroll"), view, contentHeight);
+    const int moduleId = static_cast<int>(strings::hash32(module.id()));
+    const float offset = gui.beginScroll(UiId("settings_scroll", moduleId), view, contentHeight);
+    gui.pushModal(view);
 
     float y = view.top + offset;
     int index = 0;
@@ -825,6 +938,7 @@ void ClickGui::drawSettings(const Rect& rect) {
         module.settings.resetAll();
     }
 
+    gui.popModal();
     gui.endScroll();
 }
 
@@ -835,24 +949,32 @@ void ClickGui::drawThemesPage(const Rect& rect) {
 
     const Rect header{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 46.f};
     gui.text("Themes", header, active.text, 17.f, FontWeight::Bold);
-    gui.text("Change the colours, the corners, the fonts and the animation.",
+    const bool simple = config().simpleMode;
+    gui.text(simple ? "Choose a look for all your profiles."
+                    : "Change the colours, the corners, the fonts and the animation.",
              Rect{header.left, header.bottom - 10.f, header.right, header.bottom + 8.f},
              active.textMuted, 12.f, FontWeight::Regular);
 
-    const Rect gallery{rect.left + 20.f, rect.top + 66.f, rect.right - 20.f, rect.top + 168.f};
+    const Rect gallery{rect.left + 20.f, rect.top + 66.f, rect.right - 12.f,
+                       simple ? rect.bottom - 12.f : rect.top + 168.f};
     const auto& all = manager.all();
 
-    const float cardWidth = 150.f;
-    float x = gallery.left;
+    const float minWidth = simple ? 202.f : 162.f;
+    const auto columns = static_cast<size_t>(std::max(1.f, gallery.width() / minWidth));
+    const float cardWidth = (gallery.width() + 4.f) / static_cast<float>(columns) - 12.f;
+    const float rows = static_cast<float>((all.size() + columns - 1) / columns);
+    const float scroll = gui.beginScroll(UiId("themes", simple), gallery, rows * 114.f - 12.f);
+    gui.pushModal(gallery);
 
     for (size_t i = 0; i < all.size(); ++i) {
         const Theme& entry = all[i];
-        const Rect card{x, gallery.top, x + cardWidth, gallery.bottom};
-        x += cardWidth + 12.f;
-        if (card.right > gallery.right) break;
+        const float x = gallery.left + static_cast<float>(i % columns) * (cardWidth + 12.f);
+        const float y = gallery.top + scroll + static_cast<float>(i / columns) * 114.f;
+        const Rect card{x, y, x + cardWidth, y + 102.f};
+        if (!gallery.intersects(card)) continue;
 
         const UiId id("theme_card", static_cast<int>(i));
-        const bool isCurrent = entry.name == active.name;
+        const bool isCurrent = entry.name == manager.current().name;
         const bool pressed = gui.hoverAndClick(id, card);
         const float hover = gui.animate(id, gui.hovered(id));
 
@@ -882,6 +1004,9 @@ void ClickGui::drawThemesPage(const Rect& rect) {
             config().save();
         }
     }
+    gui.popModal();
+    gui.endScroll();
+    if (simple) return;
 
     Theme draft = manager.current();
     const Rect editor{rect.left + 20.f, gallery.bottom + 18.f, rect.right - 20.f, rect.bottom - 60.f};
@@ -1537,12 +1662,20 @@ void ClickGui::drawFooter(const Rect& rect) {
                                 active.panelRadius, active.panelRadius);
     renderer.line({rect.left, rect.top}, {rect.right, rect.top}, active.border.fade(0.7f), 1.f);
 
-    const int activeCount = static_cast<int>(modules().enabled().size());
-
-    gui.text(std::format("Velyx {}  ·  {} module(s) on  ·  profile « {} »", version::kString,
-                         activeCount, profiles().current().name),
-             Rect{rect.left + 20.f, rect.top, rect.right - 200.f, rect.bottom}, active.textMuted,
-             12.f, FontWeight::Regular);
+    const Rect status{rect.left + 20.f, rect.top, rect.right - 112.f, rect.bottom};
+    if (modules().safeMode()) {
+        gui.text("Safe mode, after the client crashed twice", status, active.warning, 12.f);
+    } else if (config().simpleMode) {
+        gui.text(std::format("{}   ·   {}", tr("Profile"), profiles().current().name),
+                 status, active.textMuted, 12.f);
+    } else {
+        const auto count = std::ranges::count_if(modules().all(), [](const auto& module) {
+            return module->enabled() && !module->isInterfaceModule();
+        });
+        gui.text(std::format("Velyx {}   ·   {} {}   ·   {}", version::kString, count,
+                             tr("active modules"), profiles().current().name),
+                 status, active.textMuted, 12.f, FontWeight::Regular);
+    }
 
     gui.text(std::format("{} FPS", static_cast<int>(Velyx::get().fps())),
              Rect{rect.right - 180.f, rect.top, rect.right - 20.f, rect.bottom},

@@ -4,6 +4,7 @@ use crate::{
     files::{self, Source},
     model::{Account, Instance, Kind, Library},
     options::{self, Preset},
+    patcher::Patcher,
     platform,
     style::*,
 };
@@ -19,14 +20,16 @@ enum Page {
     Home,
     Accounts,
     Modules,
+    Patcher,
     Settings,
     Create,
     Detail,
 }
-const PAGES: [(Page, &str); 4] = [
+const PAGES: [(Page, &str); 5] = [
     (Page::Home, "Instances"),
     (Page::Accounts, "Comptes"),
     (Page::Modules, "Modules"),
+    (Page::Patcher, "Patcher"),
     (Page::Settings, "Paramètres"),
 ];
 
@@ -35,6 +38,11 @@ pub struct Launcher {
     library: Library,
     page: Page,
     mark: TextureHandle,
+    scene: TextureHandle,
+    patcher: Option<Patcher>,
+    memory: BTreeMap<u32, u64>,
+    profiles: Vec<String>,
+    tuning_cache: BTreeMap<String, Option<bool>>,
     task: Option<Receiver<Update>>,
     status: String,
     error: bool,
@@ -61,9 +69,14 @@ pub struct Launcher {
 
 impl Launcher {
     pub fn new(ctx: &Context, root: PathBuf, library: Library) -> Self {
-        configure(ctx);
+        configure(ctx, library.dark);
         let mut app = Self {
             root,
+            scene: panorama(ctx, library.dark),
+            patcher: None,
+            memory: BTreeMap::new(),
+            profiles: vec![],
+            tuning_cache: BTreeMap::new(),
             library,
             page: Page::Home,
             mark: texture(ctx),
@@ -165,6 +178,9 @@ impl Launcher {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_scan);
         self.last_scan = now;
+        if self.library.instances.is_empty() && self.active.is_empty() {
+            return;
+        }
         let processes = match platform::processes() {
             Ok(p) => p,
             Err(e) => {
@@ -172,11 +188,14 @@ impl Launcher {
                 return;
             }
         };
-        let mut active = BTreeMap::new();
-        for i in &self.library.instances {
-            if let Some(pid) = platform::pid(&self.root, i, &processes) {
-                active.insert(i.id.clone(), pid);
-            }
+        let active = platform::active(&self.root, &self.library.instances, &processes);
+        self.memory.clear();
+        if self.library.advanced && self.page == Page::Home {
+            self.memory.extend(
+                active
+                    .values()
+                    .filter_map(|&pid| platform::working_set(pid).map(|size| (pid, size))),
+            );
         }
         self.clock.advance(&self.active, elapsed);
         if self.task.is_none() {
@@ -206,9 +225,11 @@ impl Launcher {
     }
 
     fn protect_changes(&mut self) -> bool {
-        if self.editor.as_ref().is_some_and(Editor::dirty) {
+        if self.editor.as_ref().is_some_and(Editor::dirty)
+            || self.patcher.as_ref().is_some_and(Patcher::dirty)
+        {
             self.error = true;
-            self.status = "Enregistre tes modifications ou clique sur « Annuler les changements » avant de continuer.".into();
+            self.status = "Enregistre ou annule tes changements avant de continuer.".into();
             return true;
         }
         false
@@ -219,6 +240,8 @@ impl Launcher {
             return;
         }
         self.editor = None;
+        self.patcher = None;
+        self.tuning_cache.clear();
         self.page = page;
         self.confirm = None;
         self.status.clear();
@@ -233,7 +256,23 @@ impl Launcher {
         {
             self.account.clear();
         }
-        if matches!(page, Page::Create | Page::Detail) && self.sources.is_empty() {
+        if page == Page::Create && !self.library.advanced && self.name.is_empty() {
+            self.name = self.library.suggested_name(&self.account);
+        }
+        if page == Page::Patcher {
+            match Patcher::open(&self.root) {
+                Ok(editor) => self.patcher = Some(editor),
+                Err(e) => self.set_status(Err(e)),
+            }
+        }
+        if page == Page::Detail
+            && let Some(i) = &self.draft
+        {
+            self.profiles = editor::profiles(&self.root, i);
+        }
+        if (page == Page::Create || (page == Page::Detail && self.library.advanced))
+            && self.sources.is_empty()
+        {
             self.job(Job::Discover);
         }
         if page == Page::Modules {
@@ -260,8 +299,8 @@ impl Launcher {
         if self.active.contains_key(&i.id) {
             return;
         }
-        let names = editor::profiles(&self.root, i);
-        let name = if names.iter().any(|n| n == profile) {
+        self.profiles = editor::profiles(&self.root, i);
+        let name = if self.profiles.iter().any(|n| n == profile) {
             profile
         } else {
             "Global"
@@ -281,19 +320,84 @@ impl Launcher {
         for (index, (page, label)) in PAGES.iter().enumerate() {
             let active = self.page == *page
                 || *page == Page::Home && matches!(self.page, Page::Create | Page::Detail);
+            if !self.library.advanced && *page == Page::Patcher {
+                continue;
+            }
             if nav(ui, index, label, active).clicked() {
                 self.navigate(*page);
             }
         }
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(
-                dim(format!("Velyx    /    v{}", env!("CARGO_PKG_VERSION")))
-                    .small()
-                    .monospace(),
-            );
+            let mut advanced = self.library.advanced;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.;
+                for (value, label, hint) in [
+                    (false, "Simple", "Les réglages essentiels"),
+                    (
+                        true,
+                        "Avancé",
+                        "Tous les modules, Patcher et les outils Windows",
+                    ),
+                ] {
+                    let chosen = value == advanced;
+                    let c = colors(ui);
+                    let text = RichText::new(label).color(if chosen { c.accent } else { c.muted });
+                    if ui
+                        .add_sized(
+                            [81., 36.],
+                            Button::new(text)
+                                .selected(chosen)
+                                .stroke(Stroke::NONE)
+                                .corner_radius(10),
+                        )
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        advanced = value;
+                    }
+                }
+            });
+            if advanced != self.library.advanced
+                && !self.protect_changes()
+                && self.commit(
+                    |lib| {
+                        lib.advanced = advanced;
+                        Ok(())
+                    },
+                    "",
+                )
+            {
+                if matches!(self.page, Page::Patcher | Page::Modules) {
+                    self.navigate(Page::Modules);
+                } else if self.page == Page::Detail && advanced && self.sources.is_empty() {
+                    self.job(Job::Discover);
+                }
+            }
+            ui.label(dim(ui, "Mode d’interface").small());
             ui.separator();
             ui.horizontal(|ui| {
-                let color = if self.active.is_empty() { MUTED } else { MINT };
+                let mut dark = self.library.dark;
+                if toggle(ui, &mut dark, "Mode sombre").changed()
+                    && self.commit(
+                        |lib| {
+                            lib.dark = dark;
+                            Ok(())
+                        },
+                        "",
+                    )
+                {
+                    set_theme(ui.ctx(), dark);
+                    self.scene = panorama(ui.ctx(), dark);
+                }
+                ui.label("Mode sombre");
+            });
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                let color = if self.active.is_empty() {
+                    colors(ui).muted
+                } else {
+                    colors(ui).accent
+                };
                 status_dot(ui, color);
                 ui.label(match self.active.len() {
                     0 => "Jeu fermé".into(),
@@ -318,7 +422,26 @@ impl Launcher {
             plural(accounts),
             self.active.len()
         );
-        horizon(ui, "Mes instances", &subtitle);
+        let subtitle = if self.library.advanced {
+            subtitle
+        } else {
+            match (count, self.active.len()) {
+                (0, _) => "Crée ta première instance pour commencer.".into(),
+                (_, 0) => "Choisis une ou plusieurs instances.".into(),
+                (_, 1) => "Une partie en cours".into(),
+                (_, n) => format!("{n} parties en cours"),
+            }
+        };
+        horizon(
+            ui,
+            &self.scene,
+            if count == 0 {
+                "Bienvenue sur Velyx"
+            } else {
+                "Mes instances"
+            },
+            &subtitle,
+        );
         ui.add_space(10.);
         let has_archived = self.library.instances.iter().any(|i| i.archived);
         if !has_archived {
@@ -341,9 +464,11 @@ impl Launcher {
             ui.vertical_centered(|ui| {
                 ui.heading("Prépare ta première partie");
                 ui.label(dim(
+                    ui,
                     "Choisis une installation Bedrock, puis donne un nom à ton instance.",
                 ));
                 ui.label(dim(
+                    ui,
                     "Tu pourras associer un compte et ajuster les modules avant de jouer.",
                 ));
                 ui.add_space(14.);
@@ -354,6 +479,7 @@ impl Launcher {
             return;
         }
         ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 9.;
             if !self.archive {
                 let mut all =
                     !ready.is_empty() && ready.iter().all(|id| self.selected.contains(id));
@@ -375,16 +501,71 @@ impl Launcher {
                     .filter(|id| self.selected.contains(*id))
                     .cloned()
                     .collect();
-                if !targets.is_empty()
-                    && ui
-                        .button(format!("Lancer la sélection ({})", targets.len()))
+                let group = self.library.group_targets(&ready);
+                if !targets.is_empty() {
+                    if primary(ui, &format!("Lancer la sélection ({})", targets.len())).clicked() {
+                        self.job(Job::Launch(targets.clone()));
+                    }
+                    if targets.len() > 1 && targets != self.library.group {
+                        let label = if self.library.group.is_empty() {
+                            "Épingler"
+                        } else {
+                            "Remplacer"
+                        };
+                        if ui
+                            .button(label)
+                            .on_hover_text("Mémoriser cette sélection comme groupe de lancement")
+                            .clicked()
+                        {
+                            self.commit(
+                                |lib| {
+                                    lib.group = targets;
+                                    Ok(())
+                                },
+                                "Groupe épinglé. Tu pourras le relancer en un clic.",
+                            );
+                            self.selected.clear();
+                        }
+                    }
+                } else if !self.library.group.is_empty() {
+                    let names = instances
+                        .iter()
+                        .filter(|i| group.contains(&i.id))
+                        .map(|i| i.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if ui
+                        .add_enabled(
+                            !group.is_empty(),
+                            Button::new(format!("Lancer mon groupe ({})", group.len())),
+                        )
+                        .on_hover_text(names)
                         .clicked()
-                {
-                    self.job(Job::Launch(targets));
+                    {
+                        self.job(Job::Launch(group));
+                    }
+                    if ui
+                        .small_button("×")
+                        .on_hover_text("Détacher ce groupe")
+                        .clicked()
+                    {
+                        self.commit(
+                            |lib| {
+                                lib.group.clear();
+                                Ok(())
+                            },
+                            "Groupe détaché. Les instances sont conservées.",
+                        );
+                    }
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if primary(ui, "+   Nouvelle instance").clicked() {
+                let label = if ui.available_width() < 260. && has_archived {
+                    "+   Ajouter"
+                } else {
+                    "+   Nouvelle instance"
+                };
+                if ui.button(label).clicked() {
                     self.navigate(Page::Create);
                 }
                 if has_archived
@@ -406,7 +587,7 @@ impl Launcher {
                     .map(|a| a.label.clone())
                     .unwrap_or_else(|| "Sans compte".into());
                 ui.push_id(&i.id, |ui| {
-                    card().show(ui, |ui| {
+                    card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
                             let mut checked = self.selected.contains(&i.id);
@@ -437,7 +618,9 @@ impl Launcher {
                                             .truncate(),
                                     )
                                     .on_hover_text(&i.name);
-                                    let label = format!(
+                                    let label = if !self.library.advanced {
+                                        if alias == "Sans compte" {format!("Bedrock {}",i.game_version)}else{format!("{alias}   ·   Bedrock {}",i.game_version)}
+                                    } else {format!(
                                         "{}   ·   {}   ·   {}",
                                         alias,
                                         if i.inject_velyx {
@@ -446,8 +629,8 @@ impl Launcher {
                                             "Vanilla"
                                         },
                                         i.game_version
-                                    );
-                                    ui.add(Label::new(dim(&label).size(13.)).truncate())
+                                    )};
+                                    ui.add(Label::new(dim(ui, &label).size(13.)).truncate())
                                         .on_hover_text(label);
                                 },
                             );
@@ -465,12 +648,11 @@ impl Launcher {
                                     return;
                                 }
                                 if let Some(pid) = running {
-                                    ui.label(
-                                        RichText::new(format!("●   PID {pid}"))
-                                            .color(MINT)
-                                            .monospace(),
-                                    );
-                                } else if primary(ui, "▶   Jouer").clicked() {
+                                    let text = if !self.library.advanced { "●   En jeu".into() } else if let Some(size) = self.memory.get(&pid) {
+                                        format!("●   {} Mio",size/1_048_576)
+                                    } else {format!("●   PID {pid}")};
+                                    ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(format!("PID {pid} · Mémoire résidente, pages partagées incluses"));
+                                } else if primary(ui, "  ▶    Jouer  ").clicked() {
                                     self.job(Job::Launch(vec![i.id.clone()]));
                                 }
                                 if ui.button("Gérer").clicked() {
@@ -483,7 +665,7 @@ impl Launcher {
                                     self.draft = Some(i.clone());
                                     self.navigate(Page::Detail);
                                 }
-                                ui.label(dim(i.kind.label()).monospace().small());
+                                if self.library.advanced {ui.label(dim(ui, i.kind.label()).monospace().small());}
                             });
                         });
                     });
@@ -501,6 +683,9 @@ impl Launcher {
         });
         if !self.sources.is_empty() {
             let label = |s: &Source| {
+                if !self.library.advanced && self.sources.len() == 1 {
+                    return format!("Minecraft Bedrock   ·   {}", s.version);
+                }
                 format!(
                     "{}  ·  {}  ·  {}",
                     s.version,
@@ -523,32 +708,41 @@ impl Launcher {
                     }
                 });
         }
-        ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.manual)
-                    .desired_width((ui.available_width() - 190.).max(96.))
-                    .hint_text(r"C:\XboxGames\Minecraft for Windows\Content"),
-            );
-            if ui.button("Utiliser ce dossier").clicked() {
-                let path = PathBuf::from(self.manual.trim().trim_matches('"'));
-                let result = (|| {
-                    ensure!(path.is_absolute(), "Saisis le chemin complet du dossier.");
-                    let source = files::inspect(&path)?;
-                    self.source = self.sources.len();
-                    self.sources.push(source);
-                    self.manual.clear();
-                    Ok("Version locale détectée.".into())
-                })();
-                self.set_status(result);
-            }
-        });
+        let advanced = self.library.advanced;
+        let empty = self.sources.is_empty();
+        let mut manual = |ui: &mut Ui| {
+            ui.horizontal(|ui| {
+                ui.add(
+                    TextEdit::singleline(&mut self.manual)
+                        .desired_width((ui.available_width() - 190.).max(96.))
+                        .hint_text(r"C:\XboxGames\Minecraft for Windows\Content"),
+                );
+                if ui.button("Utiliser ce dossier").clicked() {
+                    let path = PathBuf::from(self.manual.trim().trim_matches('"'));
+                    let result = (|| {
+                        ensure!(path.is_absolute(), "Saisis le chemin complet du dossier.");
+                        let source = files::inspect(&path)?;
+                        self.source = self.sources.len();
+                        self.sources.push(source);
+                        self.manual.clear();
+                        Ok("Version locale détectée.".into())
+                    })();
+                    self.set_status(result);
+                }
+            });
+        };
+        if advanced || empty {
+            manual(ui);
+        } else {
+            ui.collapsing("Choisir un autre dossier", manual);
+        }
         if let Some(s) = self.sources.get(self.source) {
             match s.kind {
                 Kind::Gdk => {
-                    ui.label(dim("GDK utilise le lancement direct. Les comptes Xbox et les mondes peuvent être partagés sous le même utilisateur Windows."));
+                    ui.label(dim(ui, "GDK utilise le lancement direct. Les comptes Xbox et les mondes peuvent être partagés sous le même utilisateur Windows."));
                 }
                 Kind::Uwp => {
-                    ui.label(dim("Ce paquet UWP reçoit une identité Windows dédiée. Active le mode développeur pour l’enregistrer."));
+                    ui.label(dim(ui, "Ce paquet UWP reçoit une identité Windows dédiée. Active le mode développeur pour l’enregistrer."));
                 }
             }
         }
@@ -581,7 +775,7 @@ impl Launcher {
         }
         ui.heading("Nouvelle instance");
         ScrollArea::vertical().show(ui, |ui| {
-            card().show(ui, |ui| {
+            card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label("Nom de l’instance");
                 ui.add(
@@ -589,10 +783,18 @@ impl Launcher {
                         .char_limit(64)
                         .hint_text("Par exemple, Survie entre amis"),
                 );
-                ui.label("Compte associé");
-                self.account_combo(ui, "");
+                if self
+                    .library
+                    .accounts
+                    .iter()
+                    .any(|a| a.instance_id.is_empty())
+                {
+                    ui.label("Compte associé");
+                    self.account_combo(ui, "");
+                }
                 ui.label(dim(
-                    "Crée tes libellés dans Comptes. La connexion Microsoft se fait dans le jeu.",
+                    ui,
+                    "Connecte-toi à Xbox dans le jeu. Tu pourras associer un nom dans Comptes.",
                 ));
                 ui.separator();
                 self.choose_source(ui);
@@ -621,17 +823,20 @@ impl Launcher {
         }
         let busy = self.active.contains_key(&item.id);
         if busy {
-            ui.colored_label(AMBER, "Ferme cette instance pour modifier ses réglages.");
+            ui.colored_label(
+                colors(ui).warn,
+                "Ferme cette instance pour modifier ses réglages.",
+            );
         }
         ui.add_enabled_ui(!busy, |ui| {
             ScrollArea::vertical().id_salt("detail").show(ui, |ui| {
-                card().show(ui, |ui| {
+                card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         block(ui, &item.id);
                         ui.vertical(|ui| {
                             ui.heading(&item.name);
-                            ui.label(dim(format!("{}   ·   {}   ·   {} min enregistrées", item.kind.label(), item.game_version, item.total_play_seconds / 60)));
+                            ui.label(dim(ui, format!("{}   ·   {}   ·   {} min enregistrées", item.kind.label(), item.game_version, item.total_play_seconds / 60)));
                         });
                     });
                     ui.separator();
@@ -643,12 +848,13 @@ impl Launcher {
                     });
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut item.inject_velyx, "Charger Velyx en jeu");
-                        ui.label("Profil au lancement");
-                        let names = editor::profiles(&self.root, &item);
-                        profile_combo(ui, &mut item.profile, names);
+                        if self.library.advanced {
+                            ui.label("Profil au lancement");
+                            profile_combo(ui, &mut item.profile, &self.profiles);
+                        }
                     });
                     if item.kind == Kind::Gdk {
-                        ui.label(dim("Les données Xbox et Bedrock peuvent être communes aux instances GDK. Utilise Comptes pour ouvrir une session Windows distincte."));
+                        ui.label(dim(ui, "Les données Xbox et Bedrock peuvent être communes aux instances GDK. Utilise Comptes pour ouvrir une session Windows distincte."));
                     }
                     ui.horizontal(|ui| {
                         let save = primary(ui, "Enregistrer").clicked();
@@ -677,10 +883,14 @@ impl Launcher {
                         }
                     });
                 });
-                card().show(ui, |ui| {
+                if !self.library.advanced {
+                    ui.label(dim(ui, "Le mode Avancé donne accès aux versions, aux graphismes et à l’archivage."));
+                    return;
+                }
+                card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.heading("Graphismes");
-                    ui.label(dim(if item.kind == Kind::Gdk { "Les préréglages GDK s’appliquent aux données partagées de cet utilisateur Windows." } else { "La première modification conserve une copie du fichier options.txt de cette instance." }));
+                    ui.label(dim(ui, if item.kind == Kind::Gdk { "Les préréglages GDK s’appliquent aux données partagées de cet utilisateur Windows." } else { "La première modification conserve une copie du fichier options.txt de cette instance." }));
                     ui.horizontal_wrapped(|ui| {
                         for (name, preset) in [("Performance", Preset::Fast), ("Équilibré", Preset::Balanced), ("Restaurer l’original", Preset::Restore)] {
                             if ui.button(name).clicked() {
@@ -688,10 +898,13 @@ impl Launcher {
                             }
                         }
                     });
+                    if ui.button("Réduire les mouvements de caméra selon Patcher").on_hover_text("Désactive le balancement ou les secousses si le réglage correspondant est actif dans Patcher et présent dans options.txt.").clicked(){
+                        self.set_status(options::from_patcher(&self.root, &item).map(|_| "Options de caméra enregistrées.".into()));
+                    }
                     let key = if item.kind == Kind::Uwp { format!("{}!{}", item.package_family_name, item.application_id) } else { item.dir(&self.root).join(files::GAME).to_string_lossy().to_string() };
                     self.tuning(ui, &key, "Utiliser le GPU haute performance");
                 });
-                card().show(ui, |ui| {
+                card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     self.choose_source(ui);
                     let source = self.sources.get(self.source).cloned();
@@ -701,7 +914,7 @@ impl Launcher {
                     if self.confirm.as_deref() == Some("replace")
                         && let Some(source) = source
                     {
-                        ui.colored_label(AMBER, "Les fichiers du jeu seront remplacés. Sauvegarde tes mondes avant un changement de version.");
+                        ui.colored_label(colors(ui).warn, "Les fichiers du jeu seront remplacés. Sauvegarde tes mondes avant un changement de version.");
                         if ui.button("Confirmer le remplacement").clicked() {
                             self.job(Job::Install {
                                 source,
@@ -713,9 +926,9 @@ impl Launcher {
                         }
                     }
                 });
-                ui.label(dim(item.dir(&self.root).display().to_string()).small());
+                ui.label(dim(ui, item.dir(&self.root).display().to_string()).small());
                 let profile_path = item.client(&self.root);
-                ui.label(dim(format!("Profils et journaux  ·  {}", profile_path.display())).small());
+                ui.label(dim(ui, format!("Profils et journaux  ·  {}", profile_path.display())).small());
                 if profile_path.is_dir() && ui.button("Ouvrir les fichiers du client").clicked() {
                     self.set_status(std::process::Command::new("explorer.exe").arg(profile_path).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
                 }
@@ -738,20 +951,20 @@ impl Launcher {
 
     fn accounts(&mut self, ui: &mut Ui) {
         ui.heading("Comptes");
-        ui.label(dim("Associe un libellé à chaque instance. Connecte-toi dans Minecraft avec le compte Xbox correspondant."));
+        ui.label(dim(ui, "Donne un nom à tes comptes pour t’y retrouver. La connexion Xbox se fait dans Minecraft."));
         ScrollArea::vertical().id_salt("accounts").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let resp = ui.add(TextEdit::singleline(&mut self.alias).char_limit(48).hint_text("Nom du compte"));
                 if primary(ui, "+   Ajouter").clicked() || (resp.lost_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
                     let name = self.alias.clone();
-                    if self.commit(|lib| lib.add_account(&name).map(|_| ()), "Compte ajouté. Choisis Modifier pour lui associer une instance.") {
+                    if self.commit(|lib| lib.add_account(&name).map(|_| ()), "Compte ajouté. Crée une instance ou choisis Modifier pour en associer une.") {
                         self.alias.clear();
                     }
                 }
             });
             for a in self.library.accounts.clone() {
                 ui.push_id(&a.id, |ui| {
-                    card().show(ui, |ui| {
+                    card(ui).show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         let label = |lib: &Library, id: &str| lib.instances.iter().find(|i| i.id == id).map(|i| i.name.clone()).unwrap_or("Aucune instance".into());
                         let mut edit = self.edit_account.clone().filter(|v| v.id == a.id);
@@ -831,14 +1044,20 @@ impl Launcher {
                                 let info = format!("{}   ·   {} min enregistrées", label(&self.library, &a.instance_id), a.total_play_seconds / 60);
                                 ui.allocate_ui_with_layout(vec2(ui.available_width() - 230., 48.), Layout::top_down(Align::Min), |ui| {
                                     ui.add(Label::new(RichText::new(&title).strong()).truncate()).on_hover_text(title);
-                                    ui.add(Label::new(dim(&info)).truncate()).on_hover_text(info);
+                                    ui.add(Label::new(dim(ui, &info)).truncate()).on_hover_text(info);
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui.button("Modifier").clicked() {
                                         self.edit_account = Some(a.clone());
                                         self.confirm = None;
                                     }
-                                    if !a.instance_id.is_empty() && !self.active.contains_key(&a.instance_id) && ui.button("Jouer").clicked() {
+                                    if a.instance_id.is_empty() {
+                                        if ui.button("+   Instance").clicked() {
+                                            self.account.clone_from(&a.id);
+                                            self.name = self.library.suggested_name(&a.id);
+                                            self.navigate(Page::Create);
+                                        }
+                                    } else if !self.active.contains_key(&a.instance_id) && primary(ui, "▶   Jouer").clicked() {
                                         self.job(Job::Launch(vec![a.instance_id.clone()]));
                                     }
                                 });
@@ -848,16 +1067,19 @@ impl Launcher {
                 });
             }
             ui.add_space(8.);
-            card().show(ui, |ui| {
+            card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.heading("Séparer les sessions Xbox");
-                ui.label(dim("Avec GDK, deux jeux peuvent partager les données du même utilisateur Windows. Pour un autre compte, ouvre Velyx sous un autre utilisateur Windows existant. Celui-ci doit pouvoir lire Velyx.exe et posséder l’accès au jeu."));
-                ui.label(dim("Windows demande son mot de passe dans une fenêtre système. Velyx ne le reçoit jamais."));
+                ui.heading("Deux comptes Xbox en même temps");
+                ui.label(dim(ui, "Les copies Xbox peuvent partager le même compte et les mêmes mondes. Vérifie le gamertag dans chaque fenêtre. N’ouvre jamais le même monde deux fois."));
+                ui.collapsing("Séparer les sessions Xbox", |ui| {
+                ui.label(dim(ui, "Ouvre Velyx avec un autre utilisateur Windows existant. Il doit avoir accès à Velyx et au jeu."));
+                ui.label(dim(ui, "Windows demande son mot de passe dans une fenêtre système. Velyx ne le reçoit jamais."));
                 ui.horizontal(|ui| {
                     ui.add(TextEdit::singleline(&mut self.user).hint_text(r"PC\utilisateur"));
                     if ui.button("Ouvrir une autre session").clicked() {
                         self.set_status(platform::other_user(&self.user).map(|_| "Suis les indications de Windows dans la nouvelle fenêtre.".into()));
                     }
+                });
                 });
             });
         });
@@ -896,13 +1118,17 @@ impl Launcher {
                         ui.selectable_value(&mut selected, row.id.clone(), &row.name);
                     }
                 });
-            profile_combo(ui, &mut profile, editor::profiles(&self.root, &i));
+            if self.library.advanced {
+                profile_combo(ui, &mut profile, &self.profiles);
+            }
             if let Some(editor) = self.editor.as_mut().filter(|e| e.dirty()) {
                 if ui.button("Annuler les changements").clicked() {
                     editor.discard();
                     self.status.clear();
                 }
-            } else if ui.button("Recharger").clicked() {
+            } else if (self.library.advanced || self.editor.is_none())
+                && ui.button("Recharger").clicked()
+            {
                 self.open_editor(&i, &profile);
             }
         });
@@ -929,9 +1155,17 @@ impl Launcher {
         }
         if !i.inject_velyx {
             ui.colored_label(
-                AMBER,
+                colors(ui).warn,
                 "Le chargement du client est désactivé dans les réglages de cette instance.",
             );
+        }
+        if !self.library.advanced {
+            if let Some(editor) = &mut self.editor
+                && let Some(result) = editor.simple(ui, &self.root, &i)
+            {
+                self.set_status(result);
+            }
+            return;
         }
         let key = i
             .game_version
@@ -955,21 +1189,28 @@ impl Launcher {
                 .join("config/signatures.json")
                 .is_file()
         {
-            ui.label(dim(format!(
+            ui.label(dim(ui, format!(
                 "Pack {key} absent. Les modules qui lisent le jeu auront des fonctions limitées."
             )));
         }
         if let Some(editor) = &mut self.editor
             && let Some(result) = editor.show(ui, &self.root, &i)
         {
+            if !self.profiles.contains(&editor.profile) {
+                self.profiles.push(editor.profile.clone());
+            }
             self.set_status(result);
         }
     }
 
     fn tuning(&mut self, ui: &mut Ui, key: &str, label: &str) {
-        if let Ok(mut state) = crate::tuning::tuning(key, None)
+        if let Some(mut state) = *self
+            .tuning_cache
+            .entry(key.to_owned())
+            .or_insert_with(|| crate::tuning::tuning(key, None).ok())
             && ui.checkbox(&mut state, label).changed()
         {
+            self.tuning_cache.remove(key);
             self.set_status(
                 crate::tuning::tuning(key, Some(state)).map(|_| "Réglage Windows modifié.".into()),
             );
@@ -979,7 +1220,8 @@ impl Launcher {
     fn settings(&mut self, ui: &mut Ui) {
         ui.heading("Paramètres");
         ScrollArea::vertical().id_salt("settings-main").show(ui, |ui| {
-            card().show(ui, |ui| {
+            if self.library.advanced {
+                card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.heading("Lancement");
                 let mut timeout = self.library.launch_timeout;
@@ -1002,7 +1244,7 @@ impl Launcher {
                         "Mode de copie enregistré.",
                     );
                 }
-                ui.label(dim("Sinon, Velyx utilise des liens physiques pour les ressources compatibles et copie les fichiers de configuration et les exécutables."));
+                ui.label(dim(ui, "Sinon, Velyx utilise des liens physiques pour les ressources compatibles et copie les fichiers de configuration et les exécutables."));
                 let mut power = self.library.high_power;
                 if ui.checkbox(&mut power, "Mode haute performance pendant le jeu").changed() {
                     self.commit(
@@ -1014,8 +1256,9 @@ impl Launcher {
                     );
                 }
                 self.tuning(ui, "", "Enregistrement Xbox Game Bar en arrière-plan");
-            });
-            card().show(ui, |ui| {
+                });
+            }
+            card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.heading("Client en jeu");
                 ui.horizontal(|ui| {
@@ -1032,11 +1275,15 @@ impl Launcher {
                         }
                     }
                 });
-                ui.label(dim("Inser ouvre le menu. Ctrl + K lance la recherche et F6 ouvre l’éditeur du HUD. Ces raccourcis sont modifiables dans le jeu."));
+                ui.label(dim(ui, "Inser ouvre le menu. Ctrl + K lance la recherche et F6 ouvre l’éditeur du HUD. Ces raccourcis sont modifiables dans le jeu."));
                 ui.separator();
+                if !self.library.advanced {
+                    ui.label(dim(ui, "Le mode Avancé donne accès aux options Windows et aux fichiers du client."));
+                    return;
+                }
                 ui.label("Dossier Velyx");
                 ui.label(RichText::new(self.root.display().to_string()).monospace().small());
-                ui.label(dim("Les signatures de version se placent dans assets/signatures. Le dossier des profils et journaux est indiqué dans Gérer pour chaque instance."));
+                ui.label(dim(ui, "Les signatures de version se placent dans assets/signatures. Le dossier des profils et journaux est indiqué dans Gérer pour chaque instance."));
                 if ui.button("Ouvrir le dossier").clicked() {
                     self.set_status(std::process::Command::new("explorer.exe").arg(&self.root).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
                 }
@@ -1048,20 +1295,25 @@ impl Launcher {
 impl eframe::App for Launcher {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.receive();
-        if self.last_scan.elapsed() >= Duration::from_secs(1) {
+        let interval = if self.active.is_empty() && self.task.is_none() {
+            3000
+        } else {
+            1000
+        };
+        if self.last_scan.elapsed() >= Duration::from_millis(interval) {
             self.scan();
         }
         let busy = self.task.is_some();
         if ctx.input(|i| i.viewport().close_requested()) && (busy || self.protect_changes()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
-        ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { 1000 }));
+        ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { interval }));
         SidePanel::left("sidebar")
             .exact_width(197.)
             .resizable(false)
             .frame(
                 Frame::new()
-                    .fill(PANEL)
+                    .fill(palette(self.library.dark).panel)
                     .inner_margin(Margin::symmetric(16, 25)),
             )
             .show(ctx, |ui| {
@@ -1074,7 +1326,7 @@ impl eframe::App for Launcher {
             TopBottomPanel::bottom("status")
                 .frame(
                     Frame::new()
-                        .fill(PANEL)
+                        .fill(palette(self.library.dark).panel)
                         .inner_margin(Margin::symmetric(19, 12)),
                 )
                 .show(ctx, |ui| {
@@ -1085,13 +1337,14 @@ impl eframe::App for Launcher {
                             self.status.clear();
                         }
                         ScrollArea::vertical().max_height(90.).show(ui, |ui| {
+                            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
                             ui.colored_label(
                                 if self.error {
-                                    AMBER
+                                    colors(ui).warn
                                 } else if busy {
-                                    TEXT
+                                    colors(ui).text
                                 } else {
-                                    MINT
+                                    colors(ui).accent
                                 },
                                 &self.status,
                             );
@@ -1100,7 +1353,7 @@ impl eframe::App for Launcher {
                 });
         }
         CentralPanel::default()
-            .frame(Frame::new().fill(BG).inner_margin(26))
+            .frame(Frame::new().fill(palette(self.library.dark).bg).inner_margin(26))
             .show(ctx, |ui| {
                 if busy {
                     ui.disable();
@@ -1110,6 +1363,15 @@ impl eframe::App for Launcher {
                     Page::Accounts => self.accounts(ui),
                     Page::Modules => self.modules(ui),
                     Page::Settings => self.settings(ui),
+                    Page::Patcher => {
+                        if let Some(editor) = &mut self.patcher {
+                            if let Some(result) = editor.show(ui) { self.set_status(result); }
+                        } else {
+                            ui.heading("Patcher");
+                            ui.label("Impossible de lire la configuration. Vérifie le fichier avant de continuer.");
+                            if ui.button("Réessayer").clicked(){self.navigate(Page::Patcher);}
+                        }
+                    }
                     Page::Create => self.create(ui),
                     Page::Detail => self.detail(ui),
                 }
@@ -1164,7 +1426,7 @@ fn find_mut<'a>(lib: &'a mut Library, id: &str) -> Result<&'a mut Instance> {
         .find(|i| i.id == id)
         .context("Instance inconnue")
 }
-fn profile_combo(ui: &mut Ui, profile: &mut String, names: Vec<String>) {
+fn profile_combo(ui: &mut Ui, profile: &mut String, names: &[String]) {
     ComboBox::from_id_salt("profile")
         .width(124.)
         .wrap_mode(TextWrapMode::Truncate)
