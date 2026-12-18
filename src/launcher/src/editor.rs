@@ -323,6 +323,24 @@ fn patch_module(doc: &mut Value, id: &str, enabled: bool, settings: Value) -> Re
     Ok(())
 }
 
+fn java_motion(doc: &mut Value) -> Result<String> {
+    let mut next = doc.clone();
+    patch_module(
+        &mut next,
+        "crosshair",
+        true,
+        json!({"javaAttackIndicator": true, "attackSwing": true}),
+    )?;
+    patch_module(
+        &mut next,
+        "java_dynamic_fov",
+        true,
+        json!({"javaTiming": true}),
+    )?;
+    *doc = next;
+    Ok("Viseur et sprint Java prêts. Enregistre le profil pour les appliquer.".into())
+}
+
 impl Setup {
     fn apply(self, doc: &mut Value) -> Result<()> {
         let mut next = doc.clone();
@@ -360,6 +378,20 @@ impl Setup {
 }
 
 impl Editor {
+    fn java_controls(&mut self, ui: &mut Ui, root: &Path) -> Option<Result<String>> {
+        let mut result = None;
+        ui.label(dim(ui, "Main, objet tenu et marche en vue subjective. Active le pack dans les ressources globales du jeu.").small());
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Importer le pack").clicked() {
+                result = Some(crate::java::export(root));
+            }
+            if ui.button("Activer le viseur et le sprint").on_hover_text("Repère visuel après un clic et champ de vision dynamique si ta version est compatible.").clicked() {
+                result = Some(java_motion(&mut self.document));
+            }
+        });
+        result
+    }
+
     pub fn simple(&mut self, ui: &mut Ui, root: &Path, i: &Instance) -> Option<Result<String>> {
         let mut result = None;
         ui.horizontal(|ui| {
@@ -429,6 +461,11 @@ impl Editor {
                         }
                     });
                 }
+            });
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Animations Java");
+                if let Some(action) = self.java_controls(ui, root) { result = Some(action); }
             });
             ui.label(dim(ui, "Pour régler chaque détail ou créer d’autres profils, passe en mode Avancé.").small());
         });
@@ -611,6 +648,13 @@ impl Editor {
                         }
                     }
                 });
+                ui.separator();
+                ui.strong("Animations Java");
+                if let Some(action) = self.java_controls(ui, root) {
+                    result = Some(action);
+                    ui.close_menu();
+                }
+                ui.separator();
                 if ui.button("Importer Fullbright depuis Patcher").clicked() {
                     result = Some((|| {
                         let source = crate::patcher::Patcher::open(root)?;
@@ -815,6 +859,27 @@ mod tests {
     use super::*;
     use crate::model::Kind;
     #[test]
+    fn java_preset_preserves_custom_duration_and_is_atomic() {
+        let mut doc = json!({"modules":{"crosshair":{"settings":{"attackDuration":0.4}}}});
+        java_motion(&mut doc).unwrap();
+        assert_eq!(
+            doc["modules"]["crosshair"]["settings"]["attackDuration"],
+            0.4
+        );
+        for id in ["crosshair", "java_dynamic_fov"] {
+            let schema = CATALOG.iter().find(|row| row.id == id).unwrap();
+            assert_eq!(doc["modules"][id]["enabled"], true);
+            for key in doc["modules"][id]["settings"].as_object().unwrap().keys() {
+                assert!(schema.settings.iter().any(|s| &s.id == key), "{id}.{key}");
+            }
+        }
+        let mut blocked = json!({"modules":{"java_dynamic_fov":{"keybind":{"mode":1}}}});
+        let original = blocked.clone();
+        assert!(java_motion(&mut blocked).is_err());
+        assert_eq!(blocked, original);
+    }
+
+    #[test]
     fn quick_setups_are_reversible_partial_and_match_the_client_schema() {
         for setup in SETUPS {
             let mut profile = json!({"modules":{"frame_limiter":{"settings":{"showTarget":true}}, "clock":{"enabled":true}}});
@@ -851,7 +916,7 @@ mod tests {
     }
     #[test]
     fn catalog_has_every_starter_and_unique_settings() {
-        assert_eq!(CATALOG.len(), 60);
+        assert_eq!(CATALOG.len(), 61);
         for starter in STARTERS.as_object().unwrap().values() {
             for name in starter["modules"].as_object().unwrap().keys() {
                 assert!(CATALOG.iter().any(|m| m.id == *name), "{name}");

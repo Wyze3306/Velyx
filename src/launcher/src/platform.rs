@@ -188,7 +188,38 @@ mod win {
         (ok != 0).then_some(counters.WorkingSetSize as u64)
     }
 
-    pub fn processes() -> Result<Vec<Process>> {
+    /// Keep a secondary logon profile loaded while its game is still running.
+    /// This handle grants no control over the game.
+    pub struct GameLifetime(Handle);
+
+    impl GameLifetime {
+        pub fn open(pid: u32) -> Result<Self> {
+            use windows_sys::Win32::System::Threading::PROCESS_SYNCHRONIZE;
+            let raw = unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                    0,
+                    pid,
+                )
+            };
+            ensure!(!raw.is_null(), "La fenêtre Minecraft s’est fermée.");
+            let handle = Handle(raw);
+            ensure!(
+                crate::identity::process(handle.0)? == crate::identity::current()?,
+                "Le jeu a changé d’utilisateur Windows."
+            );
+            Ok(Self(handle))
+        }
+
+        pub fn wait(self) {
+            use windows_sys::Win32::System::Threading::{INFINITE, WaitForSingleObject};
+            unsafe {
+                WaitForSingleObject(self.0.0, INFINITE);
+            }
+        }
+    }
+
+    fn game_ids() -> Result<Vec<u32>> {
         let handle = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
         ensure!(
             handle != INVALID_HANDLE_VALUE,
@@ -198,37 +229,65 @@ mod win {
         let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
         entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
         let mut list = Vec::new();
-        let mut path = Vec::new();
         let mut more = unsafe { Process32FirstW(snapshot.0, &mut entry) };
         ensure!(more != 0, "Liste de processus Windows indisponible");
         while more != 0 {
             if game_executable(&entry.szExeFile) {
-                let pid = entry.th32ProcessID;
-                let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-                if !raw.is_null() {
-                    let handle = Handle(raw);
-                    path.resize(32768, 0u16);
-                    let mut len = path.len() as u32;
-                    if unsafe {
-                        QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut len)
-                    } != 0
-                    {
-                        let path = PathBuf::from(OsString::from_wide(&path[..len as usize]));
-                        let mut family = [0u16; 256];
-                        let mut size = family.len() as u32;
-                        let family = if unsafe {
-                            GetPackageFamilyName(handle.0, &mut size, family.as_mut_ptr())
-                        } == 0
-                        {
-                            String::from_utf16_lossy(&family[..size.saturating_sub(1) as usize])
-                        } else {
-                            String::new()
-                        };
-                        list.push(Process { pid, path, family });
-                    }
-                }
+                list.push(entry.th32ProcessID);
             }
             more = unsafe { Process32NextW(snapshot.0, &mut entry) };
+        }
+        Ok(list)
+    }
+
+    // Only check the continued presence of the PIDs confirmed by each launcher.
+    // Processes belonging to another user need no open handle or elevated access.
+    pub fn simultaneous(expected: &[u32]) -> Result<()> {
+        let running = game_ids()?;
+        ensure!(
+            expected
+                .iter()
+                .enumerate()
+                .all(|(index, id)| running.contains(id) && !expected[..index].contains(id)),
+            "Toutes les fenêtres ne sont pas restées ouvertes. Vérifie la licence et Gaming Services dans chaque session Windows."
+        );
+        Ok(())
+    }
+
+    pub fn processes() -> Result<Vec<Process>> {
+        let ids = game_ids()?;
+        let mut list = Vec::new();
+        if ids.is_empty() {
+            return Ok(list);
+        }
+        let mut path = Vec::new();
+        let owner = crate::identity::current()?;
+        for pid in ids {
+            let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+            if !raw.is_null() {
+                let handle = Handle(raw);
+                path.resize(32768, 0u16);
+                let mut len = path.len() as u32;
+                if unsafe { QueryFullProcessImageNameW(handle.0, 0, path.as_mut_ptr(), &mut len) }
+                    != 0
+                    && crate::identity::process(handle.0)
+                        .as_ref()
+                        .is_ok_and(|sid| sid == &owner)
+                {
+                    let path = PathBuf::from(OsString::from_wide(&path[..len as usize]));
+                    let mut family = [0u16; 256];
+                    let mut size = family.len() as u32;
+                    let family = if unsafe {
+                        GetPackageFamilyName(handle.0, &mut size, family.as_mut_ptr())
+                    } == 0
+                    {
+                        String::from_utf16_lossy(&family[..size.saturating_sub(1) as usize])
+                    } else {
+                        String::new()
+                    };
+                    list.push(Process { pid, path, family });
+                }
+            }
         }
         Ok(list)
     }
@@ -340,20 +399,20 @@ mod win {
         Ok(())
     }
 
-    pub fn other_user(user: &str) -> Result<()> {
+    pub fn other_user(user: &str, args: &str) -> Result<std::process::Child> {
         let user = user.trim();
         ensure!(
             !user.is_empty() && !user.contains(['"', '/', '\r', '\n']),
             "Nom Windows incorrect"
         );
         let program = env::current_exe()?;
-        Command::new(system32()?.join("runas.exe"))
+        Ok(Command::new(system32()?.join("runas.exe"))
+            .current_dir(system32()?)
             .creation_flags(CREATE_NEW_CONSOLE)
             .arg("/profile")
             .arg(format!("/user:{user}"))
-            .arg(format!(r#""{}""#, program.display()))
-            .spawn()?;
-        Ok(())
+            .arg(format!(r#""{}"{args}"#, program.display()))
+            .spawn()?)
     }
 
     pub fn wide(s: &OsStr) -> Vec<u16> {
@@ -483,7 +542,7 @@ mod standalone {
         local_sources(root)
     }
     #[cfg(not(windows))]
-    pub fn other_user(_: &str) -> Result<()> {
+    pub fn other_user(_: &str, _: &str) -> Result<std::process::Child> {
         bail!("Windows requis")
     }
     #[cfg(not(windows))]

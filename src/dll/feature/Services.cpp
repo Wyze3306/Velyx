@@ -88,51 +88,10 @@ void FrameStats::bind() {
 }
 
 void FrameStats::onFrame(FrameEvent& event) {
-    if (event.deltaSeconds <= 0.f) return;
-
-    const float frameMs = event.deltaSeconds * 1000.f;
-
-    history_.push_back(frameMs);
-    if (history_.size() > kHistory) history_.pop_front();
-
-    if (frameMs > 100.f) ++freezes_;
-    worstFrameMs_ = std::max(worstFrameMs_, frameMs);
-
-    sinceRecompute_ += event.deltaSeconds;
-    if (sinceRecompute_ >= 0.25f) {
-        sinceRecompute_ = 0.f;
-        recompute();
-    }
+    velyx_hud_frame(&frames_, event.deltaSeconds);
 }
 
-void FrameStats::recompute() {
-    if (history_.empty()) return;
-
-    std::vector<float> sorted(history_.begin(), history_.end());
-    std::ranges::sort(sorted);
-
-    double total = 0.0;
-    for (const float value : sorted) total += value;
-    average_ = static_cast<float>(1000.0 / (total / static_cast<double>(sorted.size())));
-
-    const auto worstCount = std::max<size_t>(1, sorted.size() / 100);
-    const auto worstTenth = std::max<size_t>(1, sorted.size() / 1000);
-
-    const auto averageOfWorst = [&](size_t count) {
-        double sum = 0.0;
-        for (size_t i = sorted.size() - count; i < sorted.size(); ++i) sum += sorted[i];
-        return static_cast<float>(1000.0 / (sum / static_cast<double>(count)));
-    };
-
-    onePercentLow_ = averageOfWorst(worstCount);
-    pointOnePercentLow_ = averageOfWorst(worstTenth);
-}
-
-void FrameStats::reset() {
-    history_.clear();
-    average_ = onePercentLow_ = pointOnePercentLow_ = worstFrameMs_ = 0.f;
-    freezes_ = 0;
-}
+void FrameStats::reset() { frames_ = {}; }
 
 SessionStats& SessionStats::get() {
     static SessionStats instance;
@@ -151,25 +110,15 @@ void SessionStats::bind() {
     events().on<DeathEvent>(this, &SessionStats::onDeath);
 }
 
-long long SessionStats::secondsPlayed() const { return (nowMs() - startedAtMs_) / 1000; }
+long long SessionStats::secondsPlayed() const { return velyx_hud_seconds(startedAtMs_, nowMs()); }
 
-long long SessionStats::idleSeconds() const { return (nowMs() - lastInputMs_) / 1000; }
+long long SessionStats::idleSeconds() const { return velyx_hud_seconds(lastInputMs_.load(), nowMs()); }
 
 long long SessionStats::secondsIdle() const { return idleSeconds(); }
 
 void SessionStats::onFrame(FrameEvent& event) {
-    static Vec3 previous;
-
     const auto& player = sdk::game().player();
-    if (!player.valid) {
-        previous = {};
-        return;
-    }
-
-    const float step = player.position.flatDistanceTo(previous);
-
-    if (step > 0.f && step < 8.f) blocksTravelled_ += step;
-    previous = player.position;
+    velyx_hud_step(&session_, player.valid, player.position.x, player.position.z);
 }
 
 void SessionStats::onKey(KeyEvent& event) {
@@ -181,21 +130,18 @@ void SessionStats::onMouse(MouseEvent& event) {
 }
 
 void SessionStats::onJoin(WorldJoinEvent& event) {
-    joinedAtMs_ = nowMs();
+    velyx_hud_join(&session_, nowMs());
     server_ = event.serverAddress.empty() ? event.worldName : event.serverAddress;
 }
 
 void SessionStats::onLeave(WorldLeaveEvent& event) { flush(); }
 
-void SessionStats::onDeath(DeathEvent& event) { ++deaths_; }
+void SessionStats::onDeath(DeathEvent& event) { addDeath(); }
 
 void SessionStats::flush() {
-    if (joinedAtMs_ == 0) return;
-
-    const long long durationSeconds = (nowMs() - joinedAtMs_) / 1000;
-    joinedAtMs_ = 0;
-
-    if (durationSeconds < 15) return;
+    const auto match = session_;
+    const long long durationSeconds = velyx_hud_leave(&session_, nowMs());
+    if (durationSeconds == 0) return;
 
     const auto path = Paths::stats() / "matches.json";
 
@@ -213,9 +159,9 @@ void SessionStats::flush() {
     entry["server"] = server_;
     entry["endedAt"] = wallClockMs();
     entry["seconds"] = durationSeconds;
-    entry["kills"] = kills_;
-    entry["deaths"] = deaths_;
-    entry["blocks"] = blocksTravelled_;
+    entry["kills"] = match.kills;
+    entry["deaths"] = match.deaths;
+    entry["blocks"] = match.blocks;
     entry["averageFps"] = FrameStats::get().average();
     entry["onePercentLow"] = FrameStats::get().onePercentLow();
     history.push_back(entry);
@@ -229,10 +175,6 @@ void SessionStats::flush() {
         output << history.dump(1, '\t');
         Log::debug(kLog, "recorded match on {} ({}s)", server_, durationSeconds);
     }
-
-
-    kills_ = 0;
-    deaths_ = 0;
 }
 
 Privacy& Privacy::get() {

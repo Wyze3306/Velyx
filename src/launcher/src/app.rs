@@ -51,7 +51,8 @@ pub struct Launcher {
     manual: String,
     name: String,
     account: String,
-    user: String,
+    session_users: String,
+    session_instance: String,
     alias: String,
     selected: BTreeSet<String>,
     current: String,
@@ -77,6 +78,8 @@ impl Launcher {
             memory: BTreeMap::new(),
             profiles: vec![],
             tuning_cache: BTreeMap::new(),
+            session_users: library.session_users.clone(),
+            session_instance: library.session_instance.clone(),
             library,
             page: Page::Home,
             mark: texture(ctx),
@@ -88,7 +91,7 @@ impl Launcher {
             manual: String::new(),
             name: String::new(),
             account: String::new(),
-            user: String::new(),
+
             alias: String::new(),
             selected: BTreeSet::new(),
             current: String::new(),
@@ -129,7 +132,7 @@ impl Launcher {
             return;
         }
         self.set_status(Ok(match job {
-            Job::Launch(_) => "Démarrage…",
+            Job::Launch(_) | Job::Sessions => "Démarrage…",
             Job::Discover => "Recherche des versions…",
             Job::Install { .. } => "Préparation des fichiers…",
         }
@@ -965,6 +968,8 @@ impl Launcher {
         ui.heading("Comptes");
         ui.label(dim(ui, "Donne un nom à tes comptes pour t’y retrouver. La connexion Xbox se fait dans Minecraft."));
         ScrollArea::vertical().id_salt("accounts").show(ui, |ui| {
+            self.session_panel(ui);
+            ui.heading("Mes repères");
             ui.horizontal(|ui| {
                 let resp = ui.add(TextEdit::singleline(&mut self.alias).char_limit(48).hint_text("Nom du compte"));
                 if primary(ui, "+   Ajouter").clicked() || (resp.lost_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
@@ -1079,22 +1084,63 @@ impl Launcher {
                 });
             }
             ui.add_space(8.);
-            card(ui).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.heading("Deux comptes Xbox en même temps");
-                ui.label(dim(ui, "Les copies Xbox peuvent partager le même compte et les mêmes mondes. Vérifie le gamertag dans chaque fenêtre. N’ouvre jamais le même monde deux fois."));
-                ui.collapsing("Séparer les sessions Xbox", |ui| {
-                ui.label(dim(ui, "Ouvre Velyx avec un autre utilisateur Windows existant. Il doit avoir accès à Velyx et au jeu."));
-                ui.label(dim(ui, "Windows demande son mot de passe dans une fenêtre système. Velyx ne le reçoit jamais."));
-                ui.horizontal(|ui| {
-                    ui.add(TextEdit::singleline(&mut self.user).hint_text(r"PC\utilisateur"));
-                    if ui.button("Ouvrir une autre session").clicked() {
-                        self.set_status(platform::other_user(&self.user).map(|_| "Suis les indications de Windows dans la nouvelle fenêtre.".into()));
+        });
+    }
+
+    fn session_panel(&mut self, ui: &mut Ui) {
+        use crate::sessions;
+        card(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.heading("Jouer à plusieurs   ·   Xbox");
+            ui.label(dim(ui, "Une instance par utilisateur Windows. Connecte un compte Xbox différent dans chaque jeu et vérifie les gamertags."));
+            let label = self.library.instances.iter().find(|i| i.id==self.session_instance && !i.archived && i.kind==Kind::Gdk)
+                .map(|i|i.name.clone()).unwrap_or_else(|| "Aucune instance".into());
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Mon instance");
+                ComboBox::from_id_salt("session-choice").width(185.).selected_text(label).show_ui(ui,|ui|{
+                    ui.selectable_value(&mut self.session_instance, String::new(), "Aucune instance");
+                    for i in self.library.instances.iter().filter(|i| i.kind==Kind::Gdk && !i.archived) {
+                        ui.selectable_value(&mut self.session_instance,i.id.clone(),format!("{} · {}",i.name,i.game_version));
                     }
                 });
+                let saved = self.library.session_instance == self.session_instance && self.library.session_users == self.session_users;
+                if ui.add_enabled(!saved, Button::new("Enregistrer")).clicked() {
+                    let users = self.session_users.trim().to_owned();
+                    let id = self.session_instance.clone();
+                    if self.commit(|lib| {
+                        sessions::names(&users)?;
+                        lib.session_users.clone_from(&users);
+                        lib.session_instance = id;
+                        if !lib.session_instance.is_empty() { sessions::selected(lib)?; }
+                        Ok(())
+                    }, "Préférences enregistrées pour cet utilisateur Windows.") {
+                        self.session_users = users;
+                    }
+                }
+                let ready = saved && sessions::selected(&self.library).is_ok() && !self.session_users.trim().is_empty();
+                ui.add_enabled_ui(ready, |ui| {
+                    if primary(ui, "Lancer ensemble").clicked() { self.job(Job::Sessions); }
                 });
             });
+            ui.collapsing("Configurer les autres utilisateurs Windows", |ui| {
+                ui.label("1. Place Velyx.exe dans un dossier de confiance accessible aux deux utilisateurs. Utilise des comptes Windows standard.");
+                ui.label("2. Saisis un utilisateur par ligne. Windows demandera son mot de passe dans une fenêtre séparée.");
+                ui.add(TextEdit::multiline(&mut self.session_users).hint_text(r"PC\utilisateur").desired_rows(2).char_limit(780));
+                if let Ok(users) = sessions::names(&self.session_users) {
+                    let users:Vec<_> = users.into_iter().map(str::to_owned).collect();
+                    ui.horizontal_wrapped(|ui| {
+                        for user in users {
+                            if ui.button(format!("Préparer {user}")).clicked() {
+                                self.set_status(platform::other_user(&user, "").map(|_| "Suis les indications de Windows. Velyx ne reçoit aucun mot de passe.".into()));
+                            }
+                        }
+                    });
+                }
+                ui.label("3. Dans chaque Velyx, crée une instance GDK, sélectionne-la ici et enregistre. Ferme les autres lanceurs avant de lancer ensemble.");
+                ui.label(dim(ui, "Si Gaming Services refuse la connexion, ouvre une session Windows complète. Ne charge jamais le même monde deux fois."));
+            });
         });
+        ui.add_space(6.);
     }
 
     fn modules(&mut self, ui: &mut Ui) {

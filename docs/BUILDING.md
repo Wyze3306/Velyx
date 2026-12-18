@@ -1,6 +1,6 @@
 # Building Velyx
 
-Use stable Rust with Cargo, CMake 3.24 or newer, and a Windows x64 C++23 toolchain. The Rust workspace uses edition 2024. CMake builds the Rust profile library, links it into the native client, then embeds that DLL, the icon, fonts and language files into the Rust launcher. Keep `Cargo.lock` under version control.
+Use stable Rust with Cargo, CMake 3.24 or newer, and a Windows x64 C++23 toolchain. The Rust workspace uses edition 2024. CMake builds the Rust client library, links it into the native client, then embeds that DLL, the icon, fonts and language files into the Rust launcher. Keep `Cargo.lock` under version control.
 
 ## Linux to Windows
 
@@ -33,8 +33,6 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
 /tmp/velyx-events
-g++ -std=c++23 -Isrc tests/pacing.cpp -o /tmp/velyx-pacing
-/tmp/velyx-pacing
 node --check site/app.js
 node --check site/catalog.js
 ```
@@ -44,14 +42,15 @@ On Windows, run the following after building with `VELYX_TESTS=ON`.
 ```powershell
 rustc --edition 2024 tests/game_fixture.rs -o build/fixture.exe
 $env:VELYX_TEST_GAME = (Resolve-Path build/fixture.exe).Path
+$env:VELYX_EXPORT_JAVA_PACK = Join-Path (Resolve-Path build).Path "Velyx-Java.mcpack"
 cargo test --workspace --locked -- --include-ignored
 build/bin/Release/velyx_modules_test.exe build/modules.json
 python tests/check_catalog.py build/modules.json
 ```
 
-The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. The registry test loads real modules into a separate test process. It covers profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
+The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. Two start together and a third goes through the secondary launcher protocol using the test user. The fixture checks rejected identities, concurrent process lifetimes and version-independent selection. No secondary logon or Xbox authentication occurs in CI. The resource pack test writes the standalone import next to the fixture when the export variable is set. The registry test loads real modules into a separate test process. It covers 64 module lifecycles, 24 HUD layouts, manual test reports, profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
 
-The pacing test uses a synthetic clock to cover focus switches, power limits, sleeping and missed deadlines. To compare process matching on synthetic paths for 4, 16 and 64 instances, run the following command.
+The Rust pacing suite uses a synthetic clock to cover focus switches, power limits, sleeping and missed deadlines. To compare process matching on synthetic paths for 4, 16 and 64 instances, run the following command.
 
 ```bash
 cargo test --release -p velyx-launcher benchmark_process_matching -- --ignored --nocapture
@@ -69,7 +68,7 @@ Use licensed installations and test worlds on a Windows machine. Run the [two-in
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `VELYX_BUILD_DLL` | `ON` | Build the native client and Rust profile library |
+| `VELYX_BUILD_DLL` | `ON` | Build the native client and Rust client library |
 | `VELYX_BUILD_LAUNCHER` | `ON` | Build the bundled launcher, requires the DLL |
 | `VELYX_TESTS` | `OFF` | Build the native registry test |
 | `VELYX_PACK_126` | `OFF` | Fetch the SHA-256 pinned Velyx v0.0.1 compatibility pack. The build scripts enable it |

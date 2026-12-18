@@ -176,6 +176,10 @@ pub struct Library {
     pub dark: bool,
     #[serde(default)]
     pub group: Vec<String>,
+    #[serde(default)]
+    pub session_instance: String,
+    #[serde(default)]
+    pub session_users: String,
 }
 
 impl Default for Library {
@@ -191,6 +195,8 @@ impl Default for Library {
             advanced: false,
             dark: false,
             group: Vec::new(),
+            session_instance: String::new(),
+            session_users: String::new(),
         }
     }
 }

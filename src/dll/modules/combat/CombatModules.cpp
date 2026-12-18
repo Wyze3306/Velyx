@@ -1,4 +1,5 @@
 #include "CombatModules.hpp"
+#include "FeedbackCore.hpp"
 
 #include <windows.h>
 
@@ -9,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "core/Lang.hpp"
 #include "core/Strings.hpp"
 #include "dll/Velyx.hpp"
 #include "dll/feature/Presence.hpp"
@@ -24,6 +26,7 @@
 
 namespace velyx {
 namespace {
+using namespace feedback;
 
 // Everything that draws over an entity answers the same two questions — who, and in
 // what colour. Asking them the same way is what makes four modules feel like one
@@ -642,16 +645,15 @@ public:
         if (settings.value<bool>("showKind", false)) right += actorKindLabel(actor.kind);
         if (settings.value<bool>("showDistance", true)) {
             if (!right.empty()) right += "  ·  ";
-            right += std::format("{:.1f} m", actor.distance);
+            right += velyx_distance_label(actor.distance, false).bytes;
         }
         if (!right.empty()) renderer.text(right, header, textColor().fade(0.65f), detail);
 
         const float fraction = actor.living() ? actor.healthFraction() : 1.f;
 
-        trail_.speed = settings.value<float>("trailSpeed", 2.5f);
-        if (fraction > trail_.value) trail_.set(fraction);
-        trail_.to(fraction);
-        trail_.update(renderer.delta());
+        trail_ = velyx_health_trail(trail_, fraction, renderer.delta(),
+            settings.value<float>("trailSpeed", 2.5f),
+            active.animationSpeed > 0.001f && settings.value<bool>("trailingBar", true));
 
         const Rect track{content.left, header.bottom + 4.f, content.right,
                          header.bottom + 4.f + name.size * 0.55f};
@@ -659,9 +661,9 @@ public:
 
         renderer.fillRounded(track, Color{0.f, 0.f, 0.f, 0.45f}, radius);
 
-        if (settings.value<bool>("trailingBar", true) && trail_.value > fraction) {
+        if (trail_ > fraction) {
             renderer.fillRounded(
-                Rect{track.left, track.top, lerp(track.left, track.right, trail_.value),
+                Rect{track.left, track.top, lerp(track.left, track.right, trail_),
                      track.bottom},
                 active.warning.fade(0.55f), radius);
         }
@@ -676,8 +678,7 @@ public:
         value.align = TextAlign::Center;
         value.valign = TextVAlign::Middle;
 
-        renderer.textShadowed(std::format("{} / {}", static_cast<int>(std::ceil(actor.health)),
-                                          static_cast<int>(std::ceil(actor.maxHealth))),
+        renderer.textShadowed(velyx_health_label(actor.health, actor.maxHealth).bytes,
                               track, palette::kSnow, value);
     }
 
@@ -685,7 +686,12 @@ private:
     // On the frame rather than in contentSize(): the element is only measured while it
     // is on screen, and something that decides whether it should be must run whether it
     // is or not.
-    void onFrame(FrameEvent& event) { resolve(event.deltaSeconds); }
+    void onFrame(FrameEvent& event) {
+        const auto previous = resolved_.address;
+        resolve(event.deltaSeconds);
+        // Never show damage from the previous card on a newly displayed one.
+        if (!hasTarget_ || resolved_.address != previous) trail_ = 0.f;
+    }
 
     void onAttack(AttackEvent& event) { remember(event.target); }
     void onActorHurt(ActorHurtEvent& event) { remember(event.actor); }
@@ -702,7 +708,7 @@ private:
     // its entity by one frame must not be the way that is discovered.
     void resolve(float deltaSeconds) {
         hasTarget_ = false;
-        sinceHit_ += deltaSeconds;
+        sinceHit_ = velyx_feedback_age(sinceHit_, deltaSeconds);
 
         if (!sdk::entities().available()) return;
 
@@ -738,7 +744,7 @@ private:
     bool hasTarget_ = false;
     uintptr_t remembered_ = 0;
     float sinceHit_ = 1e6f;
-    Animated trail_{1.f, 2.5f};
+    float trail_ = 0.f;
 };
 
 // A radar is the one overlay that tells you about what you cannot see, which in a
@@ -934,59 +940,54 @@ public:
             return settings.value<bool>("showCombo", false);
         };
 
+        // Age the previous mark before this frame's hit notifications. A
+        // slow frame should never make a newly received hit invisible.
+        on(&HitMarker::onFrame, EventPriority::First);
         on(&HitMarker::onActorHurt);
+        on(&HitMarker::onLeave);
         on(&HitMarker::onRender, EventPriority::Low);
         addKeywords({"hit marker", "hitmarker", "combo", "pvp", "combat"});
     }
 
-    void onEnable() override {
-        life_.set(0.f);
-        combo_ = 0;
-    }
+    void onEnable() override { hits_ = {}; }
 
 private:
+    void onLeave(WorldLeaveEvent&) { hits_ = {}; }
+
     void onActorHurt(ActorHurtEvent& event) {
-        // Only the player's own hits: an entity hurt by something else is not a hit
-        // to mark.
         if (!event.byPlayer) return;
+        const bool killed = event.actor && event.actor->living() && event.actor->health <= 0.f;
+        velyx_marker_hit(&hits_, killed, settings.value<float>("comboWindow", 2.5f));
+    }
 
-        life_.set(1.f);
-        kill_ = event.actor != nullptr && event.actor->living() && event.actor->health <= 0.f;
-
-        if (sinceHit_ > settings.value<float>("comboWindow", 2.5f)) combo_ = 0;
-        ++combo_;
-        sinceHit_ = 0.f;
+    void onFrame(FrameEvent& event) {
+        if (hits_.count) velyx_marker_tick(&hits_, event.deltaSeconds);
     }
 
     void onRender(RenderEvent& event) {
-        sinceHit_ += event.deltaSeconds;
-
-        life_.speed = 4.f / std::max(0.05f, settings.value<float>("duration", 0.35f));
-        life_.to(0.f);
-        life_.update(event.deltaSeconds);
-
-        if (life_.value <= 0.01f) return;
-        if (event.guiOpen || sdk::game().inMenu()) return;
-
+        // The combo timer outlasts even the longest marker.
+        if (!hits_.count || hits_.age >= 1.5f || event.guiOpen || sdk::game().inMenu()) return;
+        const auto mark = velyx_marker_frame(&hits_, settings.value<float>("duration", 0.35f),
+            settings.value<float>("size", 9.f), settings.value<bool>("expand", true),
+            theme().animationSpeed > 0.001f);
+        if (mark.alpha <= 0.f) return;
         Renderer& renderer = *event.renderer;
         const Vec2 centre{event.screenSize.x * 0.5f, event.screenSize.y * 0.5f};
 
-        const float grow = settings.value<bool>("expand", true) ? 1.f + (1.f - life_.value) * 0.6f
-                                                                : 1.f;
-        const float size = settings.value<float>("size", 9.f) * grow;
+        const float size = mark.size;
         const float thickness = settings.value<float>("thickness", 2.f);
 
-        const Color base = kill_ && settings.value<bool>("markKills", true)
+        const Color base = hits_.kill && settings.value<bool>("markKills", true)
                                ? settings.value<Color>("killColor", palette::kEmber)
                                : settings.value<Color>("color", palette::kSnow);
-        const Color colour = base.fade(life_.value);
+        const Color colour = base.fade(mark.alpha);
         const Color shadow = Color{0.f, 0.f, 0.f, colour.a * 0.55f};
 
         const std::string style = settings.value<std::string>("style", "Cross");
 
         if (style == "Dot") {
-            renderer.fillCircle(centre, size * 0.35f + 1.f, shadow);
-            renderer.fillCircle(centre, size * 0.35f, colour);
+            renderer.fillCircle(centre, mark.inner + 1.f, shadow);
+            renderer.fillCircle(centre, mark.inner, colour);
         } else if (style == "Ring") {
             renderer.strokeCircle(centre, size, shadow, thickness + 2.f);
             renderer.strokeCircle(centre, size, colour, thickness);
@@ -995,7 +996,7 @@ private:
             drawBracketCorners(renderer, box, shadow, thickness + 2.f);
             drawBracketCorners(renderer, box, colour, thickness);
         } else {
-            const float inner = size * 0.35f;
+            const float inner = mark.inner;
             const auto stroke = [&](float dx, float dy, const Color& tint, float width) {
                 renderer.line({centre.x + inner * dx, centre.y + inner * dy},
                               {centre.x + size * dx, centre.y + size * dy}, tint, width);
@@ -1007,7 +1008,7 @@ private:
             }
         }
 
-        if (!settings.value<bool>("showCombo", false) || combo_ < 2) return;
+        if (!settings.value<bool>("showCombo", false) || hits_.count < 2) return;
 
         const Theme& active = theme();
         FontSpec spec;
@@ -1017,15 +1018,12 @@ private:
         spec.align = TextAlign::Center;
         spec.valign = TextVAlign::Middle;
 
-        renderer.textShadowed(std::format("x{}", combo_),
+        renderer.textShadowed(velyx_marker_combo(hits_.count).bytes,
                               Rect::fromSize(centre.x - 40.f, centre.y + size + 8.f, 80.f, 20.f),
-                              active.liveAccent().fade(life_.value), spec);
+                              active.liveAccent().fade(mark.alpha), spec);
     }
 
-    Animated life_{0.f, 12.f};
-    float sinceHit_ = 1e6f;
-    int combo_ = 0;
-    bool kill_ = false;
+    Hits hits_{};
 };
 
 // How far away the thing you hit was. Not an advantage — the game decides what lands.
@@ -1045,43 +1043,33 @@ public:
         settings.toggle("showBest", "Longest", false);
         settings.slider("hold", "Kept on screen for", 4.f, 0.5f, 30.f,
                         "After the last hit. Zero keeps it up.", " s");
-        settings.button("reset", "Reset the numbers", [this] {
-            samples_ = 0;
-            total_ = 0.f;
-            best_ = 0.f;
-            last_ = 0.f;
-        });
+        settings.button("reset", "Reset the numbers", [this] { stats_ = {}; });
 
         on(&ReachDisplay::onAttack);
-        on(&ReachDisplay::onFrame);
+        on(&ReachDisplay::onFrame, EventPriority::First);
         addKeywords({"reach", "distance", "hit", "pvp", "combat"});
     }
 
     bool relevantNow() const override {
-        const float hold = settings.value<float>("hold", 4.f);
-        return samples_ > 0 && (hold <= 0.f || since_ <= hold);
+        return velyx_distance_visible(&stats_, settings.value<float>("hold", 4.f));
     }
 
     std::vector<Row> rows() override {
         std::vector<Row> result;
-        if (samples_ == 0) return result;
-
-        if (settings.value<bool>("showLast", true)) {
-            result.push_back(Row{"Reach", std::format("{:.2f} m", last_), {}});
-        }
-        if (settings.value<bool>("showAverage", true)) {
-            result.push_back(
-                Row{"Avg", std::format("{:.2f} m", total_ / static_cast<float>(samples_)), {}});
-        }
-        if (settings.value<bool>("showBest", false)) {
-            result.push_back(Row{"Best", std::format("{:.2f} m", best_), {}});
-        }
-
+        if (!stats_.count) return result;
+        const auto line = [&](const char* label, double meters) {
+            result.push_back(Row{label, velyx_distance_label(meters, true).bytes, {}});
+        };
+        if (settings.value<bool>("showLast", true)) line("Reach", stats_.last);
+        if (settings.value<bool>("showAverage", true)) line("Avg", stats_.average);
+        if (settings.value<bool>("showBest", false)) line("Best", stats_.best);
         return result;
     }
 
 private:
-    void onFrame(FrameEvent& event) { since_ += event.deltaSeconds; }
+    void onFrame(FrameEvent& event) {
+        if (stats_.count) stats_.age = velyx_feedback_age(stats_.age, event.deltaSeconds);
+    }
 
     void onAttack(AttackEvent& event) {
         if (!event.target) return;
@@ -1095,18 +1083,10 @@ private:
         const Vec3 nearest{clamp(eye.x, minimum.x, maximum.x), clamp(eye.y, minimum.y, maximum.y),
                            clamp(eye.z, minimum.z, maximum.z)};
 
-        last_ = eye.distanceTo(nearest);
-        best_ = std::max(best_, last_);
-        total_ += last_;
-        ++samples_;
-        since_ = 0.f;
+        velyx_distance_sample(&stats_, eye.distanceTo(nearest));
     }
 
-    float last_ = 0.f;
-    float best_ = 0.f;
-    float total_ = 0.f;
-    int samples_ = 0;
-    float since_ = 1e6f;
+    Distances stats_{};
 };
 
 // Health is a number in a corner until it matters, and then it is the only thing that
@@ -1141,51 +1121,30 @@ public:
         addKeywords({"health", "low", "alert", "warning", "pvp"});
     }
 
-    void onEnable() override { warned_ = false; }
+    void onEnable() override { alert_ = {}; }
 
 private:
     void onRender(RenderEvent& event) {
-        const sdk::PlayerState& player = sdk::game().player();
-
-        pulse_ += event.deltaSeconds * settings.value<float>("pulseSpeed", 2.2f);
-
-        float danger = 0.f;
-        if (player.valid && player.health > 0.f) {
-            if (settings.value<bool>("useFraction", false)) {
-                const float limit = settings.value<float>("fraction", 0.35f) *
-                                    std::max(1.f, player.maxHealth);
-                danger = remap(player.health, limit, limit * 0.25f, 0.f, 1.f);
-            } else {
-                const float limit = settings.value<float>("threshold", 7.f);
-                danger = remap(player.health, limit, 1.f, 0.f, 1.f);
+        const auto& player = sdk::game().player();
+        const AlertSettings options{
+            settings.value<float>("threshold", 7.f), settings.value<float>("fraction", 0.35f),
+            settings.value<float>("pulseSpeed", 2.2f), settings.value<float>("intensity", 0.75f),
+            settings.value<bool>("useFraction", false) ? 1u : 0u,
+            settings.value<bool>("scaleWithDanger", true) ? 1u : 0u
+        };
+        const auto frame = velyx_health_alert(&alert_, options, player.health, player.maxHealth,
+            event.deltaSeconds, player.valid, theme().animationSpeed > 0.001f);
+        if (frame.warningHp && settings.value<bool>("notify", false)) {
+            std::string body{tr("{} hp left")};
+            if (const auto i = body.find("{}"); i != std::string::npos) {
+                body.replace(i, 2, std::to_string(frame.warningHp));
             }
+            Notifications::warning("Low health", std::move(body));
         }
 
-        if (danger > 0.05f && !warned_) {
-            warned_ = true;
-            if (settings.value<bool>("notify", false)) {
-                Notifications::warning("Low health",
-                                       std::format("{} hp left",
-                                                   static_cast<int>(std::ceil(player.health))));
-            }
-        } else if (danger <= 0.01f) {
-            warned_ = false;
-        }
+        if (frame.alpha <= 0.f || event.guiOpen) return;
 
-        level_.speed = 6.f;
-        level_.to(danger);
-        level_.update(event.deltaSeconds);
-
-        if (level_.value <= 0.01f || event.guiOpen) return;
-
-        const float wave = 0.55f + 0.45f * std::sin(pulse_ * kPi);
-        float strength = level_.value * settings.value<float>("intensity", 0.75f) * wave;
-        if (!settings.value<bool>("scaleWithDanger", true)) {
-            strength = settings.value<float>("intensity", 0.75f) * wave;
-        }
-
-        const Color colour =
-            settings.value<Color>("color", palette::kEmber).fade(clamp(strength, 0.f, 1.f));
+        const Color colour = settings.value<Color>("color", palette::kEmber).fade(frame.alpha);
         const Color clear = colour.withAlpha(0.f);
 
         Renderer& renderer = *event.renderer;
@@ -1198,9 +1157,7 @@ private:
         renderer.fillGradient(Rect{0.f, screen.y - width, screen.x, screen.y}, clear, colour, 90.f);
     }
 
-    Animated level_{0.f, 6.f};
-    float pulse_ = 0.f;
-    bool warned_ = false;
+    Alert alert_{};
 };
 
 } // namespace

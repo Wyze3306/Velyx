@@ -4,6 +4,7 @@
 #include <string>
 
 #include "dll/module/Module.hpp"
+#include "dll/ui/AnimationCore.hpp"
 
 namespace velyx {
 
@@ -69,7 +70,7 @@ private:
     std::string profileCode_;
     std::string newProfileName_;
 
-    Animated open_{0.f, 14.f};
+    animation::MenuPose open_{};
     bool showAdvanced_ = false;
 };
 

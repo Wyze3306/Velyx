@@ -1,5 +1,13 @@
 //! Profile data shared by the Windows client and the launcher.
+mod animation;
+mod feedback;
+mod hud;
 mod modules;
+mod movement;
+mod pacing;
+mod theme;
+mod utility;
+mod verification;
 use serde_json::Value;
 use std::ffi::{CStr, CString, c_char};
 use std::sync::LazyLock;

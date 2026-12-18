@@ -18,6 +18,7 @@ pub enum Job {
         account: String,
     },
     Launch(Vec<String>),
+    Sessions,
 }
 pub enum Update {
     Progress(String),
@@ -31,6 +32,7 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
     };
     let installed = matches!(job, Job::Install { .. });
     let result = match job {
+        Job::Sessions => crate::sessions::launch(&root, &mut lib, progress),
         Job::Discover => {
             let list = platform::sources(&root);
             let count = list.len();
@@ -217,7 +219,7 @@ fn start_one(
     }
 }
 
-fn launch(
+pub(crate) fn launch(
     root: &Path,
     library: &mut Library,
     ids: Vec<String>,
@@ -345,7 +347,19 @@ fn windows_group_launch() -> Result<()> {
         lib.instances.last_mut().unwrap().inject_velyx = false;
     }
     let ids: Vec<_> = lib.instances.iter().map(|i| i.id.clone()).collect();
-    launch(root, &mut lib, ids.clone(), |_| {})?;
+    // Exercise a different future version string without a hard-coded list.
+    fs::write(
+        lib.instances[2].dir(root).join("MicrosoftGame.Config"),
+        r#"<Game><Identity Version="1.27.0.99"/></Game>"#,
+    )?;
+    lib.session_instance.clone_from(&ids[2]);
+    lib.save(root)?;
+    assert!(crate::sessions::fixture_request(root, "bad-sid".into()).is_err());
+    assert!(!lib.instances[2].dir(root).join("started.txt").exists());
+    launch(root, &mut lib, ids[..2].to_vec(), |_| {})?;
+    crate::sessions::fixture_request(root, crate::identity::current()?)?;
+    lib = Library::open(root)?;
+    assert_eq!(lib.instances[2].game_version, "1.27.0.99");
     let snapshot = platform::processes()?;
     let reopened = Library::open(root)?;
     let mut pids = BTreeSet::new();
@@ -363,6 +377,9 @@ fn windows_group_launch() -> Result<()> {
         assert!(i.last_played_ms > 0);
     }
     assert_eq!(pids.len(), 3);
+    platform::simultaneous(&pids.iter().copied().collect::<Vec<_>>())?;
+    let first = *pids.first().unwrap();
+    assert!(platform::simultaneous(&[first, first]).is_err());
     assert!(launch(root, &mut lib, ids, |_| {}).is_err());
     for i in &lib.instances {
         fs::write(i.dir(root).join("stop"), b"")?;
@@ -374,6 +391,7 @@ fn windows_group_launch() -> Result<()> {
             .iter()
             .all(|i| platform::pid(root, i, &snapshot).is_none())
         {
+            assert!(platform::simultaneous(&[first]).is_err());
             return Ok(());
         }
         thread::sleep(Duration::from_millis(100));

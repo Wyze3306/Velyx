@@ -1,10 +1,13 @@
 #include "RenderModules.hpp"
 
 #include <algorithm>
-#include <cmath>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <string_view>
 #include <vector>
 
-#include "dll/Velyx.hpp"
+#include "dll/ui/AnimationCore.hpp"
 #include "dll/module/HudModule.hpp"
 #include "dll/module/ModuleManager.hpp"
 #include "dll/sdk/Game.hpp"
@@ -12,6 +15,10 @@
 
 namespace velyx {
 namespace {
+
+constexpr std::array<std::string_view, 6> kStyles{
+    "Cross", "Cross + dot", "Dot", "Circle", "Inverted T", "Brackets"
+};
 
 class Crosshair final : public HudModule {
 public:
@@ -24,7 +31,7 @@ public:
 
         settings.header("Shape");
         settings.dropdown("style", "Style", "Cross",
-                          {"Cross", "Cross + dot", "Dot", "Circle", "Inverted T", "Brackets"});
+                          std::vector<std::string>(kStyles.begin(), kStyles.end()));
         settings.slider("length", "Arm length", 7.f, 1.f, 30.f, "", "px");
         settings.slider("gap", "Centre gap", 4.f, 0.f, 24.f, "", "px");
         settings.slider("thickness", "Thickness", 2.f, 1.f, 8.f, "", "px");
@@ -65,8 +72,19 @@ public:
             return style == "Dot" || style == "Cross + dot";
         };
 
+        settings.header("Java");
+        settings.toggle("javaAttackIndicator", "Java attack indicator", false,
+                        "A visual timer after each left click. It does not measure game cooldowns.");
+        settings.slider("attackDuration", "Time between clicks", 0.625f, 0.1f, 2.f, "", " s");
+        settings.toggle("attackSwing", "Swing on click", true);
+        for (const char* id : {"attackDuration", "attackSwing"}) {
+            settings.find(id)->visibleWhen = [this] {
+                return settings.value<bool>("javaAttackIndicator", false);
+            };
+        }
         on(&Crosshair::onActorHurt);
-        addKeywords({"crosshair", "reticle"});
+        on(&Crosshair::onMouse, EventPriority::Low);
+        addKeywords({"crosshair", "reticle", "java", "cooldown"});
     }
 
     bool relevantNow() const override {
@@ -74,118 +92,101 @@ public:
         return true;
     }
 
+    void onEnable() override {
+        frame_ = {};
+        click_.store(0, std::memory_order_relaxed);
+        hit_ = 0;
+    }
+
     Vec2 contentSize(Renderer& renderer) override {
-        const float reach = currentGap() + settings.value<float>("length", 7.f) * scale();
-        const float thickness = settings.value<float>("thickness", 2.f) * scale();
-        const float extent = std::max(reach, settings.value<float>("dotSize", 2.f) * scale()) * 2.f;
-        return {extent + thickness, extent + thickness};
+        // HudModule calls this once, immediately before drawing. Calculate both
+        // geometry and bounds here so the animated bars never lag their clip rect.
+        const auto& style = settings.get<std::string>("style");
+        const auto it = std::ranges::find(kStyles, style);
+        const auto index = static_cast<std::uint32_t>(it - kStyles.begin());
+        const bool dynamic = settings.value<bool>("dynamic", false);
+        const bool showTimer = settings.value<bool>("javaAttackIndicator", false) &&
+                               !sdk::game().inMenu();
+        if (!showTimer) click_.store(0, std::memory_order_relaxed);
+        const auto click = click_.load(std::memory_order_relaxed);
+        const auto now = click || hit_ ? timestamp() : 0;
+        const auto age = [now](std::int64_t start) {
+            return start ? static_cast<float>(now - start) / 1'000'000.f : -1.f;
+        };
+
+        const animation::CrosshairInput input{
+            index, scale(),
+            settings.value<float>("length", 7.f),
+            settings.value<float>("gap", 4.f),
+            settings.value<float>("thickness", 2.f),
+            settings.value<float>("dotSize", 2.f),
+            dynamic ? sdk::game().horizontalSpeed() : 0.f,
+            dynamic ? settings.value<float>("spread", 6.f) : 0.f,
+            renderer.delta(), theme().animationSpeed,
+            age(click), showTimer ? settings.value<float>("attackDuration", 0.625f) : 0.f,
+            settings.value<bool>("attackSwing", true) ? 1.f : 0.f,
+            age(hit_), settings.value<float>("hitDuration", 0.25f)
+        };
+        animation::velyx_crosshair(&input, &frame_);
+        return {frame_.width, frame_.height};
     }
 
     void drawContent(Renderer& renderer, const Rect& content) override {
+        const auto& f = frame_;
         const Vec2 centre = content.center();
-        const float length = settings.value<float>("length", 7.f) * scale();
-        const float gap = currentGap();
-        const float thickness = settings.value<float>("thickness", 2.f) * scale();
-        const std::string style = settings.value<std::string>("style", "Cross");
-
-        hit_.speed = 8.f / std::max(0.05f, settings.value<float>("hitDuration", 0.25f));
-        hit_.to(0.f);
-        hit_.update(renderer.delta());
-
-        if (settings.value<bool>("dynamic", false)) {
-            const float speed = sdk::game().horizontalSpeed();
-            spread_.speed = theme().motion(10.f);
-            spread_.to(clamp(speed / 6.f, 0.f, 1.f));
-            spread_.update(renderer.delta());
-        } else {
-            spread_.set(0.f);
-        }
-
+        const auto rect = [centre](const animation::Bar& b) {
+            return Rect{b.left, b.top, b.right, b.bottom}.translated(centre);
+        };
         Color colour = settings.value<bool>("useThemeAccent", false)
                            ? theme().liveAccent()
                            : settings.value<Color>("color", Color::rgb8(255, 255, 255, 230));
-
-        if (settings.value<bool>("hitFlash", true) && hit_.value > 0.001f) {
-            colour = lerp(colour, settings.value<Color>("hitColor", palette::kMint), hit_.value);
+        if (settings.value<bool>("hitFlash", true) && f.flash > 0.001f) {
+            colour = lerp(colour, settings.value<Color>("hitColor", palette::kMint), f.flash);
         }
-
         const bool outline = settings.value<bool>("outline", true);
-        const Color outlineColour = settings.value<Color>("outlineColor", Color::rgb8(0, 0, 0, 160));
-        const float outlineWidth = thickness + 2.f;
-
-        std::vector<Rect> bars;
-
-        const auto addBar = [&](float x0, float y0, float x1, float y1) {
-            bars.push_back(Rect{x0, y0, x1, y1});
-        };
-
-        const bool wantsArms = style == "Cross" || style == "Cross + dot" ||
-                               style == "Inverted T" || style == "Brackets";
-
-        if (wantsArms) {
-            const float half = thickness * 0.5f;
-
-            if (style != "Inverted T") {
-                addBar(centre.x - gap - length, centre.y - half, centre.x - gap, centre.y + half);
-                addBar(centre.x + gap, centre.y - half, centre.x + gap + length, centre.y + half);
-                addBar(centre.x - half, centre.y - gap - length, centre.x + half, centre.y - gap);
-            } else {
-                addBar(centre.x - gap - length, centre.y - half, centre.x - gap, centre.y + half);
-                addBar(centre.x + gap, centre.y - half, centre.x + gap + length, centre.y + half);
-            }
-
-            addBar(centre.x - half, centre.y + gap, centre.x + half, centre.y + gap + length);
-        }
-
-        if (style == "Brackets") {
-            const float tip = length * 0.5f;
-            const float half = thickness * 0.5f;
-            addBar(centre.x - gap - length, centre.y - gap - length,
-                   centre.x - gap - length + tip, centre.y - gap - length + thickness);
-            addBar(centre.x + gap + length - tip, centre.y - gap - length,
-                   centre.x + gap + length, centre.y - gap - length + thickness);
-            addBar(centre.x - gap - length, centre.y - gap - length,
-                   centre.x - gap - length + thickness, centre.y - gap - length + tip);
-            addBar(centre.x + gap + length - thickness, centre.y - gap - length,
-                   centre.x + gap + length, centre.y - gap - length + tip);
-            (void)half;
-        }
-
+        const Color edge = settings.value<Color>("outlineColor", Color::rgb8(0, 0, 0, 160));
         if (outline) {
-            for (const Rect& bar : bars) {
-                renderer.fillRounded(bar.inflated(1.f), outlineColour, 1.f);
+            for (std::uint32_t i = 0; i < f.count; ++i) {
+                renderer.fillRounded(rect(f.bars[i]).inflated(1.f), edge, 1.f);
             }
+            if (f.ring > 0.f) renderer.strokeCircle(centre, f.ring, edge, f.thickness + 2.f);
+            if (f.dot > 0.f) renderer.fillCircle(centre, f.dot + 1.f, edge);
         }
-        for (const Rect& bar : bars) {
-            renderer.fillRounded(bar, colour, thickness * 0.35f);
+        for (std::uint32_t i = 0; i < f.count; ++i) {
+            renderer.fillRounded(rect(f.bars[i]), colour, f.thickness * 0.35f);
         }
+        if (f.ring > 0.f) renderer.strokeCircle(centre, f.ring, colour, f.thickness);
+        if (f.dot > 0.f) renderer.fillCircle(centre, f.dot, colour);
 
-        if (style == "Circle") {
-            const float radius = gap + length * 0.5f;
-            if (outline) renderer.strokeCircle(centre, radius, outlineColour, outlineWidth);
-            renderer.strokeCircle(centre, radius, colour, thickness);
-        }
-
-        if (style == "Dot" || style == "Cross + dot") {
-            const float dot = settings.value<float>("dotSize", 2.f) * scale();
-            if (outline) renderer.fillCircle(centre, dot + 1.f, outlineColour);
-            renderer.fillCircle(centre, dot, colour);
+        if (f.track.right > f.track.left) {
+            auto bar = rect(f.track);
+            renderer.fillRect(bar, Color::rgb8(12, 12, 24, 184));
+            bar.right = bar.left + bar.width() * f.fill;
+            if (f.fill > 0.f) renderer.fillRect(bar, colour);
         }
     }
 
 private:
-    [[nodiscard]] float currentGap() const {
-        const float base = settings.value<float>("gap", 4.f) * scale();
-        if (!settings.value<bool>("dynamic", false)) return base;
-        return base + spread_.value * settings.value<float>("spread", 6.f) * scale();
+    static std::int64_t timestamp() {
+        using namespace std::chrono;
+        return duration_cast<microseconds>(steady_clock::now().time_since_epoch()).count();
+    }
+
+    void onMouse(MouseEvent& event) {
+        // The window thread only publishes a time. Client UI clicks are
+        // cancelled earlier in the event bus and never restart this timer.
+        if (event.action == MouseAction::Press && event.button == MouseButton::Left) {
+            click_.store(timestamp(), std::memory_order_relaxed);
+        }
     }
 
     void onActorHurt(ActorHurtEvent& event) {
-        if (event.byPlayer) hit_.set(1.f);
+        if (event.byPlayer) hit_ = timestamp();
     }
 
-    Animated hit_{0.f, 12.f};
-    Animated spread_{0.f, 10.f};
+    std::atomic<std::int64_t> click_{0};
+    std::int64_t hit_ = 0;
+    animation::CrosshairFrame frame_{};
 };
 
 } // namespace

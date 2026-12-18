@@ -672,6 +672,52 @@
 {
   "category": "HUD",
   "dependency": "",
+  "description": "Frames within 5% of the target time, over the last 512 frames.",
+  "id": "frame_stability",
+  "keybind": {
+    "alt": false,
+    "ctrl": false,
+    "key": 0,
+    "mode": 0,
+    "shift": false
+  },
+  "name": "Frame stability",
+  "needsEntities": false,
+  "needsGame": false,
+  "permissions": [],
+  "unavailable": false,
+  "settings": [
+    {"id": "position", "label": "Position", "value": {"x": 0.009999999776482582, "y": 0.20999999344348907}},
+    {"id": "anchor", "label": "Anchor", "options": ["Top left", "Top centre", "Top right", "Middle left", "Centre", "Middle right", "Bottom left", "Bottom centre", "Bottom right"], "value": "Top left"},
+    {"id": "scale", "label": "Scale", "max": 3.0, "min": 0.4000000059604645, "unit": "x", "value": 1.0},
+    {"id": "rotation", "label": "Rotation", "max": 180.0, "min": -180.0, "unit": "°", "value": 0.0},
+    {"id": "opacity", "label": "Opacity", "max": 1.0, "min": 0.0, "value": 1.0},
+    {"id": "background", "label": "Background", "value": true},
+    {"color": true, "id": "backgroundColor", "label": "Background colour", "value": "#0B1F17A0"},
+    {"id": "radius", "label": "Corner radius", "max": 24.0, "min": 0.0, "unit": "px", "value": 8.0},
+    {"id": "padding", "label": "Padding", "max": 24.0, "min": 0.0, "unit": "px", "value": 6.0},
+    {"id": "border", "label": "Border", "value": false},
+    {"color": true, "id": "borderColor", "label": "Border colour", "value": "#3DDC8499"},
+    {"id": "shadow", "label": "Drop shadow", "value": true},
+    {"id": "useThemeColor", "label": "Use the theme's colour", "value": true},
+    {"color": true, "id": "textColor", "label": "Text colour", "value": "#ECEFF2FF"},
+    {"id": "fontSize", "label": "Text size", "max": 40.0, "min": 8.0, "unit": "px", "value": 15.0},
+    {"id": "fontFamily", "label": "Font", "value": ""},
+    {"id": "textShadow", "label": "Text shadow", "value": false},
+    {"id": "group", "label": "Group", "value": ""},
+    {"id": "hideInScreenshots", "label": "Hide in capture mode", "value": false},
+    {"id": "showLabel", "label": "Show labels", "value": true},
+    {"id": "labelAccent", "label": "Labels in the accent colour", "value": true},
+    {"id": "textAlign", "label": "Alignment", "options": ["Left", "Centre", "Right"], "value": "Left"},
+    {"id": "lineSpacing", "label": "Line spacing", "max": 2.0, "min": 0.800000011920929, "unit": "x", "value": 1.149999976158142},
+    {"id": "target", "label": "Target FPS", "max": 500.0, "min": 10.0, "unit": " FPS", "value": 60},
+    {"id": "showP95", "label": "95th percentile frame time", "value": true},
+    {"id": "showSpikes", "label": "Frames over twice the target time", "value": false}
+  ]
+},
+{
+  "category": "HUD",
+  "dependency": "",
   "description": "Round trip, jitter, loss, stalls and what the connection is carrying.",
   "id": "server_monitor",
   "keybind": {
@@ -1208,7 +1254,9 @@
   "unavailable": false,
   "settings": [
     {"id": "sprintBoost", "label": "Sprint effect", "max": 1.5, "min": 1.0, "unit": "x", "value": 1.149999976158142},
-    {"id": "speed", "label": "Transition speed", "max": 30.0, "min": 1.0, "value": 8.0}
+    {"id": "speed", "label": "Transition speed", "max": 30.0, "min": 1.0, "value": 8.0},
+    {"id": "javaTiming", "label": "Java sprint timing", "value": true},
+    {"id": "sprintThreshold", "label": "Sprint threshold", "max": 8.0, "min": 4.0, "unit": " b/s", "value": 5.0}
   ]
 },
 {
@@ -1792,7 +1840,10 @@
     {"id": "hitDuration", "label": "Flash duration", "max": 1.0, "min": 0.05000000074505806, "unit": " s", "value": 0.25},
     {"id": "dynamic", "label": "Dynamic gap", "value": false},
     {"id": "spread", "label": "Amount", "max": 24.0, "min": 1.0, "unit": "px", "value": 6.0},
-    {"id": "hideInMenus", "label": "Hide in menus", "value": true}
+    {"id": "hideInMenus", "label": "Hide in menus", "value": true},
+    {"id": "javaAttackIndicator", "label": "Java attack indicator", "value": false},
+    {"id": "attackDuration", "label": "Time between clicks", "max": 2.0, "min": 0.10000000149011612, "unit": " s", "value": 0.625},
+    {"id": "attackSwing", "label": "Swing on click", "value": true}
   ]
 },
 {

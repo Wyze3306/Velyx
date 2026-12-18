@@ -7,6 +7,9 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <mutex>
+
+#include "HudCore.hpp"
 
 #include "core/Strings.hpp"
 #include "dll/Velyx.hpp"
@@ -47,7 +50,7 @@ public:
         const auto& active = theme();
         const float fps = Velyx::get().fps();
 
-        Color color{};
+        Color color = textColor();
         if (settings.value<bool>("colorThresholds", true)) {
             const int warn = settings.value<int>("warnBelow", 60);
             const int bad = settings.value<int>("badBelow", 30);
@@ -130,35 +133,16 @@ public:
     }
 
     std::vector<Row> rows() override {
-        const auto now = std::chrono::system_clock::now();
-        const auto time = std::chrono::system_clock::to_time_t(now);
-
-        std::tm tm{};
-        localtime_s(&tm, &time);
-
-        const std::string format = settings.value<std::string>("format", "24 h");
-
-        char buffer[64]{};
-        if (format == "12 h") {
-            const int hour12 = tm.tm_hour % 12 == 0 ? 12 : tm.tm_hour % 12;
-            std::snprintf(buffer, sizeof(buffer), "%d:%02d %s", hour12, tm.tm_min,
-                          tm.tm_hour < 12 ? "AM" : "PM");
-        } else if (format == "With seconds") {
-            std::snprintf(buffer, sizeof(buffer), "%02d:%02d:%02d", tm.tm_hour, tm.tm_min,
-                          tm.tm_sec);
-        } else {
-            std::snprintf(buffer, sizeof(buffer), "%02d:%02d", tm.tm_hour, tm.tm_min);
-        }
-
-        std::vector<Row> result{Row{"", buffer, {}}};
-
+        SYSTEMTIME now{};
+        GetLocalTime(&now);
+        const auto mode = settings.value<std::string>("format", "24 h");
+        const auto clock = velyx_hud_clock(now.wHour, now.wMinute, now.wSecond,
+                                           mode == "12 h", mode == "With seconds");
+        std::vector<Row> result{Row{"", clock.bytes, {}}};
         if (settings.value<bool>("showDate", false)) {
-            char date[32]{};
-            std::snprintf(date, sizeof(date), "%02d/%02d/%04d", tm.tm_mday, tm.tm_mon + 1,
-                          tm.tm_year + 1900);
-            result.push_back(Row{"", date, {}});
+            const auto date = velyx_hud_date(now.wDay, now.wMonth, now.wYear);
+            result.push_back(Row{"", date.bytes, {}});
         }
-
         return result;
     }
 };
@@ -214,9 +198,8 @@ public:
         }
 
         if (settings.value<bool>("showChunk", false)) {
-            const int chunkX = static_cast<int>(std::floor(player.position.x)) & 15;
-            const int chunkZ = static_cast<int>(std::floor(player.position.z)) & 15;
-            result.push_back(Row{"Chunk", std::format("{} {}", chunkX, chunkZ), {}});
+            const auto chunk = velyx_hud_chunk(player.position.x, player.position.z);
+            result.push_back(Row{"Chunk", chunk.bytes, {}});
         }
 
         if (settings.value<bool>("showDirection", true)) {
@@ -284,14 +267,8 @@ public:
         const std::string unit = settings.value<std::string>("unit", "b/s");
         const int decimals = settings.value<int>("decimals", 2);
 
-        float value = blocksPerSecond;
-        if (unit == "km/h") {
-            value = blocksPerSecond * 3.6f;
-        } else if (unit == "b/tick") {
-            value = blocksPerSecond / 20.f;
-        }
-
-        return {Row{"Speed", std::format("{} {}", strings::formatFloat(value, decimals), unit), {}}};
+        const auto value = velyx_hud_speed(blocksPerSecond, decimals, unit == "km/h", unit == "b/tick");
+        return {Row{"Speed", value.bytes, {}}};
     }
 };
 
@@ -366,7 +343,7 @@ public:
 
         if (ping < 0.f) return {Row{"Ping", kUnknown, {}}};
 
-        Color color{};
+        Color color = textColor();
         if (settings.value<bool>("colorThresholds", true)) {
             const auto& active = theme();
             if (ping > static_cast<float>(settings.value<int>("badAbove", 200))) {
@@ -408,13 +385,8 @@ public:
             return {Row{"RAM", kUnknown, {}}};
         }
 
-        const double bytes = static_cast<double>(counters.WorkingSetSize);
-
-        if (settings.value<std::string>("unit", "MiB") == "GiB") {
-            return {Row{"RAM", strings::formatFloat(bytes / (1024.0 * 1024.0 * 1024.0), 2) + " GiB",
-                        {}}};
-        }
-        return {Row{"RAM", strings::formatFloat(bytes / (1024.0 * 1024.0), 0) + " MiB", {}}};
+        const bool gib = settings.value<std::string>("unit", "MiB") == "GiB";
+        return {Row{"RAM", velyx_hud_memory(counters.WorkingSetSize, gib).bytes, {}}};
     }
 };
 
@@ -458,7 +430,7 @@ public:
 
     std::vector<Row> rows() override {
         const long long idle = SessionStats::get().idleSeconds();
-        return {Row{"AFK", strings::formatDuration(idle), theme().warning}};
+        return {Row{"AFK", velyx_hud_duration(idle).bytes, theme().warning}};
     }
 };
 
@@ -486,7 +458,7 @@ public:
         std::vector<Row> result;
 
         if (settings.value<bool>("showTime", true)) {
-            result.push_back(Row{"Duration", strings::formatDuration(stats.secondsPlayed()), {}});
+            result.push_back(Row{"Duration", velyx_hud_duration(stats.secondsPlayed()).bytes, {}});
         }
         if (settings.value<bool>("showBlocks", true)) {
             result.push_back(Row{"Blocks",
@@ -528,19 +500,14 @@ public:
     }
 
     std::vector<Row> rows() override {
-        const long long elapsed = running_ ? accumulatedMs_ + (nowMs() - startedAtMs_)
-                                           : accumulatedMs_;
-
-        const long long minutes = elapsed / 60000;
-        const long long seconds = (elapsed / 1000) % 60;
-        const long long millis = elapsed % 1000;
-
-        const std::string text =
-            settings.value<bool>("showMilliseconds", true)
-                ? std::format("{:02}:{:02}.{:03}", minutes, seconds, millis)
-                : std::format("{:02}:{:02}", minutes, seconds);
-
-        return {Row{"", text, running_ ? theme().liveAccent() : Color{}}};
+        const bool precise = settings.value<bool>("showMilliseconds", true);
+        hud::Stopwatch snapshot{};
+        {
+            std::scoped_lock lock(mutex_);
+            snapshot = state_;
+        }
+        const auto text = velyx_hud_timer(&snapshot, nowMs(), precise);
+        return {Row{"", text.bytes, snapshot.running ? theme().liveAccent() : textColor()}};
     }
 
 private:
@@ -555,28 +522,19 @@ private:
         const Keybind toggleKey = settings.value<Keybind>("toggleKey", Keybind{});
         const Keybind resetKey = settings.value<Keybind>("resetKey", Keybind{});
 
-        if (resetKey.bound() && event.key == resetKey.key && event.shift == resetKey.shift &&
-            event.ctrl == resetKey.ctrl && event.alt == resetKey.alt) {
-            running_ = false;
-            accumulatedMs_ = 0;
-            return;
-        }
-
-        if (toggleKey.bound() && event.key == toggleKey.key && event.shift == toggleKey.shift &&
-            event.ctrl == toggleKey.ctrl && event.alt == toggleKey.alt) {
-            if (running_) {
-                accumulatedMs_ += nowMs() - startedAtMs_;
-                running_ = false;
-            } else {
-                startedAtMs_ = nowMs();
-                running_ = true;
-            }
-        }
+        const auto matches = [&event](const Keybind& bind) {
+            return bind.bound() && event.key == bind.key && event.shift == bind.shift &&
+                   event.ctrl == bind.ctrl && event.alt == bind.alt;
+        };
+        const bool reset = matches(resetKey);
+        if (!reset && !matches(toggleKey)) return;
+        std::scoped_lock lock(mutex_);
+        velyx_hud_timer_key(&state_, nowMs(), reset);
     }
 
-    bool running_ = false;
-    long long startedAtMs_ = 0;
-    long long accumulatedMs_ = 0;
+    // Keyboard and presentation callbacks may run on different threads.
+    std::mutex mutex_;
+    hud::Stopwatch state_{};
 };
 
 class KeystrokesHud final : public HudModule {
@@ -692,6 +650,42 @@ private:
     std::unordered_map<int, Animated> animations_;
 };
 
+class FrameStabilityHud final : public TextHud {
+public:
+    FrameStabilityHud()
+        : TextHud("frame_stability", "Frame stability",
+                  "Frames within 5% of the target time, over the last 512 frames.",
+                  {0.01f, 0.21f}, HudAnchor::TopLeft) {
+        addTextSettings(true);
+        settings.header("Display");
+        settings.intSlider("target", "Target FPS", 60, 10, 500, "", " FPS");
+        settings.toggle("showP95", "95th percentile frame time", true);
+        settings.toggle("showSpikes", "Frames over twice the target time", false);
+        addKeywords({"stability", "smoothness", "fps", "frametime", "stabilité", "fluidité"});
+    }
+
+    std::vector<Row> rows() override {
+        const auto& frames = FrameStats::get().metrics();
+        const int target = settings.value<int>("target", 60);
+        const auto score = velyx_hud_stability(&frames, target);
+        const auto label = std::format("{} FPS", target);
+        if (score.percent < 0) return {Row{label, kUnknown, {}}};
+
+        const auto& active = theme();
+        const auto color = score.percent >= 95 ? active.success
+                         : score.percent >= 80 ? active.warning : active.danger;
+        std::vector<Row> result{Row{label, std::format("{} %", score.percent), color}};
+        if (settings.value<bool>("showP95", true)) {
+            result.push_back(Row{"P95", frames.p95 > 0.f ? std::format("{:.1f} ms", frames.p95)
+                                                         : kUnknown, {}});
+        }
+        if (settings.value<bool>("showSpikes", false)) {
+            result.push_back(Row{">2×", std::to_string(score.spikes), {}});
+        }
+        return result;
+    }
+};
+
 class FpsGraphHud final : public HudModule {
 public:
     FpsGraphHud()
@@ -744,8 +738,9 @@ public:
         for (size_t i = first; i < history.size(); ++i) worst = std::max(worst, history[i]);
         worst *= 1.15f;
 
-        std::vector<Vec2> points;
-        points.reserve(sampleCount);
+        auto& points = graph_;
+        points.clear();
+        points.reserve(sampleCount + 2);
 
         for (size_t i = first; i < history.size(); ++i) {
             const float t = static_cast<float>(i - first) / static_cast<float>(sampleCount - 1);
@@ -755,10 +750,10 @@ public:
         }
 
         if (settings.value<bool>("fill", true)) {
-            std::vector<Vec2> polygon = points;
-            polygon.push_back({plot.right, plot.bottom});
-            polygon.push_back({plot.left, plot.bottom});
-            renderer.fillPolygon(polygon, active.liveAccent().fade(0.18f));
+            points.push_back({plot.right, plot.bottom});
+            points.push_back({plot.left, plot.bottom});
+            renderer.fillPolygon(points, active.liveAccent().fade(0.18f));
+            points.resize(sampleCount);
         }
 
         if (settings.value<bool>("showTargetLine", true)) {
@@ -783,6 +778,9 @@ public:
             renderer.text(text, legend, textColor().fade(0.75f), spec);
         }
     }
+
+private:
+    std::vector<Vec2> graph_;
 };
 
 // Everything a connection can be wrong in, told apart. A steady two hundred and a
@@ -854,13 +852,13 @@ public:
         if (settings.value<bool>("showPing", true)) {
             result.push_back(Row{"Ping",
                                  ping < 0.f ? kUnknown : std::format("{} ms", static_cast<int>(ping)),
-                                 ping < 0.f            ? Color{}
+                                 ping < 0.f            ? textColor()
                                  : ping > 200.f        ? active.warning
                                                        : active.success});
         }
 
         if (settings.value<bool>("showJitter", true)) {
-            const Color color = measured.jitter < 0.f  ? Color{}
+            const Color color = measured.jitter < 0.f  ? textColor()
                                 : measured.jitter > 30.f ? active.danger
                                 : measured.jitter > 12.f ? active.warning
                                                          : active.success;
@@ -879,13 +877,13 @@ public:
                                      ? (measured.connected ? "no answer" : kUnknown)
                                      : std::format("{} %",
                                                    strings::formatFloat(measured.loss * 100.f, 1)),
-                                 measured.loss > 0.02f ? active.danger : Color{}});
+                                 measured.loss > 0.02f ? active.danger : textColor()});
         }
 
         if (settings.value<bool>("showStalls", true)) {
             const Color color = measured.stalls >= 3   ? active.danger
                                 : measured.stalls >= 1 ? active.warning
-                                                       : Color{};
+                                                       : textColor();
             result.push_back(Row{"Stalls",
                                  measured.worstGap < 0.f
                                      ? std::format("{}", measured.stalls)
@@ -935,13 +933,16 @@ private:
     // the player can act on, and distance is the only one on the list that they cannot.
     static std::pair<const char*, Color> verdict(const NetworkStats& measured, float ping,
                                                  const Theme& active) {
-        if (!measured.connected && ping < 0.f) return {kUnknown, Color{}};
-        if (measured.loss > 0.05f) return {"Losing packets", active.danger};
-        if (measured.stalls >= 3) return {"Stuttering", active.danger};
-        if (measured.jitter > 30.f) return {"Jumpy", active.warning};
-        if (measured.stalls >= 1) return {"Occasional stall", active.warning};
-        if (ping > 200.f) return {"Far away", active.warning};
-        return {"Good", active.success};
+        switch (velyx_hud_verdict(measured.connected, ping, measured.loss,
+                                  measured.stalls, measured.jitter)) {
+            case 1: return {"Losing packets", active.danger};
+            case 2: return {"Stuttering", active.danger};
+            case 3: return {"Jumpy", active.warning};
+            case 4: return {"Occasional stall", active.warning};
+            case 5: return {"Far away", active.warning};
+            case 6: return {"Good", active.success};
+            default: return {kUnknown, Color{}};
+        }
     }
 
     void applySettings() {
@@ -985,7 +986,7 @@ public:
             const float ratio = player.maxHealth > 0.f ? player.health / player.maxHealth : 1.f;
             const Color color = ratio < 0.3f ? active.danger
                                 : ratio < 0.6f ? active.warning
-                                               : Color{};
+                                               : textColor();
             result.push_back(Row{"Health",
                                  std::format("{:.0f} / {:.0f}", player.health, player.maxHealth),
                                  color});
@@ -1020,6 +1021,7 @@ void registerHudModules(ModuleManager& manager) {
     manager.add<StopwatchHud>();
     manager.add<KeystrokesHud>();
     manager.add<FpsGraphHud>();
+    manager.add<FrameStabilityHud>();
     manager.add<ServerMonitorHud>();
     manager.add<ArmourHud>();
 }

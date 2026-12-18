@@ -15,7 +15,7 @@ A Rust launcher and an optional in-game utility client for Minecraft Bedrock on 
 
 </div>
 
-This branch builds a single `Velyx.exe`. Rust powers the French desktop interface, instance management, launching, profile resolution, zoom and field-of-view calculations, frame rate thresholds and streamer chat filtering. The in-game renderer, hooks and remaining module implementations use C++23. The launcher includes its own matching DLL. Minecraft must already be installed and licensed.
+This branch builds a single `Velyx.exe`. Rust powers the French desktop interface, instance management, launching, profile resolution, frame pacing, HUD and session statistics, themes, animations, camera movement, combat feedback, waypoints, chat filtering and test reports. The in-game renderer, hooks and remaining module implementations use C++23. The launcher includes its own matching DLL. Minecraft must already be installed and licensed.
 
 ![Group selection with sample instances](docs/images/instances.png)
 
@@ -36,7 +36,9 @@ Switch to **Avancé** for all profile options, detailed Windows preferences and 
 | Installation | Launch path | Account and data separation |
 | --- | --- | --- |
 | UWP | A distinct loose package identity and Windows activation for each instance. Requires Windows Developer Mode. | Each registered package has its own local data. Sign in through the game. |
-| Xbox / GDK | Run the instance's game executable in its own directory, including packages that declare `GameLaunchHelper.exe`. | Games under one Windows user can share Xbox state, worlds and options. **Comptes** can open another launcher with Windows `runas` under an existing, licensed Windows user. |
+| Xbox / GDK | Run the instance's game executable in its own directory, including packages that declare `GameLaunchHelper.exe`. | Games under one Windows user can share Xbox state, worlds and options. **Comptes → Jouer à plusieurs** uses Windows `runas /profile` for one opted-in GDK instance per user. |
+
+To try separate Windows profiles, choose and save **Mon instance** in **Comptes** under each existing Windows user. Sign into Xbox in the game as each user. Close the other launchers. Enter up to three other Windows account names in the first launcher and save. **Lancer ensemble** asks Windows for each sign-in and checks that distinct game processes remain active together. Windows users are compared by SID, including aliases. See the [walkthrough](docs/DEMARRAGE.md#lancer-ensemble-sur-xbox--gdk).
 
 **Never open the same world twice.** The launcher stores labels and playtime locally. Microsoft authentication belongs to the game and Windows. A label cannot select or guarantee a different Xbox session. Gaming Services may require a separate interactive Windows sign-in. Real-game concurrency needs validation on your build, especially [Xbox 1.26.52](https://github.com/Wyze3306/Velyx/issues/1).
 
@@ -56,7 +58,7 @@ Four profiles come with it (Global, PvP, Performance, Survival). You can keep
 restore points and export a profile or a theme as one line of text to send to a
 friend.
 
-**63 registered modules.** The launcher exposes 60 profile modules and their 870 settings. The three interface modules are managed in game. Movement and camera, HUD readouts, a crosshair designer,
+**64 registered modules.** The launcher exposes 61 profile modules and their 901 settings. The three interface modules are managed in game. Movement and camera, HUD readouts, a crosshair designer,
 accessibility options, screen filters (colour blindness aids included),
 screenshots with a thumbnail gallery, clip markers, a benchmark, and privacy and
 streamer modes are included.
@@ -92,6 +94,10 @@ this way gets a badge before their name in the chat and on their nametag.
 
 Velyx also writes a crash report that names the module that was running, checks
 GitHub for new releases, and walks you through a short setup the first time.
+
+**Java Motion.** Import the [original resource pack](packs/velyx-java) from **Modules → Animations Java** and enable it under Minecraft’s global resources. It supplies first-person arm, item and walk animations. The separate client preset adds a click timer and an interpolated sprint FOV when supported. The timer is visual and does not change hit timing.
+
+**In-game checklist.** In a private test world, open **Diagnostics → Test modules**. Every module has its own check. The report in the instance’s `logs` directory records manual observations, blocked modules and untested items together with client and game versions. No module passes automatically.
 
 ## Compatibility
 

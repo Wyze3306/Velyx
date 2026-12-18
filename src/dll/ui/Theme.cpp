@@ -1,13 +1,20 @@
 #include "Theme.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <fstream>
+#include <iterator>
+#include <memory>
+#include <optional>
 
 #include <json/json.hpp>
 
 #include "core/Log.hpp"
 #include "core/Paths.hpp"
 #include "core/Strings.hpp"
+#include "dll/config/JsonFile.hpp"
 #include "dll/event/Events.hpp"
 
 namespace velyx {
@@ -16,7 +23,13 @@ namespace {
 constexpr const char* kLog = "Theme";
 constexpr const char* kExtension = ".velyxtheme";
 
-const char* kBuiltInNames[] = {"Velyx", "Velyx Light", "Night", "Contrast"};
+static_assert(sizeof(ThemeLimits) == 12 && offsetof(ThemeLimits, textScale) == 8);
+static_assert(sizeof(Color) == 4 * sizeof(float));
+extern "C" const char* velyx_builtin_themes();
+extern "C" char* velyx_resolve_theme(const char* schema, const char* data, size_t size);
+extern "C" void velyx_free_theme(char*);
+extern "C" void velyx_theme_limits(const ThemeLimits* layers, ThemeLimits* result);
+extern "C" void velyx_theme_accent(Color* rgba, std::uint64_t millis, float speed, bool deep);
 
 nlohmann::json colorToJson(const Color& color) { return color.toHex(true); }
 
@@ -25,31 +38,19 @@ Color colorFromJson(const nlohmann::json& node, const Color& fallback) {
     return fallback;
 }
 
-const char* easingName(Easing easing) {
-    switch (easing) {
-        case Easing::Linear:     return "linear";
-        case Easing::OutQuad:    return "outQuad";
-        case Easing::OutCubic:   return "outCubic";
-        case Easing::OutQuart:   return "outQuart";
-        case Easing::OutExpo:    return "outExpo";
-        case Easing::InOutQuad:  return "inOutQuad";
-        case Easing::InOutCubic: return "inOutCubic";
-        case Easing::OutBack:    return "outBack";
-        case Easing::OutElastic: return "outElastic";
-    }
-    return "outCubic";
+constexpr std::array<std::string_view, 9> kEasingNames{
+    "linear", "outQuad", "outCubic", "outQuart", "outExpo", "inOutQuad", "inOutCubic",
+    "outBack", "outElastic"
+};
+
+std::string_view easingName(Easing easing) {
+    const auto index = static_cast<size_t>(easing);
+    return index < kEasingNames.size() ? kEasingNames[index] : "outCubic";
 }
 
-Easing easingFromName(const std::string& name) {
-    if (name == "linear")     return Easing::Linear;
-    if (name == "outQuad")    return Easing::OutQuad;
-    if (name == "outQuart")   return Easing::OutQuart;
-    if (name == "outExpo")    return Easing::OutExpo;
-    if (name == "inOutQuad")  return Easing::InOutQuad;
-    if (name == "inOutCubic") return Easing::InOutCubic;
-    if (name == "outBack")    return Easing::OutBack;
-    if (name == "outElastic") return Easing::OutElastic;
-    return Easing::OutCubic;
+Easing easingFromName(std::string_view name) {
+    const auto it = std::ranges::find(kEasingNames, name);
+    return it == kEasingNames.end() ? Easing::OutCubic : static_cast<Easing>(it - kEasingNames.begin());
 }
 
 nlohmann::json serialize(const Theme& theme) {
@@ -167,20 +168,52 @@ Theme deserialize(const nlohmann::json& json) {
     return theme;
 }
 
+const std::vector<Theme>& builtIns() {
+    static const std::vector<Theme> themes = [] {
+        std::vector<Theme> result;
+        for (const auto& doc : nlohmann::json::parse(velyx_builtin_themes())) {
+            result.push_back(deserialize(doc));
+        }
+        return result;
+    }();
+    return themes;
+}
+
+std::optional<Theme> readTheme(std::string_view bytes) {
+    static const std::string schema = serialize(Theme{}).dump();
+    const std::unique_ptr<char, decltype(&velyx_free_theme)> resolved(
+        velyx_resolve_theme(schema.c_str(), bytes.data(), bytes.size()), &velyx_free_theme);
+    if (!resolved) return std::nullopt;
+    try {
+        return deserialize(nlohmann::json::parse(resolved.get()));
+    } catch (const nlohmann::json::exception& e) {
+        Log::warn(kLog, "invalid theme: {}", e.what());
+        return std::nullopt;
+    }
+}
+
+std::optional<Theme> readThemeFile(const std::filesystem::path& path) {
+    std::ifstream stream(path, std::ios::binary);
+    if (!stream) return std::nullopt;
+    const std::string bytes(std::istreambuf_iterator<char>{stream}, {});
+    return readTheme(bytes);
+}
+
+Color animatedAccent(Color color, float speed, bool deep) {
+    using namespace std::chrono;
+    const auto now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+    velyx_theme_accent(&color, static_cast<std::uint64_t>(now), speed, deep);
+    return color;
+}
+
 }
 
 Color Theme::liveAccent() const {
-    if (!rgbAccent) return accent;
-
-    float h, s, v;
-    accent.toHsv(h, s, v);
-
-    return rainbow(rgbSpeed, s, v);
+    return rgbAccent ? animatedAccent(accent, rgbSpeed, false) : accent;
 }
 
 Color Theme::liveAccentDeep() const {
-    if (!rgbAccent) return accentDeep;
-    return liveAccent().darken(0.18f);
+    return rgbAccent ? animatedAccent(accent, rgbSpeed, true) : accentDeep;
 }
 
 float Theme::motion(float base) const {
@@ -204,106 +237,26 @@ const Theme& ThemeManager::active() {
     auto& manager = get();
     if (!manager.dirty_) return manager.effective_;
 
-    const auto& access = manager.limits_[static_cast<size_t>(ThemeLayer::Accessibility)];
-    const auto* contrast = access.contrast ? manager.find("Contrast") : nullptr;
+    ThemeLimits limits;
+    velyx_theme_limits(manager.limits_.data(), &limits);
+    const auto* contrast = limits.contrast ? manager.find("Contrast") : nullptr;
     auto& effective = manager.effective_;
     effective = contrast ? *contrast : manager.current_;
-    for (const auto& layer : manager.limits_) {
-        if (layer.noBlur) effective.blur = false;
-        if (layer.noShadows) effective.shadows = false;
-        if (layer.noMotion) effective.animationSpeed = 0.f;
-        if (layer.thickBorders) effective.borderWidth = std::max(2.f, effective.borderWidth);
-        if (layer.textScale > 0.f) effective.fontScale = layer.textScale;
-    }
+    if (limits.noBlur) effective.blur = false;
+    if (limits.noShadows) effective.shadows = false;
+    if (limits.noMotion) effective.animationSpeed = 0.f;
+    if (limits.thickBorders) effective.borderWidth = std::max(2.f, effective.borderWidth);
+    if (limits.textScale > 0.f) effective.fontScale = limits.textScale;
     manager.dirty_ = false;
     return effective;
 }
 
 bool ThemeManager::isBuiltIn(const std::string& name) {
-    return std::ranges::any_of(kBuiltInNames,
-                               [&](const char* builtIn) { return name == builtIn; });
-}
-
-void ThemeManager::registerBuiltIns() {
-    Theme velyx;
-    velyx.description = "Lavender on midnight blue.";
-    velyx.background = Color::rgb8(25, 24, 46);
-    velyx.backgroundDeep = Color::rgb8(17, 15, 34);
-    velyx.surface = Color::rgb8(36, 33, 61);
-    velyx.surfaceHover = Color::rgb8(50, 45, 80);
-    velyx.border = Color::rgb8(71, 66, 103);
-    velyx.accent = Color::rgb8(188, 166, 255);
-    velyx.accentDeep = Color::rgb8(146, 121, 233);
-    velyx.accentGlow = Color::rgb8(225, 195, 255);
-    velyx.text = Color::rgb8(246, 243, 255);
-    velyx.textMuted = Color::rgb8(196, 190, 222);
-    velyx.textDim = Color::rgb8(169, 163, 201);
-    velyx.warning = Color::rgb8(255, 190, 149);
-    velyx.radius = 11.f;
-    velyx.panelRadius = 18.f;
-    themes_.push_back(velyx);
-
-    Theme light = velyx;
-    light.name = "Velyx Light";
-    light.description = "Violet on soft white.";
-    light.background = Color::rgb8(246, 245, 254);
-    light.backgroundDeep = Color::rgb8(234, 231, 251);
-    light.surface = Color::rgb8(255, 255, 255);
-    light.surfaceHover = Color::rgb8(238, 234, 255);
-    light.border = Color::rgb8(210, 204, 230);
-    light.accent = Color::rgb8(103, 72, 221);
-    light.accentDeep = Color::rgb8(81, 52, 192);
-    light.accentGlow = Color::rgb8(166, 143, 254);
-    light.text = Color::rgb8(37, 33, 68);
-    light.textMuted = Color::rgb8(84, 79, 114);
-    light.textDim = Color::rgb8(102, 95, 131);
-    light.success = Color::rgb8(23, 117, 84);
-    light.warning = Color::rgb8(155, 67, 25);
-    light.danger = Color::rgb8(184, 45, 69);
-    light.shadowColor = Color::rgb8(35, 29, 66, 38);
-    light.panelOpacity = 0.98f;
-    themes_.push_back(light);
-
-    Theme contrast;
-    contrast.name = "Night";
-    contrast.description = "Darker and tighter, for PvP.";
-    contrast.background = Color::rgb8(10, 11, 13);
-    contrast.backgroundDeep = Color::rgb8(0, 0, 0);
-    contrast.surface = Color::rgb8(18, 20, 23);
-    contrast.surfaceHover = Color::rgb8(30, 33, 38);
-    contrast.border = Color::rgb8(38, 42, 48);
-    contrast.accent = Color::rgb8(0, 240, 132);
-    contrast.accentDeep = Color::rgb8(0, 180, 100);
-    contrast.radius = 6.f;
-    contrast.panelRadius = 10.f;
-    contrast.blur = false;
-    contrast.shadowSpread = 10.f;
-    themes_.push_back(contrast);
-
-    Theme access;
-    access.name = "Contrast";
-    access.description = "No animation, no blur, maximum contrast.";
-    access.background = Color::rgb8(0, 0, 0);
-    access.backgroundDeep = Color::rgb8(0, 0, 0);
-    access.surface = Color::rgb8(20, 20, 20);
-    access.surfaceHover = Color::rgb8(44, 44, 44);
-    access.border = Color::rgb8(255, 255, 255);
-    access.accent = Color::rgb8(0, 255, 140);
-    access.accentDeep = Color::rgb8(0, 200, 110);
-    access.text = Color::rgb8(255, 255, 255);
-    access.textMuted = Color::rgb8(224, 224, 224);
-    access.textDim = Color::rgb8(190, 190, 190);
-    access.borderWidth = 2.f;
-    access.fontScale = 1.15f;
-    access.blur = false;
-    access.shadows = false;
-    access.animationSpeed = 0.f;
-    themes_.push_back(access);
+    return std::ranges::any_of(builtIns(), [&](const Theme& entry) { return entry.name == name; });
 }
 
 void ThemeManager::load() {
-    themes_.clear();
-    registerBuiltIns();
+    themes_ = builtIns();
 
     std::error_code ec;
     std::filesystem::create_directories(Paths::themes(), ec);
@@ -313,26 +266,19 @@ void ThemeManager::load() {
         if (!entry.is_regular_file(ec)) continue;
         if (entry.path().extension() != kExtension) continue;
 
-        std::ifstream stream(entry.path());
-        nlohmann::json json;
-        try {
-            stream >> json;
-        } catch (const std::exception& e) {
-            Log::warn(kLog, "{} is not valid JSON: {}", entry.path().filename().string(), e.what());
+        auto entryTheme = readThemeFile(entry.path());
+        if (!entryTheme) {
+            Log::warn(kLog, "invalid theme file: {}", strings::toUtf8(entry.path().filename().native()));
             continue;
         }
-
-        Theme theme = deserialize(json);
-        if (theme.name.empty()) theme.name = entry.path().stem().string();
-
-        if (isBuiltIn(theme.name)) theme.name += " (copy)";
-
-        themes_.push_back(std::move(theme));
+        if (entryTheme->name.empty()) entryTheme->name = strings::toUtf8(entry.path().stem().native());
+        if (isBuiltIn(entryTheme->name)) entryTheme->name += " (copy)";
+        themes_.push_back(std::move(*entryTheme));
         ++loaded;
     }
 
     mutableCurrent() = themes_.front();
-    Log::info(kLog, "{} built-in + {} user theme(s)", std::size(kBuiltInNames), loaded);
+    Log::info(kLog, "{} built-in + {} user theme(s)", builtIns().size(), loaded);
 }
 
 const Theme* ThemeManager::find(const std::string& name) const {
@@ -361,17 +307,11 @@ bool ThemeManager::save(const Theme& theme) {
     Theme copy = theme;
     if (isBuiltIn(copy.name)) copy.name += " (copy)";
 
-    std::error_code ec;
-    std::filesystem::create_directories(Paths::themes(), ec);
-
     const auto path = Paths::themes() / (Paths::sanitize(copy.name) + kExtension);
-
-    std::ofstream stream(path);
-    if (!stream) {
+    if (!saveJson(path, serialize(copy))) {
         Log::error(kLog, "could not write {}", path.string());
         return false;
     }
-    stream << serialize(copy).dump(2);
 
     if (auto* existing = const_cast<Theme*>(find(copy.name))) {
         *existing = copy;
@@ -397,7 +337,7 @@ bool ThemeManager::remove(const std::string& name) {
 
     std::erase_if(themes_, [&](const Theme& t) { return t.name == name; });
 
-    if (current_.name == name) apply(kBuiltInNames[0]);
+    if (current_.name == name) apply(builtIns().front().name);
     return true;
 }
 
@@ -413,22 +353,11 @@ bool ThemeManager::exportTo(const std::string& name, const std::filesystem::path
 }
 
 bool ThemeManager::importFrom(const std::filesystem::path& source, std::string* importedName) {
-    std::ifstream stream(source);
-    if (!stream) return false;
-
-    nlohmann::json json;
-    try {
-        stream >> json;
-    } catch (const std::exception& e) {
-        Log::warn(kLog, "import failed: {}", e.what());
-        return false;
-    }
-
-    Theme theme = deserialize(json);
-    if (theme.name.empty()) theme.name = source.stem().string();
-
-    if (!save(theme)) return false;
-    if (importedName) *importedName = theme.name;
+    auto imported = readThemeFile(source);
+    if (!imported) return false;
+    if (imported->name.empty()) imported->name = strings::toUtf8(source.stem().native());
+    if (!save(*imported)) return false;
+    if (importedName) *importedName = current_.name;
     return true;
 }
 
@@ -452,18 +381,11 @@ bool ThemeManager::importCode(std::string_view code, std::string* importedName) 
         return false;
     }
 
-    Theme theme;
-    try {
-        theme = deserialize(nlohmann::json::parse(*decoded));
-    } catch (const std::exception& e) {
-        Log::warn(kLog, "theme code could not be parsed: {}", e.what());
-        return false;
-    }
-
-    if (theme.name.empty()) theme.name = "Theme imported";
-    if (!save(theme)) return false;
-
-    if (importedName) *importedName = theme.name;
+    auto imported = readTheme(*decoded);
+    if (!imported) return false;
+    if (imported->name.empty()) imported->name = "Theme imported";
+    if (!save(*imported)) return false;
+    if (importedName) *importedName = current_.name;
     return true;
 }
 

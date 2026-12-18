@@ -29,6 +29,7 @@
 #include "dll/memory/Signatures.hpp"
 #include "dll/module/ModuleManager.hpp"
 #include "dll/ui/Notifications.hpp"
+#include "dll/ui/ModuleVerification.hpp"
 #include "dll/ui/Theme.hpp"
 #include "dll/ui/Ui.hpp"
 
@@ -65,7 +66,8 @@ struct Essential {
 };
 constexpr Essential kEssentials[] = {
     {"fps", "See your frame rate.", {"scale", "background", "showLows"}},
-    {"crosshair", "Customise your crosshair.", {"scale", "thickness", "useThemeAccent"}},
+    {"crosshair", "Customise your crosshair.",
+     {"scale", "thickness", "useThemeAccent", "javaAttackIndicator"}},
     {"keystrokes", "Show your movement keys and clicks.", {"keySize", "showMouse", "showSpace"}},
     {"fullbright", "Brighten dark places.", {"lift", "skipMenus", "fade"}},
     {"frame_limiter", "Save power in background windows.",
@@ -128,6 +130,8 @@ ClickGui::ClickGui()
                      "letter, so the letter reaches the sentence instead of the menu.");
 
     settings.header("Window");
+    settings.toggle("javaMenuMotion", "Java menu animation", true,
+                    "A brief upward slide when opening the menu.");
     settings.toggle("dimBackground", "Dim the game", true);
     settings.slider("dimAmount", "Strength", 0.45f, 0.f, 0.9f);
     settings.toggle("blurBackground", "Blur the background", true);
@@ -153,8 +157,7 @@ void ClickGui::openOnSearch() {
 
 void ClickGui::onEnable() {
     WindowHook::setCaptureInput(true);
-    open_.set(0.f);
-    open_.to(1.f);
+    open_ = {};
 }
 
 void ClickGui::onDisable() {
@@ -276,10 +279,10 @@ void ClickGui::onRender(RenderTopEvent& event) {
         config().save();
     }
 
-    open_.speed = active.motion(14.f);
-    open_.update(event.deltaSeconds);
-
-    const float appear = ease(active.easing, open_.value);
+    animation::velyx_menu_step(&open_, event.deltaSeconds, active.animationSpeed,
+                               static_cast<std::uint32_t>(active.easing),
+                               settings.value<bool>("javaMenuMotion", true));
+    const float appear = open_.opacity;
     if (appear <= 0.001f) return;
 
     Ui& gui = ui();
@@ -299,9 +302,10 @@ void ClickGui::onRender(RenderTopEvent& event) {
     const float width = std::min(kWindowWidth, event.screenSize.x - 40.f);
     const float height = std::min(kWindowHeight, event.screenSize.y - 40.f);
 
-    window_ = Rect::fromSize(centre.x - width * 0.5f, centre.y - height * 0.5f, width, height);
+    window_ = Rect::fromSize(centre.x - width * 0.5f, centre.y - height * 0.5f + open_.rise,
+                             width, height);
 
-    renderer.pushScale({lerp(0.96f, 1.f, appear), lerp(0.96f, 1.f, appear)}, window_.center());
+    if (open_.scale != 1.f) renderer.pushScale({open_.scale, open_.scale}, window_.center());
     renderer.pushOpacity(appear);
 
     if (settings.value<bool>("blurBackground", true) && active.blur) {
@@ -353,7 +357,7 @@ void ClickGui::onRender(RenderTopEvent& event) {
     drawFooter(footer);
 
     renderer.popOpacity();
-    renderer.popTransform();
+    if (open_.scale != 1.f) renderer.popTransform();
 
     gui.endFrame();
 }
@@ -1286,6 +1290,18 @@ void ClickGui::drawDiagnosticsPage(const Rect& rect) {
     Ui& gui = ui();
     const auto& active = theme();
     const Signatures& signatures = Signatures::get();
+
+    static ModuleVerification tests;
+    if (tests.open) {
+        tests.draw(rect, signatures.gameVersion());
+        return;
+    }
+    if (gui.button(UiId("tests_open"), {rect.right - 190.f, rect.top + 12.f,
+                                        rect.right - 20.f, rect.top + 44.f},
+                   "Test modules", true)) {
+        tests.open = true;
+        return;
+    }
 
     gui.text("Diagnostics", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
              active.text, 17.f, FontWeight::Bold);

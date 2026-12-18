@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -13,7 +14,9 @@ public:
     struct Row {
         std::string label;
         std::string value;
-        Color valueColor{};
+        std::optional<Color> valueColor;
+        float labelWidth = 0.f;
+        float width = 0.f;
     };
 
     TextHud(std::string id, std::string name, std::string description, Vec2 defaultPosition,
@@ -32,7 +35,6 @@ protected:
 
 private:
     std::vector<Row> cached_;
-    Vec2 cachedSize_;
 };
 
 }

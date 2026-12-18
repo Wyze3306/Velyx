@@ -7,6 +7,7 @@
 #include "core/Lang.hpp"
 #include "core/Strings.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
+#include "dll/ui/AnimationCore.hpp"
 #include "dll/ui/Theme.hpp"
 
 namespace velyx {
@@ -160,11 +161,9 @@ bool Ui::hoverAndClick(const UiId& id, const Rect& rect, bool enabled) {
 }
 
 float Ui::animate(const UiId& id, bool active, float speed) {
-    Animated& animation = animations_[id.value];
-    animation.speed = theme().motion(speed);
-    animation.to(active ? 1.f : 0.f);
-    animation.update(delta_);
-    return animation.value;
+    float& value = animations_[id.value];
+    value = animation::velyx_ui_step(value, active ? 1.f : 0.f, delta_, speed, theme().animationSpeed);
+    return value;
 }
 
 void Ui::panel(const Rect& rect, float radius, bool blur) {
@@ -747,13 +746,12 @@ int Ui::segmented(const UiId& id, const Rect& rect, const std::vector<std::strin
     const float itemWidth = rect.width() / static_cast<float>(options.size());
     int result = selected;
 
-    Animated& indicator = animations_[UiId("seg_indicator", static_cast<int>(id.value)).value];
-    indicator.speed = active.motion(18.f);
-    indicator.to(static_cast<float>(selected));
-    indicator.update(delta_);
+    float& indicator = animations_[UiId("seg_indicator", static_cast<int>(id.value)).value];
+    indicator = animation::velyx_ui_step(indicator, static_cast<float>(selected), delta_, 18.f,
+                                         active.animationSpeed);
 
-    const Rect pill{rect.left + indicator.value * itemWidth + 3.f, rect.top + 3.f,
-                    rect.left + (indicator.value + 1.f) * itemWidth - 3.f, rect.bottom - 3.f};
+    const Rect pill{rect.left + indicator * itemWidth + 3.f, rect.top + 3.f,
+                    rect.left + (indicator + 1.f) * itemWidth - 3.f, rect.bottom - 3.f};
     renderer_->fillRounded(pill, active.liveAccent().fade(0.9f), active.radius * 0.8f);
 
     for (size_t i = 0; i < options.size(); ++i) {
@@ -829,7 +827,8 @@ float Ui::beginScroll(const UiId& id, const Rect& rect, float contentHeight) {
         wheel_ = 0.f;
     }
     state.target = clamp(state.target, 0.f, maximum);
-    state.offset = approach(state.offset, state.target, delta_, theme().motion(18.f));
+    state.offset = animation::velyx_ui_step(state.offset, state.target, delta_, 18.f,
+                                           theme().animationSpeed);
 
     renderer_->pushClip(rect);
     scrollStack_.push_back(id);

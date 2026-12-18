@@ -166,7 +166,7 @@ private:
     std::unordered_map<uint32_t, ScrollState> scrolls_;
     std::vector<UiId> scrollStack_;
 
-    std::unordered_map<uint32_t, Animated> animations_;
+    std::unordered_map<uint32_t, float> animations_;
     std::unordered_map<uint32_t, float> pickerHue_;
 };
 

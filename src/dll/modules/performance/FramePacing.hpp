@@ -1,54 +1,63 @@
 #pragma once
 
-#include <algorithm>
+#include <windows.h>
+#include <cstdint>
 
 namespace velyx::pacing {
 
-// A zero limit means the corresponding module isn't requesting a cap.
-constexpr int combinedLimit(int window, int battery) {
-    if (window <= 0) return std::max(0, battery);
-    return battery > 0 ? std::min(window, battery) : window;
-}
-
-// All times are in performance counter ticks. On a focus or target change,
-// present immediately and start a fresh interval. Keep small scheduling errors
-// on the same timeline, but never try to catch up a whole missed interval.
-class Schedule {
-public:
-    [[nodiscard]] bool begin(long long now, long long rate, int fps, bool focused) {
-        if (fps <= 0) {
-            *this = {};
-            return false;
-        }
-        period_ = std::max(1LL, rate / fps);
-        if (fps != fps_ || focused != focused_ || now - deadline_ >= period_) {
-            fps_ = fps;
-            focused_ = focused;
-            deadline_ = now + period_;
-            return false;
-        }
-        return true;
-    }
-
-    [[nodiscard]] long long remaining(long long now) const { return deadline_ - now; }
-
-    void advance(long long now) {
-        deadline_ += period_;
-        if (deadline_ <= now) deadline_ = now + period_;
-    }
-
-private:
-    long long deadline_ = 0;
-    long long period_ = 0;
-    int fps_ = 0;
-    bool focused_ = false;
+// Matches client-core/src/pacing.rs. State is local to each native module and
+// zero-initialized. Only the Rust side advances clocks and owns timer requests.
+struct Limits {
+    int game, background, menu, battery;
+    bool matchDisplay, precise;
 };
 
-// Called only for a positive remainder. Zero permits a short spin. Bound both
-// the busy part of foreground pacing and the wait before re-checking focus.
-constexpr unsigned sleepMilliseconds(long long remaining, long long rate, bool precise) {
-    if (precise && remaining <= rate / 4000) return 0;
-    return static_cast<unsigned>(std::clamp(remaining * 1000 / rate, 1LL, 32LL));
+struct Timer { bool wanted, raised; };
+struct Schedule {
+    long long deadline;
+    int fps;
+    bool focused;
+};
+
+struct Pacer {
+    Schedule schedule;
+    uint64_t nextCheck;
+    int refresh;
+    Timer timer;
+};
+
+struct Tuner {
+    uintptr_t originalMask;
+    uint32_t originalPriority;
+    Timer timer;
+    bool priorityChanged, maskChanged;
+};
+
+struct Changes { bool priority, affinity, timer; };
+
+struct Monitor {
+    long long lastSample;
+    uint64_t lastBusy;
+    float cpu, ram;
+    uint32_t threads;
+};
+
+struct Overlay {
+    float micros, share;
+    uint8_t severity;
+};
+
+static_assert(sizeof(Pacer) == 32 && sizeof(Tuner) == 16 && sizeof(Monitor) == 32);
+static_assert(sizeof(Limits) == 20 && sizeof(Overlay) == 12 && sizeof(Changes) == 3);
+
+extern "C" {
+int velyx_pace(Pacer*, HWND, Limits);
+Changes velyx_tune_process(Tuner*, uint8_t priority, uint8_t affinity, bool timer, HWND);
+void velyx_tune_timer(Tuner*, HWND, bool battery);
+void velyx_trim_idle_memory();
+bool velyx_sample_process(Monitor*, float interval, bool cpu, bool ram, bool threads);
+uint8_t velyx_video_memory_warning(uint64_t used, uint64_t budget, int warning);
+Overlay velyx_overlay_cost(float previous, long long elapsed, long long rate, float dt, float speed);
 }
 
 } // namespace velyx::pacing

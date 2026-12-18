@@ -46,7 +46,7 @@ private:
     std::vector<MouseEvent> queuedMouse_;
 
     std::unordered_set<std::string> locked_;
-    Animated fade_{0.f, 14.f};
+    float fade_ = 0.f;
 };
 
 }

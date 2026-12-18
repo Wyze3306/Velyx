@@ -6,6 +6,8 @@
 #include "core/Paths.hpp"
 #include "dll/Velyx.hpp"
 #include "dll/ui/Theme.hpp"
+#include "dll/ui/ModuleVerification.hpp"
+#include "dll/feature/NetworkMonitor.hpp"
 #include "dll/config/ProfileManager.hpp"
 #include "dll/feature/Services.hpp"
 #include "dll/module/ModuleManager.hpp"
@@ -15,11 +17,161 @@ namespace {
 void require(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
+// No hooks or game window. Run each module in isolation and never dispatch a
+// frame or a key to a module that could synthesize input or post a message.
+void checkEveryModule(ModuleManager& registry) {
+    registry.disableAll(ModuleManager::Interfaces::Include);
+    const auto listenerCount = events().listenerCount();
+    std::size_t hudCount = 0;
+    for (const auto& module : registry.all()) {
+        const auto check = [&](bool ok, const char* reason) {
+            if (!ok) throw std::runtime_error(module->id() + ": " + reason);
+        };
+        check(registry.find(module->id()) == module.get(), "registry lookup");
+        const auto original = module->save();
+        auto edited = original;
+        edited["favourite"] = !module->favourite();
+        edited["keybind"]["key"] = VK_F12;
+        module->load(edited);
+        check(module->save() == edited, "settings, favourite and binding round trip");
+        module->load(original);
+        check(module->save() == original, "restore after edit");
+        if (auto* hud = dynamic_cast<HudModule*>(module.get())) {
+            ++hudCount;
+            hud->moveTo({-10.f, 900.f}, {800.f, 600.f});
+            auto pos = hud->normalisedPosition();
+            check(pos.x == 0.f && pos.y == 1.f, "HUD clamps to screen");
+            hud->moveTo({200.f, 300.f}, {800.f, 600.f});
+            hud->moveTo({0.f, 0.f}, {0.f, 0.f});
+            pos = hud->normalisedPosition();
+            check(pos.x == 0.25f && pos.y == 0.5f, "HUD move and resize");
+            hud->load(original);
+        }
+        // Opt out of probes and scheduling changes before the first enable.
+        const bool meter = module->id() == "ping" || module->id() == "server_monitor";
+        if (meter) check(module->settings.set("measure", false), "disable network probes");
+        if (module->id() == "process_tuner") {
+            check(module->settings.set("priority", std::string("Leave alone")) &&
+                  module->settings.set("affinity", std::string("Leave alone")) &&
+                  module->settings.set("timerResolution", false), "disable process tuning");
+        }
+        int transitions = 0;
+        const auto handle = events().on<ModuleToggleEvent>([&](ModuleToggleEvent& e) {
+            if (e.module != module.get()) return;
+            check(!e.byUser && e.enabled == module->enabled(), "wrong event state");
+            ++transitions;
+        });
+        for (int pass = 0; pass < 2; ++pass) {
+            module->setEnabled(true, false);
+            const auto running = events().listenerCount();
+            module->setEnabled(true, false);
+            check(module->enabled() && events().listenerCount() == running, "duplicate enable");
+            check(NetworkMonitor::get().counting() == meter, "network monitor lifetime");
+            check(registry.anyInterfaceOpen() == module->isInterfaceModule(), "interface lifetime");
+            const auto live = module->save();
+            if (module->isInterfaceModule()) {
+                check(!live.contains("enabled"), "open state leaked to profile");
+            } else {
+                check(live.at("enabled") == (module->keybind().mode == Keybind::Mode::Toggle),
+                      "transient shortcut persisted");
+            }
+            module->setEnabled(false, false);
+            module->setEnabled(false, false);
+            check(!module->enabled() && !registry.anyInterfaceOpen(), "duplicate disable");
+            check(!NetworkMonitor::get().counting(), "network counter leak");
+            check(events().listenerCount() == listenerCount + 1, "listener leak");
+        }
+        events().off(handle);
+        check(transitions == 4, "wrong transition count");
+        module->load(original);
+        check(module->save() == original, "persistent side effect");
+    }
+    registry.setSafeMode(true);
+    for (const auto& module : registry.all()) {
+        if (module->essential()) continue;
+        module->setEnabled(true, false);
+        if (module->enabled() || !module->inert()) {
+            throw std::runtime_error(module->id() + ": safe mode");
+        }
+    }
+    registry.setSafeMode(false);
+    require(hudCount == registry.huds().size(), "incomplete HUD coverage");
+    std::cout << registry.all().size() << " module lifecycles, " << hudCount << " HUD layouts\n";
+}
+
+void checkVerification(ModuleManager& registry) {
+    ModuleVerification checklist;
+    const auto& fps = *registry.find("fps");
+    const auto& clock = *registry.find("clock");
+    const auto& blocked = *registry.find("auto_perspective");
+    const auto before = registry.save(ModuleManager::Interfaces::Include);
+    require(!checklist.record(blocked, "passed"), "unavailable module passed");
+    require(checklist.record(fps, "passed") && checklist.record(clock, "failed"), "mark tests");
+    require(checklist.save("test-1.0"), "report write");
+    const auto readReport = [&] {
+        std::ifstream in(checklist.path("test-1.0"), std::ios::binary);
+        return nlohmann::json::parse(in);
+    };
+    const auto report = readReport();
+    require(report.at("gameVersion") == "test-1.0" &&
+            report.at("clientVersion") == version::kFull, "wrong report version");
+    require(report.at("modules").size() == registry.all().size(), "report missing modules");
+    require(report.at("summary").at("passed") == 1 && report.at("summary").at("failed") == 1,
+            "report counted untested modules");
+    for (const auto& module : registry.all()) {
+        const auto& row = report.at("modules").at(module->id());
+        require(row.at("reason") == module->inertReason(), "missing availability reason");
+        require((row.at("status") == "blocked") == module->inert(), "blocked status");
+        require(row.at("step") != "Test in a private world.", "no specific verification step");
+    }
+    require(checklist.record(clock, "pending") && checklist.save("test-1.0"), "report correction");
+    require(readReport().at("summary").at("failed") == 0, "stale failure");
+    require(checklist.path("test-1.0") != checklist.path("test-2.0"), "report collision");
+    require(registry.save(ModuleManager::Interfaces::Include) == before,
+            "verification modified a module");
+    std::cout << "Checked local report for " << registry.all().size() << " modules\n";
+}
+
+void checkCameraEvents(ModuleManager& registry) {
+    registry.disableAll(ModuleManager::Interfaces::Include);
+    auto* fov = registry.find("fov_changer");
+    fov->settings.set("overrideAll", true);
+    fov->settings.set("fov", 95.f);
+    fov->setEnabled(true);
+    FovEvent field;
+    events().emit(field);
+    require(field.fov == 95.f, "custom FOV");
+    fov->setEnabled(false);
+    auto* sensitivity = registry.find("sens_multiplier");
+    sensitivity->settings.set("separateAxes", true);
+    sensitivity->settings.set("horizontal", 2.f);
+    sensitivity->settings.set("vertical", 0.5f);
+    sensitivity->setEnabled(true);
+    TurnDeltaEvent turn;
+    turn.yaw = 4.f;
+    turn.pitch = -6.f;
+    events().emit(turn);
+    require(turn.yaw == 8.f && turn.pitch == -3.f, "separate sensitivity");
+    sensitivity->setEnabled(false);
+    events().emit(turn);
+    require(turn.yaw == 8.f && turn.pitch == -3.f, "sensitivity after disable");
+    auto* benchmark = registry.find("benchmark");
+    benchmark->settings.set("duration", 5);
+    benchmark->settings.set("applySuggestion", false);
+    benchmark->setEnabled(true);
+    FrameEvent frame;
+    frame.deltaSeconds = 1.f;
+    for (int i = 0; i < 4; ++i) events().emit(frame);
+    require(benchmark->enabled(), "benchmark stopped early");
+    events().emit(frame);
+    require(!benchmark->enabled(), "benchmark did not complete");
+}
+
 }
 
 int main(int argc, char** argv) try {
     const auto root = std::filesystem::temp_directory_path() /
-        ("velyx-test-" + std::to_string(GetCurrentProcessId()));
+        ("velyx-test-" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(GetTickCount64()));
     require(std::filesystem::create_directory(root), "test directory in use");
     Paths::setRoot(root);
     Paths::ensureLayout();
@@ -157,10 +309,17 @@ int main(int argc, char** argv) try {
     f2.down = true;
     f2.key = VK_F2;
     events().emit(f2);
-    require(!Velyx::get().screenshotMode(), "disabled capture key");
+    RenderTopEvent overlay;
+    overlay.renderer = &Velyx::get().renderer();
+    overlay.screenSize = {1280.f, 720.f};
+    overlay.deltaSeconds = 1.f / 60.f;
+    events().emit(overlay);
+    require(!Velyx::get().screenshotMode() && !Velyx::get().hideClientUi(), "disabled capture key");
     capture->settings.set("hideHud", false);
     capture->setEnabled(true);
     events().emit(f2);
+    require(!Velyx::get().hideClientUi(), "capture key changed state outside render thread");
+    events().emit(overlay);
     require(!Velyx::get().screenshotMode() && Velyx::get().hideClientUi(), "independent capture flags");
     capture->setEnabled(false);
     require(!Velyx::get().hideClientUi(), "cancelled capture left the menu hidden");
@@ -174,6 +333,9 @@ int main(int argc, char** argv) try {
     registry.setSafeMode(false);
     require(pm.switchTo("Global") && fps->enabled() && fps->settings.value<float>("scale") == 2.f,
             "safe mode overwrote the profile");
+    checkCameraEvents(registry);
+    checkEveryModule(registry);
+    checkVerification(registry);
     registry.shutdown();
     events().clear();
     std::filesystem::remove_all(root);

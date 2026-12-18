@@ -3,21 +3,35 @@ mod app;
 mod editor;
 mod engine;
 mod files;
+#[cfg(windows)]
+mod identity;
+mod java;
 mod model;
 mod options;
 mod patcher;
 mod platform;
+mod sessions;
 mod style;
 mod tuning;
 
-use anyhow::{Context, Result};
+#[cfg(not(windows))]
+use anyhow::Context;
+use anyhow::Result;
 use eframe::egui;
+#[cfg(not(windows))]
 use std::path::PathBuf;
 
 fn launch() -> Result<()> {
     #[cfg(windows)]
-    let root =
-        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA introuvable")?).join("Velyx");
+    let root = identity::roaming()?.join("Velyx");
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--velyx-session")) {
+        let args = std::env::args_os()
+            .skip(2)
+            .map(|s| s.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        return sessions::receive(&root, &args);
+    }
     #[cfg(not(windows))]
     let root = PathBuf::from(
         std::env::var_os("VELYX_HOME")

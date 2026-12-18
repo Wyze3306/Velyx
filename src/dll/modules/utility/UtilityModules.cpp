@@ -1,28 +1,20 @@
 #include "UtilityModules.hpp"
+#include "UtilityCore.hpp"
 
 #include <windows.h>
 
-#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <string>
-#include <unordered_map>
-#include <vector>
 
-#include <json/json.hpp>
-
-#include "core/Log.hpp"
 #include "core/Paths.hpp"
-#include "core/Strings.hpp"
 #include "dll/Velyx.hpp"
 #include "dll/feature/Clipboard.hpp"
 #include "dll/feature/Services.hpp"
 #include "dll/module/ModuleManager.hpp"
-#include "dll/render/ColorMatrix.hpp"
 #include "dll/sdk/Camera.hpp"
 #include "dll/sdk/Game.hpp"
 #include "dll/ui/Notifications.hpp"
@@ -30,8 +22,6 @@
 
 namespace velyx {
 namespace {
-
-constexpr const char* kLog = "Utility";
 
 // Brightness the game never offered, done to the picture rather than to the game. No
 // signature, no hook, no gamma register: the overlay already owns a colour matrix over
@@ -57,47 +47,21 @@ public:
         addKeywords({"fullbright", "brightness", "gamma", "night", "cave", "light"});
     }
 
-    void onEnable() override { strength_.to(1.f); }
-    void onDisable() override { strength_.set(0.f); }
+    void onDisable() override { strength_ = 0.f; }
 
 private:
     void onRender(RenderEvent& event) {
-        const float fade = settings.value<float>("fade", 0.35f);
-        strength_.speed = fade > 0.01f ? 1.f / fade : 1000.f;
-        strength_.to(1.f);
-        strength_.update(event.deltaSeconds);
-
-        if (strength_.value <= 0.01f) return;
-        if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
-
-        const float amount = strength_.value;
-        const float lift = settings.value<float>("lift", 0.35f) * amount;
-        const float gain = 1.f + (settings.value<float>("gain", 1.05f) - 1.f) * amount;
-        const float saturation = 1.f + (settings.value<float>("saturation", 1.12f) - 1.f) * amount;
-
-        if (lift <= 0.001f && std::abs(gain - 1.f) <= 0.001f &&
-            std::abs(saturation - 1.f) <= 0.001f) {
-            return;
-        }
-
-        ColorMatrix matrix = kIdentityMatrix;
-        if (lift > 0.001f) matrix = multiply(matrix, liftMatrix(lift));
-        if (std::abs(gain - 1.f) > 0.001f) matrix = multiply(matrix, gainMatrix(gain));
-        if (std::abs(saturation - 1.f) > 0.001f) {
-            matrix = multiply(matrix, saturationMatrix(saturation));
-        }
-
+        const auto grade = utility::velyx_brightness(
+            strength_, event.deltaSeconds, settings.value<float>("fade", 0.35f),
+            settings.value<float>("lift", 0.35f), settings.value<float>("gain", 1.05f),
+            settings.value<float>("saturation", 1.12f));
+        strength_ = grade.strength;
+        if (!grade.active || (event.guiOpen && settings.value<bool>("skipMenus", true))) return;
         event.renderer->colorMatrix(
-            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), matrix.data());
+            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), grade.matrix);
     }
 
-    Animated strength_{0.f, 3.f};
-};
-
-struct Waypoint {
-    std::string name;
-    Vec3 position;
-    Color color = palette::kMint;
+    float strength_ = 0.f;
 };
 
 // One file for every world, keyed by the server or the world it was dropped in, so a
@@ -124,112 +88,37 @@ public:
         return key_;
     }
 
-    [[nodiscard]] std::vector<Waypoint>& current() {
-        load();
-        return worlds_[worldKey()];
+    size_t count() { return utility::velyx_waypoints_count(store_, worldKey().c_str()); }
+
+    bool marker(size_t index, Vec3 eye, float range, utility::Marker& result) const {
+        return utility::velyx_waypoints_get(store_, key_.c_str(), index, eye, range, &result);
     }
 
-    void add(Waypoint point) {
-        current().push_back(std::move(point));
-        save();
-    }
-
-    bool removeNearest(const Vec3& position, float within) {
-        std::vector<Waypoint>& list = current();
-        if (list.empty()) return false;
-
-        auto nearest = list.end();
-        float best = within;
-
-        for (auto it = list.begin(); it != list.end(); ++it) {
-            const float distance = it->position.distanceTo(position);
-            if (distance > best) continue;
-            best = distance;
-            nearest = it;
-        }
-
-        if (nearest == list.end()) return false;
-
-        list.erase(nearest);
-        save();
-        return true;
-    }
-
-    void clear() {
-        current().clear();
-        save();
-    }
-
-    void save() const {
-        nlohmann::json document = nlohmann::json::object();
-
-        for (const auto& [key, list] : worlds_) {
-            nlohmann::json array = nlohmann::json::array();
-            for (const Waypoint& point : list) {
-                array.push_back({{"name", point.name},
-                                 {"x", point.position.x},
-                                 {"y", point.position.y},
-                                 {"z", point.position.z},
-                                 {"color", point.color.toHex(true)}});
-            }
-            document[key] = std::move(array);
-        }
-
-        try {
-            std::ofstream file(path());
-            if (file) file << document.dump(2);
-        } catch (const std::exception& error) {
-            Log::warn(kLog, "waypoints could not be written: {}", error.what());
-        }
+    int edit(utility::Edit action, Vec3 at = {}, const std::string& name = {},
+             Color color = palette::kMint) {
+        const int result = utility::velyx_waypoints_edit(
+            store_, worldKey().c_str(), action, at, name.c_str(), color.toHex(true).c_str());
+        if (result < 0) Notifications::error("Waypoints", "Could not save markers.");
+        return result;
     }
 
 private:
-    WaypointStore() = default;
-
-    [[nodiscard]] static std::filesystem::path path() {
-        return Paths::waypoints() / "waypoints.json";
+    WaypointStore() {
+        const auto path = (Paths::waypoints() / "waypoints.json").u8string();
+        store_ = utility::velyx_waypoints_open(reinterpret_cast<const char*>(path.c_str()));
     }
-
-    void load() {
-        if (loaded_) return;
-        loaded_ = true;
-
-        try {
-            std::ifstream file(path());
-            if (!file) return;
-
-            nlohmann::json document;
-            file >> document;
-            if (!document.is_object()) return;
-
-            for (const auto& [key, array] : document.items()) {
-                if (!array.is_array()) continue;
-
-                std::vector<Waypoint>& list = worlds_[key];
-                for (const auto& entry : array) {
-                    Waypoint point;
-                    point.name = entry.value("name", std::string("Point"));
-                    point.position = {entry.value("x", 0.f), entry.value("y", 0.f),
-                                      entry.value("z", 0.f)};
-                    point.color = Color::fromHex(entry.value("color", std::string("#3DDC84")),
-                                                 palette::kMint);
-                    list.push_back(std::move(point));
-                }
-            }
-        } catch (const std::exception& error) {
-            Log::warn(kLog, "waypoints could not be read: {}", error.what());
-        }
-    }
+    WaypointStore(const WaypointStore&) = delete;
+    WaypointStore& operator=(const WaypointStore&) = delete;
+    ~WaypointStore() { utility::velyx_waypoints_close(store_); }
 
     static const std::string& local() {
         static const std::string name = "local";
         return name;
     }
 
-    std::unordered_map<std::string, std::vector<Waypoint>> worlds_;
+    utility::Waypoints* store_ = nullptr;
     std::string keySource_;
     std::string key_ = "local";
-    bool loaded_ = false;
 };
 
 // A marker in the world, drawn where it is and pinned to the edge when it is behind
@@ -252,7 +141,7 @@ public:
                          Keybind{VK_F7, false, true, false, Keybind::Mode::Once});
         settings.color("color", "Colour", palette::kMint);
         settings.button("clear", "Remove them all", [] {
-            WaypointStore::get().clear();
+            if (WaypointStore::get().edit(utility::Edit::Clear) < 0) return;
             Notifications::info("Waypoints", "All of this world's markers are gone.");
         });
 
@@ -269,6 +158,11 @@ public:
         on(&Waypoints::onRender);
 
         addKeywords({"waypoint", "marker", "navigation", "base", "coordinates"});
+    }
+
+    void onDisable() override {
+        pendingDrop_.store(false);
+        pendingRemove_.store(false);
     }
 
 private:
@@ -297,26 +191,20 @@ private:
         if (!player.valid) return;
 
         if (drop) {
-            Waypoint point;
-            point.name = settings.value<std::string>("nextName", "");
-            if (point.name.empty()) {
-                point.name = std::format("Point {}", WaypointStore::get().current().size() + 1);
+            auto& store = WaypointStore::get();
+            std::string name = settings.value<std::string>("nextName", "");
+            if (name.empty()) name = std::format("Point {}", store.count() + 1);
+            if (store.edit(utility::Edit::Add, player.position, name,
+                           settings.value<Color>("color", palette::kMint)) > 0) {
+                settings.set("nextName", SettingValue{std::string{}});
+                Notifications::success("Waypoint dropped", name);
             }
-            point.position = player.position;
-            point.color = settings.value<Color>("color", palette::kMint);
-
-            WaypointStore::get().add(point);
-            settings.set("nextName", SettingValue{std::string{}});
-
-            Notifications::success("Waypoint dropped", point.name);
         }
 
         if (remove) {
-            if (WaypointStore::get().removeNearest(player.position, 24.f)) {
-                Notifications::info("Waypoint removed");
-            } else {
-                Notifications::warning("Waypoints", "Nothing within twenty-four blocks.");
-            }
+            const int result = WaypointStore::get().edit(utility::Edit::Remove, player.position);
+            if (result > 0) Notifications::info("Waypoint removed");
+            if (result == 0) Notifications::warning("Waypoints", "Nothing within twenty-four blocks.");
         }
     }
 
@@ -327,8 +215,9 @@ private:
         if (settings.value<bool>("hideInMenus", true) && sdk::game().inMenu()) return;
         if (!sdk::camera().valid()) return;
 
-        const std::vector<Waypoint>& list = WaypointStore::get().current();
-        if (list.empty()) return;
+        auto& store = WaypointStore::get();
+        const size_t count = store.count();
+        if (count == 0) return;
 
         Renderer& renderer = *event.renderer;
         const Theme& active = theme();
@@ -349,64 +238,34 @@ private:
         const Rect screen = Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y);
         const Rect safe = screen.inflated(-inset);
 
-        for (const Waypoint& point : list) {
-            const float distance = point.position.distanceTo(eye);
-            if (distance > range) continue;
-
-            std::string label = point.name;
-            if (settings.value<bool>("showDistance", true)) {
-                label += std::format("  {} m", static_cast<int>(distance));
-            }
-            if (settings.value<bool>("showHeight", true)) {
-                const int height = static_cast<int>(std::round(point.position.y - eye.y));
-                if (std::abs(height) >= 2) label += std::format("  {}{}", height > 0 ? "↑" : "↓",
-                                                                std::abs(height));
-            }
-
+        const bool showDistance = settings.value<bool>("showDistance", true);
+        const bool showHeight = settings.value<bool>("showHeight", true);
+        for (size_t i = 0; i < count; ++i) {
+            utility::Marker point{};
+            if (!store.marker(i, eye, range, point)) continue;
+            const auto& c = point.color;
+            const auto color = Color::rgb8(c[0], c[1], c[2], c[3]);
             Vec2 anchor;
             const bool inFront = view.project({point.position.x, point.position.y + 1.f,
                                                point.position.z}, anchor);
-
-            if (inFront && safe.contains(anchor)) {
-                drawMarker(renderer, anchor, label, point.color, spec, false);
-                continue;
+            const bool onEdge = !inFront || !safe.contains(anchor);
+            if (onEdge) {
+                if (!edges) continue;
+                const Vec3 delta = point.position - eye;
+                const Vec2 direction = inFront ? anchor - screen.center()
+                    : Vec2{delta.dot(view.right()), -delta.dot(view.forward())};
+                const auto edge = utility::velyx_marker_edge(
+                    {event.screenSize.x, event.screenSize.y}, inset, {direction.x, direction.y});
+                anchor = {edge.x, edge.y};
             }
-            if (!edges) continue;
 
-            drawMarker(renderer, edgePosition(point.position, eye, safe, anchor, inFront), label,
-                       point.color.fade(0.8f), spec, true);
+            std::string label(point.name, point.len);
+            if (showDistance) label += std::format("  {} m", point.distance);
+            if (showHeight && std::abs(point.height) >= 2) {
+                label += std::format("  {}{}", point.height > 0 ? "↑" : "↓", std::abs(point.height));
+            }
+            drawMarker(renderer, anchor, label, onEdge ? color.fade(0.8f) : color, spec, onEdge);
         }
-    }
-
-    // Where a marker sits once it has left the picture. In front, the projection still
-    // says which way; behind, only the bearing does — and a bearing is what you want
-    // anyway, because it says which way to turn.
-    static Vec2 edgePosition(const Vec3& target, const Vec3& eye, const Rect& safe, Vec2 projected,
-                             bool inFront) {
-        const Vec2 centre = safe.center();
-
-        Vec2 direction;
-        if (inFront) {
-            direction = projected - centre;
-        } else {
-            const Vec3 delta = target - eye;
-            direction = {delta.dot(sdk::camera().right()), -delta.dot(sdk::camera().forward())};
-        }
-
-        const float length = direction.length();
-        if (length < 1e-3f) return centre;
-        direction = direction / length;
-
-        // The largest step along the ray that still lands inside the box.
-        const float horizontal = std::abs(direction.x) > 1e-4f
-                                     ? safe.width() * 0.5f / std::abs(direction.x)
-                                     : 1e9f;
-        const float vertical = std::abs(direction.y) > 1e-4f
-                                   ? safe.height() * 0.5f / std::abs(direction.y)
-                                   : 1e9f;
-        const float step = std::min(horizontal, vertical);
-
-        return {centre.x + direction.x * step, centre.y + direction.y * step};
     }
 
     static void drawMarker(Renderer& renderer, Vec2 at, const std::string& label,
@@ -460,6 +319,8 @@ public:
 
         addKeywords({"macro", "chat", "message", "bind", "queue", "gg"});
     }
+
+    void onDisable() override { pending_.store(-1); }
 
 private:
     [[nodiscard]] static std::string messageId(int slot) {
@@ -546,49 +407,22 @@ public:
         addKeywords({"coordinates", "copy", "clipboard", "share", "position"});
     }
 
+    void onDisable() override {
+        pendingCopy_.store(false);
+        pendingSend_.store(false);
+    }
+
 private:
     [[nodiscard]] std::string format() const {
         const sdk::PlayerState& player = sdk::game().player();
-        const int decimals = settings.value<int>("decimals", 0);
-
-        const auto number = [decimals](float value) {
-            return strings::formatFloat(static_cast<double>(value), decimals);
-        };
-
-        const std::string style = settings.value<std::string>("format", "Plain");
-
-        if (style == "Slash command") {
-            return std::format("/tp {} {} {}", number(player.position.x), number(player.position.y),
-                               number(player.position.z));
-        }
-
-        std::string body;
-        if (style == "Just the numbers") {
-            body = std::format("{} {} {}", number(player.position.x), number(player.position.y),
-                               number(player.position.z));
-        } else {
-            body = std::format("X {}  Y {}  Z {}", number(player.position.x),
-                               number(player.position.y), number(player.position.z));
-        }
-
-        if (style == "With the dimension") {
-            body += std::format("  ({})", dimensionName(sdk::game().world().dimension));
-        }
-
-        if (settings.value<bool>("includeName", false) && !player.name.empty()) {
-            body = player.name + ": " + body;
-        }
-
-        return body;
-    }
-
-    static const char* dimensionName(int dimension) {
-        switch (dimension) {
-            case 1: return "Nether";
-            case 2: return "The End";
-            default: break;
-        }
-        return "Overworld";
+        const auto style = settings.value<std::string>("format", "Plain");
+        const bool prefix = settings.value<bool>("includeName", false);
+        std::array<char, 1024> buffer{};
+        const size_t len = utility::velyx_coordinates(
+            player.position, style.c_str(), settings.value<int>("decimals", 0),
+            sdk::game().world().dimension, prefix ? player.name.c_str() : "",
+            buffer.data(), buffer.size());
+        return std::string(buffer.data(), len);
     }
 
     static bool matches(const Keybind& bind, const KeyEvent& event) {
@@ -619,9 +453,16 @@ private:
         const std::string text = format();
         const bool notify = settings.value<bool>("notify", true);
 
+        if (text.empty()) {
+            if (notify) Notifications::warning("Coordinates", "Invalid position or player name.");
+            return;
+        }
+
         if (copy) {
             if (clipboard::copy(text)) {
-                if (notify) Notifications::success("Copied", text);
+                const auto& privacy = Privacy::get();
+                if (notify) Notifications::success("Copied", privacy.hideCoordinates ||
+                                                   privacy.hidePlayerName ? "" : text);
             } else if (notify) {
                 Notifications::error("Copy failed", "Windows refused the clipboard.");
             }

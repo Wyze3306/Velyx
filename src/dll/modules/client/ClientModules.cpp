@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <memory>
 
 #include "core/Lang.hpp"
 #include "core/Strings.hpp"
@@ -19,7 +21,7 @@
 #include "dll/feature/Screenshot.hpp"
 #include "dll/feature/Services.hpp"
 #include "dll/module/ModuleManager.hpp"
-#include "dll/render/ColorMatrix.hpp"
+#include "dll/modules/utility/UtilityCore.hpp"
 #include "dll/modules/hud/TextHud.hpp"
 #include "dll/sdk/Camera.hpp"
 #include "dll/sdk/Entities.hpp"
@@ -273,24 +275,14 @@ public:
 
 private:
     void onRender(RenderEvent& event) {
-        const float night = settings.value<float>("nightShift", 0.f);
-        const float saturation = settings.value<float>("saturation", 1.f);
-        const float contrast = settings.value<float>("contrast", 1.f);
-        const std::string colourBlind = settings.value<std::string>("colourBlind", "None");
-
-        const bool neutral = night <= 0.001f && std::abs(saturation - 1.f) <= 0.001f &&
-                             std::abs(contrast - 1.f) <= 0.001f && colourBlind == "None";
-        if (neutral) return;
         if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
-
-        ColorMatrix matrix = kIdentityMatrix;
-        if (std::abs(saturation - 1.f) > 0.001f) matrix = multiply(matrix, saturationMatrix(saturation));
-        if (std::abs(contrast - 1.f) > 0.001f) matrix = multiply(matrix, contrastMatrix(contrast));
-        if (night > 0.001f) matrix = multiply(matrix, warmthMatrix(night));
-        if (colourBlind != "None") matrix = multiply(matrix, colourBlindMatrix(colourBlind));
-
+        const auto grade = utility::velyx_screen_grade(
+            settings.value<float>("nightShift", 0.f), settings.value<float>("saturation", 1.f),
+            settings.value<float>("contrast", 1.f),
+            settings.value<std::string>("colourBlind", "None").c_str());
+        if (!grade.active) return;
         event.renderer->colorMatrix(
-            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), matrix.data());
+            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), grade.matrix);
     }
 };
 
@@ -316,6 +308,7 @@ public:
     }
 
     void onDisable() override {
+        requested_.store(false);
         pending_ = 0;
         Velyx::get().setScreenshotMode(false);
     }
@@ -328,27 +321,24 @@ private:
         if (!bind.bound() || event.key != bind.key) return;
         if (bind.ctrl != event.ctrl || bind.shift != event.shift || bind.alt != event.alt) return;
 
-        request();
+        requested_.store(true, std::memory_order_release);
     }
 
-    void request() {
-        if (pending_ > 0) return;
-
-        const bool hideHud = settings.value<bool>("hideHud", true);
-        const bool hideUi = settings.value<bool>("hideClientUi", true);
-        pending_ = hideHud || hideUi ? 3 : 1;
-        Velyx::get().setScreenshotMode(hideHud, hideUi);
-    }
-
-    void onCapture(RenderTopEvent& event) {
-        if (pending_ <= 0) return;
-
-        --pending_;
-        if (pending_ > 0) return;
+    void onCapture(RenderTopEvent&) {
+        // Only the render thread starts hiding UI and advances the countdown.
+        const bool start = requested_.exchange(false, std::memory_order_acq_rel);
+        if (!start && !pending_) return;
+        const auto step = utility::velyx_capture_step(
+            pending_, start, start && settings.value<bool>("hideHud", true),
+            start && settings.value<bool>("hideClientUi", true));
+        pending_ = step.remaining;
+        if (step.hideHud || step.hideUi) Velyx::get().setScreenshotMode(step.hideHud, step.hideUi);
+        if (!step.ready) return;
 
         const auto& world = sdk::game().world();
-        const std::string server =
-            world.serverAddress.empty() ? world.worldName : world.serverAddress;
+        const auto& privacy = Privacy::get();
+        const std::string server = privacy.hideServerAddress ? ""
+            : (world.serverAddress.empty() ? world.worldName : world.serverAddress);
 
         // The current overlay has already been drawn. Release both flags
         // before any filesystem or capture operation can fail.
@@ -367,7 +357,8 @@ private:
         }
     }
 
-    int pending_ = 0;
+    std::atomic<bool> requested_{false};
+    std::uint8_t pending_ = 0;
 };
 
 class Benchmark final : public Module {
@@ -385,65 +376,42 @@ public:
     }
 
     void onEnable() override {
-        FrameStats::get().reset();
-        elapsed_ = 0.f;
-        finished_ = false;
+        run_.reset(utility::velyx_benchmark_start());
+        reading_ = utility::velyx_benchmark_sample(run_.get(), 0.f, settings.value<int>("duration", 20));
     }
+
+    void onDisable() override { run_.reset(); }
 
 private:
     void onFrame(FrameEvent& event) {
-        if (finished_) return;
+        if (!run_) return;
+        reading_ = utility::velyx_benchmark_sample(
+            run_.get(), event.deltaSeconds, settings.value<int>("duration", 20));
+        if (reading_.remaining > 0) return;
 
-        elapsed_ += event.deltaSeconds;
-        if (elapsed_ < static_cast<float>(settings.value<int>("duration", 20))) return;
-
-        finished_ = true;
-        report();
+        if (reading_.tier < 2 && settings.value<bool>("applySuggestion", false)) {
+            Theme& active = ThemeManager::get().mutableCurrent();
+            active.blur = false;
+            active.shadows = false;
+            Velyx::get().renderer().setEffectsEnabled(theme().blur, theme().shadows);
+        }
+        static constexpr const char* verdicts[] = {
+            "Tight: performance mode is worth leaving on.",
+            "Tight: cut the blur and the shadows with performance mode.",
+            "A good balance: keep the blur, watch how many HUD elements you run.",
+            "A comfortable machine: every effect can stay on.",
+        };
+        Notifications::push(NotificationKind::Info,
+                            std::format("Benchmark: {} FPS on average, {} at 1%",
+                                        reading_.average, reading_.low),
+                            verdicts[reading_.tier], 12.f);
         setEnabled(false);
     }
 
-    void report() {
-        const FrameStats& stats = FrameStats::get();
-
-        const float average = stats.average();
-        const float low = stats.onePercentLow();
-
-        std::string verdict;
-        if (average >= 200.f && low >= 120.f) {
-            verdict = "A comfortable machine: every effect can stay on.";
-        } else if (average >= 120.f && low >= 60.f) {
-            verdict = "A good balance: keep the blur, watch how many HUD elements you run.";
-        } else if (average >= 60.f) {
-            verdict = "Tight: cut the blur and the shadows with performance mode.";
-            applyIfAsked(false, true);
-        } else {
-            verdict = "Tight: performance mode is worth leaving on.";
-            applyIfAsked(false, false);
-        }
-
-        Notifications::push(NotificationKind::Info,
-                            std::format("Benchmark: {} FPS on average, {} at 1%",
-                                        static_cast<int>(average), static_cast<int>(low)),
-                            verdict, 12.f);
-    }
-
-    void applyIfAsked(bool blur, bool shadows) {
-        if (!settings.value<bool>("applySuggestion", false)) return;
-
-        Theme& active = ThemeManager::get().mutableCurrent();
-        active.blur = blur;
-        active.shadows = shadows;
-        Velyx::get().renderer().setEffectsEnabled(theme().blur, theme().shadows);
-    }
-
     void onRender(RenderTopEvent& event) {
-        if (finished_) return;
-
+        if (!run_) return;
         const auto& active = theme();
         Renderer& renderer = *event.renderer;
-
-        const float duration = static_cast<float>(settings.value<int>("duration", 20));
-        const float progress = duration > 0.f ? clamp(elapsed_ / duration, 0.f, 1.f) : 0.f;
 
         const Rect card = Rect::fromSize(event.screenSize.x * 0.5f - 150.f, 24.f, 300.f, 62.f);
 
@@ -456,19 +424,20 @@ private:
         spec.weight = FontWeight::SemiBold;
         spec.valign = TextVAlign::Middle;
 
-        renderer.text(std::format("Benchmark  {} s", static_cast<int>(duration - elapsed_) + 1),
+        renderer.text(std::format("Benchmark  {} s", reading_.remaining),
                       Rect{card.left + 16.f, card.top + 6.f, card.right - 16.f, card.top + 30.f},
                       active.text, spec);
 
         const Rect track{card.left + 16.f, card.bottom - 22.f, card.right - 16.f, card.bottom - 16.f};
         renderer.fillRounded(track, active.surface, 3.f);
         renderer.fillGradient(Rect{track.left, track.top,
-                                   lerp(track.left, track.right, progress), track.bottom},
+                                   lerp(track.left, track.right, reading_.progress), track.bottom},
                               active.liveAccentDeep(), active.liveAccent(), 0.f, 3.f);
     }
 
-    float elapsed_ = 0.f;
-    bool finished_ = false;
+    std::unique_ptr<utility::Benchmark, decltype(&utility::velyx_benchmark_free)>
+        run_{nullptr, &utility::velyx_benchmark_free};
+    utility::Reading reading_{};
 };
 
 class PlaytimeHud final : public TextHud {
@@ -570,7 +539,7 @@ private:
         Renderer& renderer = *event.renderer;
 
         for (Hit& hit : hits_) {
-            hit.life -= event.deltaSeconds / duration;
+            hit.life = utility::velyx_tint_fade(hit.life, event.deltaSeconds, duration);
             if (hit.life <= 0.f) continue;
 
             // Where the entity is now, when the list still holds it; where it was hit
@@ -618,13 +587,9 @@ public:
 private:
     void onHurt(HurtEvent& event) {
         const Color base = settings.value<Color>("color", palette::kEmber);
-        float intensity = settings.value<float>("intensity", 0.5f);
-
-        if (settings.value<bool>("scaleWithDamage", true)) {
-            intensity *= clamp(event.damage / 10.f, 0.25f, 1.5f);
-        }
-
-        strength_ = clamp(intensity, 0.f, 1.f);
+        strength_ = utility::velyx_damage_strength(settings.value<float>("intensity", 0.5f),
+                                                  event.damage,
+                                                  settings.value<bool>("scaleWithDamage", true));
         life_ = 1.f;
         event.tint = base.withAlpha(clamp(base.a * strength_, 0.f, 1.f));
     }
@@ -633,7 +598,7 @@ private:
         if (life_ <= 0.f) return;
 
         const float duration = std::max(0.05f, settings.value<float>("duration", 0.45f));
-        life_ = std::max(0.f, life_ - event.deltaSeconds / duration);
+        life_ = utility::velyx_tint_fade(life_, event.deltaSeconds, duration);
         if (life_ <= 0.f || event.guiOpen) return;
 
         const Color base = settings.value<Color>("color", palette::kEmber);
@@ -856,14 +821,12 @@ public:
 
 private:
     void onRender(RenderEvent& event) {
-        if (modules().anyInterfaceOpen()) return;
         if (opened_ && settings.value<bool>("hideAfterFirstOpen", false)) return;
-
-        Module* menu = modules().find("clickgui");
-        if (menu && menu->enabled()) {
+        if (const Module* menu = modules().find("clickgui"); menu && menu->enabled()) {
             opened_ = true;
             return;
         }
+        if (modules().anyInterfaceOpen()) return;
 
         Renderer& renderer = *event.renderer;
         const auto& active = theme();
@@ -879,8 +842,13 @@ private:
         spec.weight = FontWeight::Medium;
         spec.valign = TextVAlign::Middle;
 
+        FontSpec brand = spec;
+        brand.size = 11.f * active.fontScale;
+        brand.weight = FontWeight::Bold;
         const Vec2 size = renderer.measure(keys, spec);
-        const Rect badge = Rect::fromSize(14.f, 14.f, size.x + 58.f, 30.f);
+        const float brandWidth = renderer.measure("VELYX", brand).x + 8.f;
+        const float height = std::max(30.f, size.y + 10.f);
+        const Rect badge = Rect::fromSize(14.f, 14.f, size.x + brandWidth + 42.f, height);
 
         renderer.fillRounded(badge, active.backgroundDeep.withAlpha(0.55f * alpha), 9.f);
         renderer.strokeRounded(badge, active.border.withAlpha(0.6f * alpha), 9.f, 1.f);
@@ -893,15 +861,10 @@ private:
             renderer.drawImage(icon, mark, alpha);
         }
 
-        renderer.text("VELYX", Rect{mark.right + 8.f, badge.top, mark.right + 52.f, badge.bottom},
-                      active.text.withAlpha(alpha), [&] {
-                          FontSpec brand = spec;
-                          brand.size = 11.f * active.fontScale;
-                          brand.weight = FontWeight::Bold;
-                          return brand;
-                      }());
-
-        renderer.text(keys, Rect{mark.right + 52.f, badge.top, badge.right - 8.f, badge.bottom},
+        const float keysX = mark.right + 8.f + brandWidth;
+        renderer.text("VELYX", Rect{mark.right + 8.f, badge.top, keysX, badge.bottom},
+                      active.text.withAlpha(alpha), brand);
+        renderer.text(keys, Rect{keysX, badge.top, badge.right - 8.f, badge.bottom},
                       active.textMuted.withAlpha(alpha), spec);
     }
 

@@ -1,9 +1,10 @@
 #include "MovementModules.hpp"
+#include "MovementCore.hpp"
 
 #include <windows.h>
 
-#include <algorithm>
-#include <cmath>
+#include <atomic>
+#include <mutex>
 
 #include "dll/hook/Turn.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
@@ -12,23 +13,22 @@
 #include "dll/module/ModuleManager.hpp"
 #include "dll/sdk/Game.hpp"
 
-extern "C" float velyx_transition(float current, float target, float delta, float speed);
-extern "C" float velyx_zoom(float fov, float amount, float progress);
-extern "C" float velyx_custom_fov(float fov, float target, bool absolute);
-
 namespace velyx {
 namespace {
 
-// Every module below that reads or writes a turn stands on the same thing: a door
-// through which the game actually collects its mouse. Which door that is depends on
-// the machine and on the pack, and whether any of them carries it is not known while
-// the catalogue is being built, so they all ask rather than assume.
+using namespace movement;
+
 bool mouseHookReady() { return turn::carried(); }
 
-// Judged from the speed where the pack cannot say: walking is four blocks a second and
-// a bit, sprinting five and a half.
-bool sprinting(const sdk::PlayerState& player) {
-    return player.sprinting || sdk::game().horizontalSpeed() > 5.f;
+bool inputFocused() {
+    const auto window = WindowHook::window();
+    return window && GetForegroundWindow() == window && !WindowHook::captureInput() &&
+           !sdk::game().chatOnScreen() && !modules().safeMode();
+}
+
+void applyTurn(TurnDeltaEvent& event, Turn value) {
+    event.yaw = value.yaw;
+    event.pitch = value.pitch;
 }
 
 class Zoom final : public Module {
@@ -47,59 +47,49 @@ public:
 
         keybind() = Keybind{'C', false, false, false, Keybind::Mode::Hold};
 
-        // Both outlive the key: released, the zoom eases back out over a few frames,
-        // and the field of view has to keep being answered for until it has.
+        // The FOV and sensitivity continue to ease out after the key is up.
         always(&Zoom::onFrame);
         always(&Zoom::onFov);
-        on(&Zoom::onTurn);
+        always(&Zoom::onTurn);
         addKeywords({"zoom", "fov", "magnify"});
     }
 
-    void onEnable() override {
-        lastYaw_ = 0.f;
-        lastPitch_ = 0.f;
-    }
+    void onEnable() override { reset_ = true; }
 
 private:
-    // The animation runs on the frame. The game asks for its field of view more than
-    // once a frame, and an animation stepped on every ask runs twice as fast as set.
+    // The FOV and input callbacks run off the frame thread. Publish the
+    // visual scale once per frame, even while easing out after key release.
     void onFrame(FrameEvent& event) {
         const bool active = enabled();
         if (!active && progress_ == 0.f) return;
-        progress_ = velyx_transition(progress_, active ? 1.f : 0.f, event.deltaSeconds,
-                                     settings.value<float>("smoothing", 14.f));
-        if (!active && progress_ <= 0.001f) {
-            progress_ = 0.f;
-            currentFactor_ = 1.f;
-            return;
-        }
-        currentFactor_ = lerp(1.f, settings.value<float>("amount", 3.f), progress_);
+        const auto frame = velyx_zoom_frame(progress_, active, event.deltaSeconds,
+            settings.value<float>("smoothing", 14.f), settings.value<float>("amount", 3.f));
+        progress_ = frame.progress;
+        scale_ = frame.scale;
+        cinematic_ = settings.value<bool>("cinematic", false);
+        // Do not slow down the mouse on builds without a working FOV path.
+        turnScale_ = FovHook::live() && settings.value<bool>("reduceSensitivity", true)
+                         ? frame.scale : 1.f;
     }
 
-    void onFov(FovEvent& event) {
-        if (progress_ == 0.f) return;
-        event.fov = velyx_zoom(event.fov, settings.value<float>("amount", 3.f), progress_);
-    }
+    void onFov(FovEvent& event) { event.fov *= scale_.load(); }
 
     void onTurn(TurnDeltaEvent& event) {
-        if (!settings.value<bool>("reduceSensitivity", true)) return;
-        if (currentFactor_ <= 1.f) return;
-
-        event.yaw /= currentFactor_;
-        event.pitch /= currentFactor_;
-
-        if (settings.value<bool>("cinematic", false)) {
-            event.yaw = lerp(lastYaw_, event.yaw, 0.35f);
-            event.pitch = lerp(lastPitch_, event.pitch, 0.35f);
-            lastYaw_ = event.yaw;
-            lastPitch_ = event.pitch;
+        const float scale = turnScale_.load();
+        if (scale == 1.f) return;
+        auto delta = velyx_sensitivity({event.yaw, event.pitch}, scale, scale);
+        if (cinematic_) {
+            if (reset_.exchange(false)) smooth_ = {};
+            smooth_ = velyx_smooth_turn(smooth_, delta, 0.65f);
+            delta = smooth_;
         }
+        applyTurn(event, delta);
     }
 
     float progress_ = 0.f;
-    float currentFactor_ = 1.f;
-    float lastYaw_ = 0.f;
-    float lastPitch_ = 0.f;
+    std::atomic<float> scale_{1.f}, turnScale_{1.f};
+    std::atomic_bool cinematic_{false}, reset_{true};
+    Turn smooth_{};
 };
 
 class FovChanger final : public Module {
@@ -133,26 +123,37 @@ public:
         markNeedsGame();
         settings.slider("sprintBoost", "Sprint effect", 1.15f, 1.f, 1.5f, "", "x");
         settings.slider("speed", "Transition speed", 8.f, 1.f, 30.f);
+        settings.toggle("javaTiming", "Java sprint timing", true,
+                        "At speed 8 the view moves halfway to its target every 50 ms.");
+        settings.slider("sprintThreshold", "Sprint threshold", 5.f, 4.f, 8.f,
+                        "Movement speed used when the sprint state is unknown.", " b/s").advanced = true;
 
         on(&JavaDynamicFov::onFrame);
         on(&JavaDynamicFov::onFov, EventPriority::Low);
         addKeywords({"fov", "sprint", "java", "dynamic"});
     }
 
-    void onEnable() override { factor_ = 1.f; }
+    void onEnable() override { state_ = {}; factor_ = 1.f; }
 
 private:
     void onFrame(FrameEvent& event) {
         const auto& player = sdk::game().player();
-
-        const float target = player.valid && sprinting(player)
-                                 ? settings.value<float>("sprintBoost", 1.15f) : 1.f;
-        factor_ = velyx_transition(factor_, target, event.deltaSeconds, settings.value<float>("speed", 8.f));
+        const SprintSettings options{
+            settings.value<float>("sprintBoost", 1.15f),
+            settings.value<float>("speed", 8.f),
+            settings.value<float>("sprintThreshold", 5.f),
+            settings.value<bool>("javaTiming", true) ? 1u : 0u
+        };
+        state_ = velyx_sprint_fov(state_, options, event.deltaSeconds,
+            player.valid && !player.sneaking && !sdk::game().inMenu(),
+            player.sprinting, sdk::game().horizontalSpeed());
+        factor_ = state_.factor;
     }
 
-    void onFov(FovEvent& event) { event.fov *= factor_; }
+    void onFov(FovEvent& event) { event.fov *= factor_.load(); }
 
-    float factor_ = 1.f;
+    SprintFov state_{};
+    std::atomic<float> factor_{1.f};
 };
 
 class SensMultiplier final : public Module {
@@ -177,14 +178,10 @@ public:
 
 private:
     void onTurn(TurnDeltaEvent& event) {
-        if (settings.value<bool>("separateAxes", false)) {
-            event.yaw *= settings.value<float>("horizontal", 1.f);
-            event.pitch *= settings.value<float>("vertical", 1.f);
-        } else {
-            const float multiplier = settings.value<float>("multiplier", 1.f);
-            event.yaw *= multiplier;
-            event.pitch *= multiplier;
-        }
+        const bool separate = settings.value<bool>("separateAxes", false);
+        const float x = settings.value<float>(separate ? "horizontal" : "multiplier", 1.f);
+        const float y = separate ? settings.value<float>("vertical", 1.f) : x;
+        applyTurn(event, velyx_sensitivity({event.yaw, event.pitch}, x, y));
     }
 };
 
@@ -200,7 +197,7 @@ public:
 
         mutablePermissions().inputSynthesis = true;
 
-        on(&HeldKeyToggle::onFrame);
+        always(&HeldKeyToggle::onFrame);
     }
 
     void onDisable() override { release(); }
@@ -216,14 +213,16 @@ private:
     }
 
     void onFrame(FrameEvent&) {
-        const auto key = static_cast<WORD>(settings.value<int>("key", 0));
-        const bool active = GetForegroundWindow() == WindowHook::window() &&
-            !WindowHook::captureInput() &&
-            !(settings.value<bool>("cancelOnGui", true) && sdk::game().inMenu());
-        const bool hold = active && (settings.value<std::string>("mode", "Toggle") == "Always on" ||
-            id() == "toggle_sneak" || sdk::game().player().valid);
-        if (!hold || heldKey_ != key) release();
-        if (!hold || heldKey_ || !key) return;
+        if (!enabled()) {
+            release();  // Retry if Windows rejected the key-up during disable.
+            return;
+        }
+        const WORD key = velyx_held_key(settings.value<int>("key", 0), inputFocused(),
+            sdk::game().inMenu(), settings.value<bool>("cancelOnGui", true),
+            settings.value<std::string>("mode", "Toggle") == "Always on",
+            id() == "toggle_sneak", sdk::game().player().valid);
+        if (heldKey_ != key) release();
+        if (heldKey_ || !key) return;
         INPUT input{};
         input.type = INPUT_KEYBOARD;
         input.ki.wVk = key;
@@ -288,76 +287,61 @@ public:
     }
 
     void onEnable() override {
-        // Pressed again while the view was still on its way back: what is left of the
-        // way back is where the look-around now starts from.
-        offsetYaw_ = -pendingYaw_;
-        offsetPitch_ = -pendingPitch_;
-        pendingYaw_ = pendingPitch_ = 0.f;
-        elapsed_ = 0.f;
+        const std::lock_guard lock(mutex_);
+        held_ = true;
+        returning_ = false;
     }
 
     void onDisable() override {
-        pendingYaw_ = -offsetYaw_;
-        pendingPitch_ = -offsetPitch_;
-        offsetYaw_ = offsetPitch_ = 0.f;
-        elapsed_ = 0.f;
-
-        if (!settings.value<bool>("returnSmoothly", true)) {
-            turn::inject(pendingYaw_, pendingPitch_);
-            pendingYaw_ = pendingPitch_ = 0.f;
-        }
+        const std::lock_guard lock(mutex_);
+        held_ = false;
+        motion_.seconds = settings.value<bool>("returnSmoothly", true)
+                              ? settings.value<float>("returnDuration", 0.15f) : 0.f;
+        returning_ = true;
+        if (motion_.seconds == 0.f) advance(0.f);
     }
 
 private:
     void onTurn(TurnDeltaEvent& event) {
-        if (inert() || event.cancelled) return;
-
-        // Held to the amount set: what would go past it is taken off the turn rather
-        // than remembered, so the way back never overshoots the amount either.
-        const float maxYaw = settings.value<float>("maxYaw", 180.f);
-        const float yaw = clamp(offsetYaw_ + event.yaw, -maxYaw, maxYaw) - offsetYaw_;
-        event.yaw = yaw;
-        offsetYaw_ += yaw;
-
-        // The game clamps the pitch itself, at straight up and straight down, and says
-        // nothing about what it threw away. Kept within a turn and a half so that a
-        // look at the sky does not come back as a somersault.
-        offsetPitch_ = clamp(offsetPitch_ + event.pitch, -178.f, 178.f);
+        if (event.cancelled || inert()) return;
+        const std::lock_guard lock(mutex_);
+        if (!held_) return;
+        const auto frame = velyx_freelook(motion_, {event.yaw, event.pitch},
+                                          settings.value<float>("maxYaw", 180.f));
+        motion_ = frame.motion;
+        applyTurn(event, frame.delta);
     }
 
     void onPerspective(PerspectiveEvent& event) {
-        if (settings.value<bool>("thirdPerson", true)) {
+        if (settings.value<bool>("thirdPerson", true) && !inert()) {
             event.perspective = Perspective::ThirdPersonBack;
         }
     }
 
     void onFrame(FrameEvent& event) {
-        if (std::abs(pendingYaw_) < 0.001f && std::abs(pendingPitch_) < 0.001f) return;
-
-        const float duration = std::max(0.02f, settings.value<float>("returnDuration", 0.15f));
-        elapsed_ = std::min(elapsed_ + event.deltaSeconds, duration);
-
-        float stepYaw = pendingYaw_ * (event.deltaSeconds / duration);
-        float stepPitch = pendingPitch_ * (event.deltaSeconds / duration);
-        pendingYaw_ -= stepYaw;
-        pendingPitch_ -= stepPitch;
-
-        // The last frame pays whatever the division left behind, rather than dropping
-        // it: a view that comes back four degrees short has not come back.
-        if (elapsed_ >= duration) {
-            stepYaw += pendingYaw_;
-            stepPitch += pendingPitch_;
-            pendingYaw_ = pendingPitch_ = 0.f;
-        }
-
-        turn::inject(stepYaw, stepPitch);
+        if (!returning_) return;
+        const std::lock_guard lock(mutex_);
+        if (returning_) advance(event.deltaSeconds);
     }
 
-    float offsetYaw_ = 0.f;
-    float offsetPitch_ = 0.f;
-    float pendingYaw_ = 0.f;
-    float pendingPitch_ = 0.f;
-    float elapsed_ = 0.f;
+    void advance(float dt) {
+        if (!inputFocused()) {
+            motion_ = {};
+            returning_ = false;
+            return;
+        }
+        const auto frame = velyx_camera_step(motion_, dt);
+        motion_ = frame.motion;
+        returning_ = motion_.seconds > 0.f;
+        turn::inject(frame.delta.yaw, frame.delta.pitch);
+    }
+
+    // Only this module shares mutable turn data between the render thread
+    // and the input callback. The inactive frame path takes no lock.
+    std::mutex mutex_;
+    Motion motion_{};
+    bool held_ = false;
+    std::atomic_bool returning_{false};
 };
 
 class SnapLook final : public Module {
@@ -391,45 +375,25 @@ public:
     }
 
     void onEnable() override {
-        if (!settings.value<bool>("resetOnSecondPress", true)) flipped_ = false;
-        pending_ = settings.value<float>("angle", 180.f) * (flipped_ ? -1.f : 1.f);
-        if (settings.value<bool>("resetOnSecondPress", true)) flipped_ = !flipped_;
-        elapsed_ = 0.f;
+        state_ = velyx_snap_press(state_, settings.value<float>("angle", 180.f),
+            settings.value<float>("duration", 0.12f),
+            turn::exact() ? 1.f : settings.value<float>("calibration", 1.f),
+            settings.value<bool>("resetOnSecondPress", true));
     }
 
 private:
     void onFrame(FrameEvent& event) {
-        if (modules().safeMode() || GetForegroundWindow() != WindowHook::window()) pending_ = 0.f;
-        if (std::abs(pending_) < 0.01f) return;
-
-        const float duration = settings.value<float>("duration", 0.12f);
-
-        float step = 0.f;
-        if (duration <= 0.f) {
-            step = pending_;
-            pending_ = 0.f;
-        } else {
-            elapsed_ = std::min(elapsed_ + event.deltaSeconds, duration);
-            step = pending_ * (event.deltaSeconds / duration);
-            pending_ -= step;
-
-            // The last frame pays whatever the division left behind, rather than
-            // dropping it: an about-face that stops four degrees short is not one.
-            if (elapsed_ >= duration) {
-                step += pending_;
-                pending_ = 0.f;
-            }
+        if (state_.motion.remaining.yaw == 0.f) return;
+        if (!inputFocused() || sdk::game().inMenu()) {
+            state_ = {};
+            return;
         }
-
-        // Asked for rather than emitted. A turn the player did not make has no business
-        // passing under their sensitivity multiplier on its way to the game.
-        const float scale = turn::exact() ? 1.f : settings.value<float>("calibration", 1.f);
-        turn::inject(step * scale, 0.f);
+        const auto frame = velyx_camera_step(state_.motion, event.deltaSeconds);
+        state_.motion = frame.motion;
+        turn::inject(frame.delta.yaw, frame.delta.pitch);
     }
 
-    float pending_ = 0.f;
-    float elapsed_ = 0.f;
-    bool flipped_ = false;
+    Snap state_{};
 };
 
 class CinematicCamera final : public Module {
@@ -450,19 +414,18 @@ public:
         addKeywords({"cinematic", "smoothing", "camera"});
     }
 
+    void onEnable() override { reset_ = true; }
+
 private:
     void onTurn(TurnDeltaEvent& event) {
-        const float smoothing = settings.value<float>("smoothing", 0.75f);
-
-        smoothYaw_ = lerp(event.yaw, smoothYaw_, smoothing);
-        smoothPitch_ = lerp(event.pitch, smoothPitch_, smoothing);
-
-        event.yaw = smoothYaw_;
-        event.pitch = smoothPitch_;
+        if (reset_.exchange(false)) smooth_ = {};
+        smooth_ = velyx_smooth_turn(smooth_, {event.yaw, event.pitch},
+                                    settings.value<float>("smoothing", 0.75f));
+        applyTurn(event, smooth_);
     }
 
-    float smoothYaw_ = 0.f;
-    float smoothPitch_ = 0.f;
+    std::atomic_bool reset_{true};
+    Turn smooth_{};
 };
 
 class AutoPerspective final : public Module {
@@ -526,8 +489,9 @@ public:
 
 private:
     void onKey(KeyEvent& event) {
-
+        if (!event.down || event.repeat || !inputFocused()) return;
         const auto release = [](int key) {
+            if (!key || !WindowHook::isKeyDown(key)) return;
             INPUT input{};
             input.type = INPUT_KEYBOARD;
             input.ki.wVk = static_cast<WORD>(key);
@@ -535,16 +499,10 @@ private:
             SendInput(1, &input, sizeof(input));
         };
 
-        if (!event.down || event.repeat) return;
-
-        if (settings.value<bool>("horizontal", true)) {
-            if (event.key == 'Q' || event.key == 'A') release('D');
-            if (event.key == 'D') { release('Q'); release('A'); }
-        }
-        if (settings.value<bool>("vertical", true)) {
-            if (event.key == 'Z' || event.key == 'W') release('S');
-            if (event.key == 'S') { release('Z'); release('W'); }
-        }
+        const auto keys = velyx_opposing_keys(event.key, settings.value<bool>("horizontal", true),
+                                              settings.value<bool>("vertical", true));
+        release(keys.first);
+        release(keys.second);
     }
 };
 

@@ -31,8 +31,6 @@ jobs:
           cargo test --workspace --locked
           g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
           /tmp/velyx-events
-          g++ -std=c++23 -Isrc tests/pacing.cpp -o /tmp/velyx-pacing
-          /tmp/velyx-pacing
 
       - name: Configure
         run: >
@@ -76,6 +74,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $env:VELYX_TEST_GAME = (Resolve-Path build/fixture.exe).Path
           $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-Ctarget-feature=+crt-static"
+          $env:VELYX_EXPORT_JAVA_PACK = Join-Path (Resolve-Path build).Path "Velyx-Java.mcpack"
           cargo test --release --target x86_64-pc-windows-msvc --workspace --locked -- --include-ignored
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           build/bin/Release/velyx_modules_test.exe build/modules.json
@@ -88,3 +87,4 @@ jobs:
           path: |
             build/bin/Release/Velyx.exe
             build/bin/Release/Velyx.dll
+            build/Velyx-Java.mcpack

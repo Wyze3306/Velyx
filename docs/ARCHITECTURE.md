@@ -390,6 +390,17 @@ The theme editor changes the underlying theme. Battery, performance and accessib
 
 The native client dispatches events to module adapters. `src/client-core/src/modules.rs` calculates zoom transitions, field of view and frame rate thresholds, and checks formatted chat against streamer filters. The C++ layer retains event subscriptions, game interfaces, graphics, file access and OS integration. The standalone registry test exercises these paths with synthetic events.
 
+## Rust client code
+
+The static library in `src/client-core` exposes narrow C interfaces for the native adapters. The DLL owns the render callbacks, DirectX resources, event dispatch, module registration and the Bedrock integration. Rust receives snapshots of relevant values and returns updated state or drawing parameters.
+
+| Rust source | Responsibilities |
+| --- | --- |
+| `animation.rs`, `movement.rs`, `feedback.rs` | Menu, crosshair, hit feedback, health warnings and camera transitions |
+| `hud.rs`, `pacing.rs` | Fixed-size frame history, time and session measurements, CPU sampling and frame deadlines |
+| `theme.rs`, `utility.rs` | Built-in themes, import validation, effect limits, waypoints, coordinates and capture sequence |
+| `verification.rs` | Manual test prompts and versioned reports. The native UI collects observations. |
+
 ## The launcher
 
 The Rust workspace separates shared profile data in `src/client-core` from the desktop application in `src/launcher`.
@@ -398,6 +409,8 @@ The Rust workspace separates shared profile data in `src/client-core` from the d
 - `files.rs` prepares a staging directory beside the destination, copies executable and configuration files, optionally hard-links assets and edits only the staged UWP manifest. The old directory stays in place until the copy is ready. A failed commit restores it.
 - `engine.rs` runs slow operations off the UI thread. Launch workers own disjoint instance records. Each worker verifies the full image path and, when available for UWP, the package family. A process must survive two seconds. A batch produces per-instance outcomes and one library save.
 - `platform.rs` uses fixed PowerShell scripts for AppX discovery and registration. Paths are passed via environment variables. UWP uses its registered application ID. GDK starts directly from its working directory. Authentication is always handled by Windows and Minecraft.
+- `sessions.rs` and `identity.rs` coordinate optional Windows secondary logons. Each user selects a GDK instance. The launcher checks unique user SIDs before starting and requests one interactive `runas /profile` per additional user. The second launcher verifies its SID, locks its own library and starts only the saved choice. A one-use loopback exchange returns a PID or zero. The first launcher checks that every reported PID still exists. Each secondary launcher releases its lock and waits on the game handle to keep the profile loaded. Only Windows prompts for credentials. Process checks cannot establish Xbox identity.
+- `java.rs` packages two original JSON files and the Velyx icon. Minecraft handles import and activation.
 - `app.rs`, `editor.rs` and `style.rs` implement the desktop UI. `options.rs` manages backed-up game options. `tuning.rs` handles user-selected Windows preferences.
 - `clients/<id>` contains the instance DLL. GDK stores its Velyx configuration, logs and profiles there. UWP writes them in the matching package’s `LocalState/Velyx` directory. Fonts, language tables, compatibility data and local presence use the shared root. GDK games may share their own user data separately from Velyx.
 

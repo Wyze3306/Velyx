@@ -111,7 +111,6 @@ public:
 private:
     ThemeManager() = default;
 
-    void registerBuiltIns();
     [[nodiscard]] const Theme* find(const std::string& name) const;
 
     std::vector<Theme> themes_;

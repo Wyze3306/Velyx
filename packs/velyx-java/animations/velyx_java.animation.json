@@ -1,0 +1,68 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "animation.player.first_person.attack_rotation": {
+      "loop": true,
+      "bones": {
+        "rightarm": {
+          "rotation": [
+            "-36.0 * math.sin(180 * math.sqrt(math.clamp(variable.attack_time, 0, 1)))",
+            "-18.0 * math.sin(180 * math.clamp(variable.attack_time, 0, 1))",
+            "9.0 * math.sin(360 * math.clamp(variable.attack_time, 0, 1))"
+          ],
+          "position": [
+            "2.15 * math.sin(180 * math.sqrt(math.clamp(variable.attack_time, 0, 1)))",
+            "0.85 * math.sin(360 * math.sqrt(math.clamp(variable.attack_time, 0, 1)))",
+            "-1.4 * math.sin(180 * math.clamp(variable.attack_time, 0, 1))"
+          ]
+        }
+      }
+    },
+    "animation.player.first_person.attack_rotation_item": {
+      "loop": true,
+      "bones": {
+        "rightitem": {
+          "rotation": [
+            "-24.0 * math.sin(180 * math.sqrt(math.clamp(variable.attack_time, 0, 1)))",
+            "11.0 * math.sin(360 * math.clamp(variable.attack_time, 0, 1))",
+            "-16.0 * math.sin(180 * math.clamp(variable.attack_time, 0, 1))"
+          ],
+          "position": [
+            "0.65 * math.sin(180 * math.clamp(variable.attack_time, 0, 1))",
+            0,
+            "-0.7 * math.sin(180 * math.clamp(variable.attack_time, 0, 1))"
+          ]
+        }
+      }
+    },
+    "animation.player.first_person.walk": {
+      "loop": true,
+      "bones": {
+        "rightarm": {
+          "position": [
+            "0.55 * variable.hand_bob * math.sin(180 * query.walk_distance)",
+            "-0.68 * variable.hand_bob * math.abs(math.cos(180 * query.walk_distance))",
+            0
+          ],
+          "rotation": [
+            "2.2 * variable.hand_bob * math.sin(360 * query.walk_distance)",
+            0,
+            "1.4 * variable.hand_bob * math.sin(180 * query.walk_distance)"
+          ]
+        },
+        "leftarm": {
+          "position": [
+            "0.55 * variable.hand_bob * math.sin(180 * query.walk_distance)",
+            "-0.68 * variable.hand_bob * math.abs(math.cos(180 * query.walk_distance))",
+            0
+          ],
+          "rotation": [
+            "-2.2 * variable.hand_bob * math.sin(360 * query.walk_distance)",
+            0,
+            "1.4 * variable.hand_bob * math.sin(180 * query.walk_distance)"
+          ]
+        }
+      }
+    }
+  }
+}

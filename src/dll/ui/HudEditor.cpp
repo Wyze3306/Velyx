@@ -12,6 +12,7 @@
 #include "dll/config/ProfileManager.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
 #include "dll/module/ModuleManager.hpp"
+#include "dll/ui/AnimationCore.hpp"
 #include "dll/ui/Theme.hpp"
 #include "dll/ui/Ui.hpp"
 
@@ -50,8 +51,7 @@ HudEditor::HudEditor()
 
 void HudEditor::onEnable() {
     WindowHook::setCaptureInput(true);
-    fade_.set(0.f);
-    fade_.to(1.f);
+    fade_ = 0.f;
 }
 
 void HudEditor::onDisable() {
@@ -420,14 +420,12 @@ void HudEditor::onRender(RenderTopEvent& event) {
     Renderer& renderer = *event.renderer;
     const auto& active = theme();
 
-    fade_.speed = active.motion(14.f);
-    fade_.to(1.f);
-    fade_.update(event.deltaSeconds);
+    fade_ = animation::velyx_ui_step(fade_, 1.f, event.deltaSeconds, 14.f, active.animationSpeed);
 
     Ui& gui = ui();
     gui.beginFrame(renderer, event.deltaSeconds);
 
-    renderer.pushOpacity(fade_.value);
+    renderer.pushOpacity(fade_);
 
     if (settings.value<bool>("dimGame", true)) {
         renderer.fillRect(Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y),

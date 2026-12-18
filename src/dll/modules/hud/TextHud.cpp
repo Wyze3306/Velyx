@@ -27,10 +27,7 @@ float TextHud::lineSpacing() const { return settings.value<float>("lineSpacing",
 
 Vec2 TextHud::contentSize(Renderer& renderer) {
     cached_ = rows();
-    if (cached_.empty()) {
-        cachedSize_ = {};
-        return cachedSize_;
-    }
+    if (cached_.empty()) return {};
 
     const FontSpec labelSpec = fontFor(1.f, FontWeight::SemiBold);
     const FontSpec valueSpec = fontFor(1.f, FontWeight::Medium);
@@ -40,20 +37,18 @@ Vec2 TextHud::contentSize(Renderer& renderer) {
     float height = 0.f;
     const float lineHeight = valueSpec.size * lineSpacing();
 
-    for (const Row& row : cached_) {
-        float rowWidth = 0.f;
-
+    // Both passes run on the same frame. Keep the measured widths so drawing
+    // needs no additional layout lookups, even for centered or right-aligned rows.
+    for (Row& row : cached_) {
         if (showLabel && !row.label.empty()) {
-            rowWidth += renderer.measure(row.label + " ", labelSpec).x;
+            row.label += ' ';
+            row.labelWidth = renderer.measure(row.label, labelSpec).x;
         }
-        rowWidth += renderer.measure(row.value, valueSpec).x;
-
-        width = std::max(width, rowWidth);
+        row.width = row.labelWidth + renderer.measure(row.value, valueSpec).x;
+        width = std::max(width, row.width);
         height += lineHeight;
     }
-
-    cachedSize_ = {std::ceil(width), std::ceil(height)};
-    return cachedSize_;
+    return {std::ceil(width), std::ceil(height)};
 }
 
 void TextHud::drawContent(Renderer& renderer, const Rect& content) {
@@ -76,12 +71,8 @@ void TextHud::drawContent(Renderer& renderer, const Rect& content) {
 
     for (const Row& row : cached_) {
         const bool hasLabel = showLabel && !row.label.empty();
-        const std::string labelText = hasLabel ? row.label + " " : std::string{};
-
-        const float labelWidth = hasLabel ? renderer.measure(labelText, labelSpec).x : 0.f;
-        const float valueWidth = renderer.measure(row.value, valueSpec).x;
-        const float rowWidth = labelWidth + valueWidth;
-
+        const float labelWidth = row.labelWidth;
+        const float rowWidth = row.width;
         float x = content.left;
         if (align == "Centre") {
             x = content.left + (content.width() - rowWidth) * 0.5f;
@@ -94,13 +85,13 @@ void TextHud::drawContent(Renderer& renderer, const Rect& content) {
         if (hasLabel) {
             const Rect labelRect{x, y, x + labelWidth + 1.f, line.bottom};
             if (shadow) {
-                renderer.textShadowed(labelText, labelRect, labelColor, labelSpec);
+                renderer.textShadowed(row.label, labelRect, labelColor, labelSpec);
             } else {
-                renderer.text(labelText, labelRect, labelColor, labelSpec);
+                renderer.text(row.label, labelRect, labelColor, labelSpec);
             }
         }
 
-        const Color valueColor = row.valueColor.a > 0.f ? row.valueColor : baseText;
+        const Color valueColor = row.valueColor.value_or(baseText);
         const Rect valueRect{x + labelWidth, y, content.right, line.bottom};
 
         if (shadow) {

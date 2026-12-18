@@ -27,7 +27,17 @@ Les noms et les gamertags servent de repères. Connecte-toi directement dans Min
 - **UWP** utilise une identité de paquet distincte par instance et les dossiers de données correspondants.
 - **Xbox / GDK** démarre l’exécutable depuis chaque copie. Sous un même utilisateur Windows, les sessions Xbox, les réglages et les mondes peuvent rester communs. N’ouvre jamais le même monde dans deux fenêtres.
 
-Pour séparer les environnements GDK, utilise **Comptes → Séparer les sessions Xbox** avec un autre utilisateur Windows existant disposant des droits nécessaires. Place Velyx dans un dossier lisible par les deux utilisateurs. Windows lance sa propre invite d’authentification. Dans le second lanceur, crée l’instance et connecte-toi en jeu. Selon Gaming Services, il peut être nécessaire d’ouvrir une session Windows interactive pour cet utilisateur. La licence et les restrictions de Minecraft restent applicables.
+### Lancer ensemble sur Xbox / GDK
+
+Ce parcours expérimental utilise **un utilisateur Windows par compte Xbox**. Le jeu doit fonctionner avec sa licence pour chaque utilisateur. Les versions 1.26.52 et plus récentes peuvent être sélectionnées. La possibilité de garder deux connexions Xbox actives dépend de Minecraft et de Gaming Services.
+
+1. Place `Velyx.exe` dans un dossier de confiance lisible par les deux utilisateurs, par exemple sous `Program Files`. Utilise des comptes Windows standard. Ouvre une session Windows au moins une fois avec chacun, lance Minecraft et connecte le compte Xbox voulu.
+2. Dans **Comptes → Jouer à plusieurs**, choisis une instance GDK dans **Mon instance**. Déplie **Configurer les autres utilisateurs Windows** et indique jusqu’à trois autres utilisateurs Windows, un par ligne, par exemple `MONPC\Alex`. Enregistre.
+3. Utilise **Préparer** pour ouvrir Velyx sous l’autre utilisateur. Windows demande le mot de passe de son compte dans sa propre fenêtre. Crée une instance avec cet utilisateur. Dans **Comptes**, choisis son instance et enregistre. Tu peux laisser vide la liste des autres utilisateurs. Ferme ce deuxième lanceur.
+4. Dans le premier lanceur, clique sur **Lancer ensemble**. Termine chaque invite Windows. Un petit processus Velyx reste en veille pour chaque session secondaire jusqu’à la fermeture du jeu. Velyx confirme les processus puis te laisse vérifier les gamertags dans les menus des jeux.
+5. Pour valider le résultat, ouvre deux mondes de test différents. Ferme une fenêtre, puis vérifie que l’autre répond et garde son gamertag. Répète avec le client activé. Si la connexion Xbox est commune ou refusée, essaye des sessions Windows interactives séparées. La présence de deux processus ne garantit pas deux connexions Xbox distinctes.
+
+Pour retirer ton accord au lancement groupé, sélectionne **Aucune instance** puis **Enregistrer** dans la session concernée. Les instances et les mondes sont conservés.
 
 ![Association de deux comptes d’exemple et choix d’une session Windows](images/accounts.png)
 
@@ -46,6 +56,18 @@ Ce sont des plafonds. Le mode Portable ajoute un plafond de 40 FPS sur batterie.
 ![Préréglages et interrupteurs du mode Simple](images/simple.png)
 
 En jeu, **Inser** ouvre le menu par défaut, **Ctrl + K** lance la recherche et **F6** ouvre l’éditeur du HUD. Le menu Simple propose huit modules essentiels, les favoris, les thèmes et les diagnostics. Tu peux changer de mode pendant la partie. Le prochain lancement reprend celui du lanceur.
+
+## Animations Java
+
+Dans **Modules → Animations Java**, clique sur **Importer le pack**, ou ouvre `Velyx-Java.mcpack` avec Minecraft. Une fois l’import terminé, va dans **Paramètres → Ressources globales → Mes packs**. Active **Velyx · Java Motion** et place-le au-dessus des autres packs qui modifient les mains. Recommence pour chaque utilisateur. Ce pack de ressources original modifie le balancement en marchant et le mouvement de la main et de l’objet tenu à la première personne. Il fonctionne indépendamment du client. Désactive-le dans les ressources globales pour revenir aux mouvements habituels.
+
+**Activer le viseur et le sprint** puis **Enregistrer** applique deux réglages du client. Le viseur donne un repère visuel après le clic gauche. Sa durée est réglable et indépendante du délai d’attaque réel. L’élargissement du champ de vision au sprint dépend de la compatibilité du jeu. En mode Avancé, ces raccourcis se trouvent dans **Modules → Profil**. Pour annuler les effets, décoche l’indicateur dans le viseur et désactive **FOV dynamique (Java)**.
+
+## Vérifier les modules dans le jeu
+
+Avec le client chargé, ouvre **Inser → Diagnostics → Tester les modules** dans un monde privé. Chaque module a une consigne. Sélectionne **Validé** ou **Échec** après avoir fait le test. **À tester** efface ton choix. Un module bloqué affiche sa raison. Clique sur **Exporter JSON** pour garder les résultats et les versions dans le dossier `logs` du client, sous le nom `modules-<jeu>-<client>-<session>.json`. Aucune observation n’est envoyée en ligne.
+
+Le catalogue contient 64 modules, dont 61 réglables par profil et 3 pour l’interface. **Stabilité des images** mesure la part des 512 dernières images respectant le temps cible avec 5 % de tolérance. Ne confonds pas les résultats de la liste de contrôle en jeu avec les tests automatisés du registre.
 
 ## Aller plus loin en mode Avancé
 

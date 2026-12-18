@@ -1,6 +1,9 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <span>
+#include "dll/modules/hud/HudCore.hpp"
 #include <deque>
 #include <string>
 #include <vector>
@@ -46,13 +49,16 @@ public:
 
     void bind();
 
-    [[nodiscard]] float average() const { return average_; }
-    [[nodiscard]] float onePercentLow() const { return onePercentLow_; }
-    [[nodiscard]] float pointOnePercentLow() const { return pointOnePercentLow_; }
-    [[nodiscard]] float worstFrameMs() const { return worstFrameMs_; }
-    [[nodiscard]] int freezes() const { return freezes_; }
+    [[nodiscard]] float average() const { return frames_.average; }
+    [[nodiscard]] float onePercentLow() const { return frames_.low; }
+    [[nodiscard]] float pointOnePercentLow() const { return frames_.tenth; }
+    [[nodiscard]] float worstFrameMs() const { return frames_.worst; }
+    [[nodiscard]] int freezes() const { return frames_.freezes; }
 
-    [[nodiscard]] const std::deque<float>& history() const { return history_; }
+    [[nodiscard]] std::span<const float> history() const {
+        return {frames_.samples + 512 + frames_.cursor - frames_.count, frames_.count};
+    }
+    [[nodiscard]] const hud::Frames& metrics() const { return frames_; }
 
     void reset();
 
@@ -60,17 +66,7 @@ private:
     FrameStats() = default;
 
     void onFrame(FrameEvent& event);
-    void recompute();
-
-    static constexpr size_t kHistory = 512;
-
-    std::deque<float> history_;
-    float average_ = 0.f;
-    float onePercentLow_ = 0.f;
-    float pointOnePercentLow_ = 0.f;
-    float worstFrameMs_ = 0.f;
-    int freezes_ = 0;
-    float sinceRecompute_ = 0.f;
+    hud::Frames frames_{};
 };
 
 class SessionStats {
@@ -81,15 +77,15 @@ public:
 
     [[nodiscard]] long long secondsPlayed() const;
     [[nodiscard]] long long secondsIdle() const;
-    [[nodiscard]] float blocksTravelled() const { return blocksTravelled_; }
-    [[nodiscard]] int kills() const { return kills_; }
-    [[nodiscard]] int deaths() const { return deaths_; }
+    [[nodiscard]] float blocksTravelled() const { return static_cast<float>(session_.blocks); }
+    [[nodiscard]] int kills() const { return session_.kills; }
+    [[nodiscard]] int deaths() const { return session_.deaths; }
     [[nodiscard]] const std::string& server() const { return server_; }
 
     [[nodiscard]] long long idleSeconds() const;
 
-    void addKill() { ++kills_; }
-    void addDeath() { ++deaths_; }
+    void addKill() { ++session_.kills; }
+    void addDeath() { ++session_.deaths; }
 
     void flush();
 
@@ -104,11 +100,8 @@ private:
     void onDeath(DeathEvent& event);
 
     long long startedAtMs_ = 0;
-    long long lastInputMs_ = 0;
-    long long joinedAtMs_ = 0;
-    float blocksTravelled_ = 0.f;
-    int kills_ = 0;
-    int deaths_ = 0;
+    std::atomic<long long> lastInputMs_{0};
+    hud::Session session_{};
     std::string server_;
 };
 
