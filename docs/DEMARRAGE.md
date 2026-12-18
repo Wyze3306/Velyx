@@ -21,9 +21,13 @@ Les noms et les gamertags servent de repères. Connecte-toi directement dans Min
 
 Pour séparer les environnements GDK, utilise **Comptes → Séparer les sessions Xbox** avec un autre utilisateur Windows existant disposant des droits nécessaires. Place Velyx dans un dossier lisible par les deux utilisateurs. Windows lance sa propre invite d’authentification. Dans le second lanceur, crée l’instance et connecte-toi en jeu. Selon Gaming Services, il peut être nécessaire d’ouvrir une session Windows interactive pour cet utilisateur. La licence et les restrictions de Minecraft restent applicables.
 
+![Association de deux comptes d’exemple et choix d’une session Windows](images/accounts.png)
+
 ## Personnaliser les modules
 
 Ferme l’instance à modifier, ouvre **Modules**, puis choisis l’instance et le profil. La recherche porte sur les noms et les réglages. Le vert indique les modules activés. Les raccourcis **Maintenir** et **Une fois** agissent uniquement à la demande. **Enregistrer** sauvegarde le profil affiché. Pour l’utiliser au démarrage, sélectionne ce profil dans **Gérer**. En jeu, la touche **Inser** ouvre le menu par défaut.
+
+Le bouton **Profil** permet de dupliquer le profil affiché sous un autre nom et de choisir les serveurs qui l’activent automatiquement. Chaque copie commence sans règle de serveur pour éviter les conflits avec l’original.
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
@@ -32,7 +36,7 @@ Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **
 ## Retrouver les fichiers
 
 - La bibliothèque est dans `%APPDATA%\Velyx\launcher.json`. Le premier enregistrement conserve les anciens fichiers de comptes et d’instances.
-- Les profils de chaque instance sont dans `%APPDATA%\Velyx\clients\<id>\profiles`. Le premier accès reprend les profils, thèmes et réglages existants. Les changements ultérieurs restent propres à l’instance.
+- Dans **Gérer**, tu peux ouvrir les fichiers du client. GDK utilise `%APPDATA%\Velyx\clients\<id>\profiles`. UWP utilise `%LOCALAPPDATA%\Packages\<famille>\LocalState\Velyx\profiles`. Le premier accès reprend les profils, thèmes et réglages existants. Les changements ultérieurs restent propres à l’instance.
 - Avant de remplacer un profil déjà présent, l’éditeur conserve `profile.before-launcher.json` dans le même dossier. Pour le restaurer, ferme le jeu et le lanceur, puis copie cette sauvegarde sur `profile.json`.
 - **Archiver** masque une instance et conserve ses fichiers. **Archives** permet de la retrouver.
 - **Graphismes → Restaurer l’original** remet la première sauvegarde de `options.txt`. Sur GDK, ferme tous les jeux qui utilisent ce fichier.

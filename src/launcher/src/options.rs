@@ -13,21 +13,11 @@ fn path(i: &Instance) -> Result<PathBuf> {
             base.join("Minecraft Bedrock/Users/Shared/games/com.mojang/minecraftpe/options.txt")
         );
     }
-    let family = &i.package_family_name;
-    ensure!(
-        family
-            .to_lowercase()
-            .starts_with(&format!("velyx.{}_", i.id.to_lowercase()))
-            && family
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
-        "Lance d’abord cette instance pour vérifier son identité UWP."
-    );
-    let dir = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA manquant")?);
-    Ok(dir
-        .join("Packages")
-        .join(family)
-        .join("LocalState/games/com.mojang/minecraftpe/options.txt"))
+    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA manquant")?;
+    let state = i
+        .package_state(Path::new(&local))
+        .context("Lance d’abord cette instance pour vérifier son identité UWP.")?;
+    Ok(state.join("games/com.mojang/minecraftpe/options.txt"))
 }
 
 #[derive(Clone, Copy, PartialEq)]

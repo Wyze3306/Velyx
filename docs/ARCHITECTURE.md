@@ -408,7 +408,7 @@ The Rust workspace separates shared profile data in `src/client-core` from the d
 - `engine.rs` runs slow operations off the UI thread. Launch workers own disjoint instance records. Each worker verifies the full image path and, when available for UWP, the package family. A process must survive two seconds. A batch produces per-instance outcomes and one library save.
 - `platform.rs` uses fixed PowerShell scripts for AppX discovery and registration. Paths are passed via environment variables. UWP uses its registered application ID. GDK starts directly from its working directory. Authentication is always handled by Windows and Minecraft.
 - `app.rs`, `editor.rs` and `style.rs` implement the desktop UI. `options.rs` manages backed-up game options. `tuning.rs` handles user-selected Windows preferences.
-- `clients/<id>` contains the instance's DLL, configuration, logs and profiles. Fonts, language tables, compatibility data and local presence use the shared root. GDK games may share their own user data separately from Velyx.
+- `clients/<id>` contains the instance DLL. GDK stores its Velyx configuration, logs and profiles there. UWP writes them in the matching package’s `LocalState/Velyx` directory. Fonts, language tables, compatibility data and local presence use the shared root. GDK games may share their own user data separately from Velyx.
 
 ## Conventions
 

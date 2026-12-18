@@ -363,7 +363,7 @@ mod native {
                 grant(&assets)?;
             }
         }
-        let bin = i.client(root).join("bin");
+        let bin = i.payload(root).join("bin");
         files::managed(&bin)?;
         unpack(&bin.join("Velyx.dll"), include_bytes!(env!("VELYX_DLL")))?;
         if i.kind == Kind::Uwp {
@@ -376,7 +376,7 @@ mod native {
             pid(root, i, &processes()?) == Some(game),
             "L’instance a changé pendant le démarrage"
         );
-        let path = wide(i.client(root).join("bin").as_os_str());
+        let path = wide(i.payload(root).join("bin").as_os_str());
         let mut error = [0i8; 1024];
         ensure!(
             unsafe { velyx_client(game, path.as_ptr(), error.as_mut_ptr(), error.len()) },

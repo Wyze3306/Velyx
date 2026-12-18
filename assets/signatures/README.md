@@ -12,7 +12,7 @@ Custom sources merge in order. Later entries win.
 
 1. `<folder containing Velyx.dll>/assets/signatures/<major.minor>.json`
 2. `%APPDATA%/Velyx/assets/signatures/<major.minor>.json`
-3. `%APPDATA%/Velyx/clients/<id>/config/signatures.json` for the selected instance, or `%APPDATA%/Velyx/config/signatures.json` for standalone use
+3. `%APPDATA%/Velyx/clients/<id>/config/signatures.json` for GDK, `%LOCALAPPDATA%/Packages/<family>/LocalState/Velyx/config/signatures.json` for UWP, or `%APPDATA%/Velyx/config/signatures.json` for standalone use
 
 If none exists, the optional v0.0.1 data in `%APPDATA%/Velyx/assets/compat/1.26.json` is eligible only for 1.26.44.3, 1.26.45.1, 1.26.50.27 and 1.26.51.1. A custom file disables this fallback. The build downloads it only when `VELYX_PACK_126=ON` and verifies the pinned SHA-256 digest.
 

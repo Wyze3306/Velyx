@@ -123,8 +123,31 @@ impl Instance {
     pub fn dir(&self, root: &Path) -> PathBuf {
         root.join("instances").join(&self.id)
     }
-    pub fn client(&self, root: &Path) -> PathBuf {
+    pub fn payload(&self, root: &Path) -> PathBuf {
         root.join("clients").join(&self.id)
+    }
+
+    pub fn package_state(&self, local: &Path) -> Option<PathBuf> {
+        let family = &self.package_family_name;
+        let (package, publisher) = family.split_once('_')?;
+        if self.kind != Kind::Uwp
+            || !valid_id(&self.id)
+            || !package.eq_ignore_ascii_case(&format!("Velyx.{}", self.id))
+            || publisher.is_empty()
+            || !publisher.bytes().all(|c| c.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        Some(local.join("Packages").join(family).join("LocalState"))
+    }
+
+    pub fn client(&self, root: &Path) -> PathBuf {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA")
+            && let Some(state) = self.package_state(Path::new(&local))
+        {
+            return state.join("Velyx");
+        }
+        self.payload(root)
     }
 }
 
@@ -375,6 +398,28 @@ mod tests {
             assert!(Library::open(dir.path()).is_err());
             assert!(!dir.path().join("launcher.json").exists());
         }
+    }
+
+    #[test]
+    fn only_a_matching_uwp_identity_can_use_package_data() {
+        let local = Path::new("local");
+        let mut i = Instance::new("one".into(), "One".into(), "1".into(), Kind::Uwp);
+        for family in [
+            "Velyx.two_vendor",
+            "Velyx.one_../other",
+            "Velyx.one_",
+            "Other.one_a",
+        ] {
+            i.package_family_name = family.into();
+            assert!(i.package_state(local).is_none());
+        }
+        i.package_family_name = "Velyx.one_vendor".into();
+        assert_eq!(
+            i.package_state(local).unwrap(),
+            local.join("Packages/Velyx.one_vendor/LocalState")
+        );
+        i.kind = Kind::Gdk;
+        assert!(i.package_state(local).is_none());
     }
 
     #[test]

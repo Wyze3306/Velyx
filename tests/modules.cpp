@@ -32,7 +32,10 @@ int main(int argc, char** argv) try {
         nlohmann::json settings = nlohmann::json::array();
         for (const auto& s : module->settings.list()) {
             if (!s.hasValue()) continue;
-            nlohmann::json entry = {{"id",s.id}, {"label",s.label}, {"value",toJson(s.value)}};
+            const auto value = toJson(s.value);
+            if (toJson(fromJson(value, s.fallback)) != value)
+                throw std::runtime_error(module->id() + "." + s.id + " failed to roundtrip");
+            nlohmann::json entry = {{"id", s.id}, {"label", s.label}, {"value", value}};
             if (s.type == SettingType::Slider || s.type == SettingType::IntSlider) {
                 entry["min"] = s.min;
                 entry["max"] = s.max;
@@ -65,6 +68,18 @@ int main(int argc, char** argv) try {
     require(pm.create("Empty") && pm.switchTo("Empty"), "empty profile");
     require(!fps->enabled() && fps->settings.value<float>("scale") == 1.f, "profile leaks");
     require(pm.switchTo("Global") && fps->settings.value<float>("scale") == 2.f, "roundtrip");
+
+    require(pm.snapshot("first"), "snapshot");
+    fps->settings.set("scale", 1.5f);
+    require(pm.snapshot("second"), "second snapshot");
+    std::ofstream(Paths::profileVersions("Global") / "broken.json") << "{";
+    auto versions = pm.versions("Global");
+    require(versions.size() == 2, "lost snapshot or accepted broken JSON");
+    const auto& first = versions.front().label == "first" ? versions.front() : versions.back();
+    require(pm.restore("Global", first.id) && fps->settings.value<float>("scale") == 2.f,
+            "restore earlier snapshot");
+    require(pm.versions("Global").size() == 3, "missing pre-restore snapshot");
+    require(!pm.restore("Global", "../profile"), "invalid snapshot ID");
 
     require(pm.create("Créatif") && pm.switchTo("Créatif"), "UTF-8 profile");
     require(std::filesystem::exists(Paths::profiles() / L"Créatif" / "profile.json"), "UTF-8 folder");

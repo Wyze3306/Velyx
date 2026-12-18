@@ -287,12 +287,22 @@ pub fn replace(stage: TempDir, dest: &Path, commit: impl FnOnce() -> Result<()>)
 
 pub fn seed_client(root: &Path, i: &Instance) -> Result<()> {
     let base = i.client(root);
+    let payload = i.payload(root);
+    managed(&payload)?;
+    if base != payload {
+        managed(base.parent().context("Dossier LocalState absent")?)?;
+    }
     managed(&base)?;
     fs::create_dir_all(&base)?;
     // Seed existing profiles only once, then let each client own its files.
     for name in ["profiles", "themes", "config"] {
         let target = base.join(name);
-        let source = root.join(name);
+        let previous = payload.join(name);
+        let source = if payload != base && previous.is_dir() {
+            previous
+        } else {
+            root.join(name)
+        };
         managed(&target)?;
         if !target.try_exists()? && source.is_dir() {
             regular(&source)?;

@@ -32,7 +32,7 @@ This branch builds a single `Velyx.exe`. The French desktop interface, library, 
 
 **Never open the same world twice.** The launcher stores labels and playtime locally. Microsoft authentication belongs to the game and Windows. A label cannot select or guarantee a different Xbox session. Gaming Services may require a separate interactive Windows sign-in. Real-game concurrency needs validation on your build, especially [Xbox 1.26.52](https://github.com/Wyze3306/Velyx/issues/1).
 
-The first save imports the legacy account and instance lists into `%APPDATA%/Velyx/launcher.json` and leaves the original files in place. Each instance gets a separate `clients/<id>` directory for profiles, configuration, logs and screenshots. Archiving retains the game files.
+The first save imports the legacy account and instance lists into `%APPDATA%/Velyx/launcher.json` and leaves the original files in place. Profiles, configuration, logs and screenshots are separate for each instance. GDK uses `clients/<id>` and UWP uses the registered package’s `LocalState/Velyx` folder. Archiving retains the game files.
 
 ## What it does
 

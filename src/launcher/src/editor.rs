@@ -183,8 +183,7 @@ fn control(ui: &mut Ui, s: &Setting, v: &mut Value) {
                     }
                 });
         } else if s.color {
-            let rgba = u32::from_str_radix(text.trim_start_matches('#'), 16).unwrap_or(u32::MAX);
-            let mut color = rgba.to_be_bytes();
+            let mut color = velyx_client_core::rgba(&text).unwrap_or([255; 4]);
             if ui
                 .color_edit_button_srgba_unmultiplied(&mut color)
                 .changed()
@@ -224,6 +223,8 @@ pub fn profiles(root: &Path, i: &Instance) -> Vec<String> {
     let dir = i.client(root).join("profiles");
     let dir = if dir.exists() {
         dir
+    } else if i.payload(root).join("profiles").is_dir() {
+        i.payload(root).join("profiles")
     } else {
         root.join("profiles")
     };
@@ -249,6 +250,7 @@ pub struct Editor {
     selected: usize,
     query: String,
     category: String,
+    new_name: String,
 }
 impl Editor {
     pub fn open(root: &Path, i: &Instance, name: &str) -> Result<Self> {
@@ -282,6 +284,7 @@ impl Editor {
             selected: 1,
             query: String::new(),
             category: "Tous".into(),
+            new_name: String::new(),
         })
     }
 
@@ -297,6 +300,63 @@ impl Editor {
 
     pub fn discard(&mut self) {
         self.document = self.baseline().clone();
+    }
+
+    fn duplicate(&mut self, root: &Path, i: &Instance) -> Result<String> {
+        let name = self.new_name.trim().to_owned();
+        ensure!(
+            !name.is_empty()
+                && name.chars().count() <= 48
+                && name
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || " _-()".contains(c)),
+            "Utilise un nom de 1 à 48 caractères, sans ponctuation spéciale."
+        );
+        let upper = name.to_ascii_uppercase();
+        ensure!(
+            !matches!(upper.as_str(), "CON" | "NUL" | "AUX" | "PRN")
+                && !(upper.len() == 4
+                    && (upper.starts_with("COM") || upper.starts_with("LPT"))
+                    && upper.as_bytes()[3].is_ascii_digit()),
+            "Nom réservé par Windows."
+        );
+        ensure!(
+            !profiles(root, i)
+                .iter()
+                .any(|p| p.to_lowercase() == name.to_lowercase()),
+            "Ce profil existe déjà."
+        );
+        ensure!(
+            i.id == self.id && platform::pid(root, i, &platform::processes()?).is_none(),
+            "Ferme cette instance avant de dupliquer le profil."
+        );
+        let mut document = self.document.clone();
+        let meta = document
+            .get_mut("profile")
+            .filter(|p| p.is_object())
+            .context("Métadonnées de profil invalides")?;
+        meta["name"] = json!(name);
+        meta["isDefault"] = json!(false);
+        meta["autoSwitch"] = json!(false);
+        meta["serverMatches"] = json!([]);
+        meta["modifiedAt"] = json!(crate::model::now());
+        let dir = i.client(root).join("profiles");
+        files::managed(&dir)?;
+        std::fs::create_dir_all(&dir)?;
+        let dest = dir.join(&name);
+        let temp = tempfile::tempdir_in(&dir)?;
+        write(
+            &temp.path().join("profile.json"),
+            &serde_json::to_vec_pretty(&document)?,
+        )?;
+        ensure!(!dest.try_exists()?, "Dossier de profil déjà utilisé.");
+        std::fs::rename(temp.path(), &dest)?;
+        self.file = dest.join("profile.json");
+        self.original = Some(document.clone());
+        self.document = document;
+        self.profile = name;
+        self.new_name.clear();
+        Ok("Copie créée. Choisis-la dans Gérer pour la charger au lancement.".into())
     }
 
     fn save(&mut self, root: &Path, i: &Instance) -> Result<()> {
@@ -342,6 +402,46 @@ impl Editor {
                         ui.selectable_value(&mut self.category, cat.to_owned(), tr(cat));
                     }
                 });
+            ui.menu_button("Profil", |ui| {
+                ui.set_width(290.);
+                ui.strong("Dupliquer ce profil");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_name)
+                        .char_limit(48)
+                        .hint_text("Nom de la copie"),
+                );
+                if ui.button("Créer une copie").clicked() {
+                    result = Some(self.duplicate(root, i));
+                    ui.close_menu();
+                }
+                ui.separator();
+                ui.strong("Changement automatique");
+                if let Some(meta) = self.document.get_mut("profile").filter(|p| p.is_object()) {
+                    let mut enabled = meta["autoSwitch"].as_bool().unwrap_or(true);
+                    if ui
+                        .checkbox(&mut enabled, "Activer sur certains serveurs")
+                        .changed()
+                    {
+                        meta["autoSwitch"] = json!(enabled);
+                    }
+                    if enabled {
+                        ui.label(dim("Un nom ou une adresse par ligne"));
+                        let mut servers = meta["serverMatches"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if ui
+                            .add(egui::TextEdit::multiline(&mut servers).desired_rows(3))
+                            .changed()
+                        {
+                            meta["serverMatches"] = json!(servers.split('\n').collect::<Vec<_>>());
+                        }
+                    }
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if primary(
                     ui,
@@ -504,6 +604,30 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn duplicate_preserves_edits_without_overwriting_profiles_or_server_rules() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let i = Instance::new("one".into(), "One".into(), "1".into(), Kind::Gdk);
+        let mut e = Editor::open(root, &i, "Global").unwrap();
+        e.document["modules"]["fps"]["enabled"] = json!(false);
+        for bad in ["global", "..", "aux", "CON", "COM1", "test/folder", ""] {
+            e.new_name = bad.into();
+            assert!(e.duplicate(root, &i).is_err());
+        }
+        e.new_name = "Créatif".into();
+        e.duplicate(root, &i).unwrap();
+        assert!(!e.dirty());
+        let copy = Editor::open(root, &i, "Créatif").unwrap();
+        assert_eq!(copy.document["modules"]["fps"]["enabled"], false);
+        assert_eq!(copy.document["profile"]["isDefault"], false);
+        assert_eq!(copy.document["profile"]["autoSwitch"], false);
+        assert_eq!(
+            Editor::open(root, &i, "Global").unwrap().document["modules"]["fps"]["enabled"],
+            true
+        );
+    }
+
     #[test]
     fn profile_optimistic_lock_and_backup() {
         let d = tempfile::tempdir().unwrap();

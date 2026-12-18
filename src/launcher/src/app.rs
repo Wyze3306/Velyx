@@ -712,6 +712,11 @@ impl Launcher {
                     }
                 });
                 ui.label(dim(item.dir(&self.root).display().to_string()).small());
+                let profile_path = item.client(&self.root);
+                ui.label(dim(format!("Profils et journaux  ·  {}", profile_path.display())).small());
+                if profile_path.is_dir() && ui.button("Ouvrir les fichiers du client").clicked() {
+                    self.set_status(std::process::Command::new("explorer.exe").arg(profile_path).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
+                }
                 if ui.button("Archiver sans supprimer les fichiers").clicked()
                     && self.commit(
                         |lib| {
@@ -1027,7 +1032,7 @@ impl Launcher {
                 ui.separator();
                 ui.label("Dossier Velyx");
                 ui.label(RichText::new(self.root.display().to_string()).monospace().small());
-                ui.label(dim("Les signatures de version se placent dans assets/signatures. Les profils et journaux de chaque instance sont dans clients."));
+                ui.label(dim("Les signatures de version se placent dans assets/signatures. Le dossier des profils et journaux est indiqué dans Gérer pour chaque instance."));
                 if ui.button("Ouvrir le dossier").clicked() {
                     self.set_status(std::process::Command::new("explorer.exe").arg(&self.root).spawn().map(|_| "Dossier ouvert.".into()).map_err(Into::into));
                 }

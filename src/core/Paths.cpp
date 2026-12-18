@@ -2,6 +2,7 @@
 #include "Strings.hpp"
 
 #include <windows.h>
+#include <appmodel.h>
 #include <shlobj.h>
 
 #include <array>
@@ -11,6 +12,26 @@ namespace velyx {
 namespace {
 
 std::optional<std::filesystem::path> g_root;
+std::optional<std::filesystem::path> g_shared;
+
+std::optional<std::filesystem::path> packageData(const std::filesystem::path& client) {
+    // The launcher gives each UWP copy a Velyx.<id> identity. Keep its writes
+    // inside that package's own LocalState, without granting write access to
+    // the launcher directory or the data belonging to other instances.
+    wchar_t family[256]{};
+    UINT32 length = 256;
+    if (GetCurrentPackageFamilyName(&length, family) != ERROR_SUCCESS) return std::nullopt;
+    const auto prefix = L"Velyx." + client.filename().wstring() + L"_";
+    if (_wcsnicmp(family, prefix.c_str(), prefix.size()) != 0) return std::nullopt;
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData,
+                                     KF_FLAG_NO_APPCONTAINER_REDIRECTION, nullptr, &local))) {
+        return std::nullopt;
+    }
+    const auto dir = std::filesystem::path(local) / L"Packages" / family / L"LocalState" / L"Velyx";
+    CoTaskMemFree(local);
+    return dir;
+}
 
 std::filesystem::path knownFolder(REFKNOWNFOLDERID id) {
     PWSTR raw = nullptr;
@@ -28,7 +49,14 @@ std::filesystem::path Paths::defaultRoot() {
     return knownFolder(FOLDERID_RoamingAppData) / "Velyx";
 }
 
-void Paths::setRoot(const std::filesystem::path& root) { g_root = root; }
+void Paths::setRoot(const std::filesystem::path& root) {
+    g_root = root;
+    g_shared.reset();
+    if (root.parent_path().filename() == "clients") {
+        g_shared = root.parent_path().parent_path();
+        if (const auto local = packageData(root)) g_root = *local;
+    }
+}
 
 const std::filesystem::path& Paths::root() {
     if (!g_root) g_root = defaultRoot();
@@ -49,8 +77,7 @@ std::filesystem::path Paths::logs() { return root() / "logs"; }
 std::filesystem::path Paths::crashes() { return logs() / "crashes"; }
 std::filesystem::path Paths::cache() { return root() / "cache"; }
 std::filesystem::path Paths::shared() {
-    const auto parent = root().parent_path();
-    return parent.filename() == "clients" ? parent.parent_path() : root();
+    return g_shared.value_or(root());
 }
 std::filesystem::path Paths::assets() { return shared() / "assets"; }
 std::filesystem::path Paths::instances() { return root() / "instances"; }

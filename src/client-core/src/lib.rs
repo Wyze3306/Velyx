@@ -7,12 +7,30 @@ pub const PROFILES: [&str; 4] = ["Global", "PvP", "Performance", "Survival"];
 pub static STARTERS: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../starters.json")).unwrap());
 
+/// Parse the RGB, RGBA, RRGGBB and RRGGBBAA formats accepted by Bedrock profiles.
+pub fn rgba(input: &str) -> Option<[u8; 4]> {
+    let hex = input.strip_prefix('#').unwrap_or(input);
+    if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let width = if hex.len() <= 4 { 1 } else { 2 };
+    let mut result = [255; 4];
+    for (out, digits) in result.iter_mut().zip(hex.as_bytes().chunks_exact(width)) {
+        let n = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+        *out = if width == 1 { n * 17 } else { n };
+    }
+    Some(result)
+}
+
 /// Use the actual registered modules as the schema, including constructor overrides
 /// for individual HUD elements. A partial profile never inherits the previous one.
 pub fn resolve(defaults: &Value, profile: &Value) -> Option<Value> {
     let saved = profile.as_object()?;
     let mut resolved = defaults.as_object()?.clone();
     for (id, module) in &mut resolved {
+        if !module.is_object() {
+            return None;
+        }
         module["enabled"] = Value::Bool(false);
         if let Some(value) = saved.get(id) {
             overlay(module, value);
@@ -28,10 +46,16 @@ pub fn resolve(defaults: &Value, profile: &Value) -> Option<Value> {
 fn overlay(target: &mut Value, input: &Value) {
     match (target, input) {
         (Value::Object(fields), Value::Object(data)) => {
+            let bind = fields.contains_key("key") && fields.contains_key("mode");
             for (key, value) in fields {
-                if let Some(new) = data.get(key) {
-                    overlay(value, new);
+                let Some(new) = data.get(key) else { continue };
+                if bind
+                    && ((key == "key" && !matches!(new.as_u64(), Some(0..=255)))
+                        || (key == "mode" && !matches!(new.as_u64(), Some(0..=2))))
+                {
+                    continue;
                 }
+                overlay(value, new);
             }
         }
         (Value::Number(n), Value::Number(v)) => {
@@ -42,7 +66,12 @@ fn overlay(target: &mut Value, input: &Value) {
             }
         }
         (Value::Bool(b), Value::Bool(v)) => *b = *v,
-        (Value::String(s), Value::String(v)) => s.clone_from(v),
+        (Value::String(s), Value::String(v)) => {
+            if s.starts_with('#') && rgba(s).is_some() && rgba(v).is_none() {
+                return;
+            }
+            s.clone_from(v);
+        }
         _ => {}
     }
 }
@@ -116,6 +145,21 @@ mod tests {
         assert_eq!(r["zoom"]["keybind"]["key"], 67);
         assert_eq!(r["zoom"]["settings"]["amount"], 2.5);
         assert!(resolve(&d, &json!([])).is_none());
+    }
+
+    #[test]
+    fn colors_and_invalid_shortcuts_are_consistent_with_the_editor() {
+        assert_eq!(rgba("#abc"), Some([170, 187, 204, 255]));
+        assert_eq!(rgba("4567"), Some([68, 85, 102, 119]));
+        assert_eq!(rgba("#112233"), Some([17, 34, 51, 255]));
+        assert_eq!(rgba("10203040"), Some([16, 32, 48, 64]));
+        assert_eq!(rgba("#x100"), None);
+        let defaults =
+            json!({"a":{"keybind":{"mode":0,"key":32},"settings":{"color":"#ABCDEF00"}}});
+        let data = json!({"a":{"keybind":{"mode":-1,"key":256},"settings":{"color":"invalid"}}});
+        let out = resolve(&defaults, &data).unwrap();
+        assert_eq!(out["a"]["keybind"], defaults["a"]["keybind"]);
+        assert_eq!(out["a"]["settings"], defaults["a"]["settings"]);
     }
 
     #[test]

@@ -1,21 +1,21 @@
 #include "ProfileManager.hpp"
 #include "JsonFile.hpp"
-#include <memory>
-
-extern "C" const char* velyx_starters();
-extern "C" char* velyx_resolve_profile(const char*, const char*);
-extern "C" void velyx_free_profile(char*);
 
 #include <algorithm>
 #include <chrono>
 #include <format>
 #include <fstream>
+#include <memory>
 
 #include "core/Log.hpp"
 #include "core/Paths.hpp"
 #include "core/Strings.hpp"
 #include "dll/config/ClientConfig.hpp"
 #include "dll/module/ModuleManager.hpp"
+
+extern "C" const char* velyx_starters();
+extern "C" char* velyx_resolve_profile(const char*, const char*);
+extern "C" void velyx_free_profile(char*);
 
 namespace velyx {
 namespace {
@@ -402,15 +402,19 @@ void ProfileManager::onWorldJoin(WorldJoinEvent& event) {
 }
 
 bool ProfileManager::snapshot(const std::string& label) {
-    if (current_.name.empty()) return false;
+    if (current_.name.empty() || switching_ || modules().safeMode()) return false;
 
     nlohmann::json document = serializeCurrent();
     document["versionLabel"] = label;
     document["createdAt"] = nowMs();
 
     const auto directory = Paths::profileVersions(current_.name);
-    const auto path = directory / (timestampId() + ".json");
-
+    // Two manual snapshots or a restore can happen within one second.
+    const std::string stamp = timestampId();
+    auto path = directory / (stamp + ".json");
+    for (unsigned n = 1; std::filesystem::exists(path); ++n) {
+        path = directory / std::format("{}_{:04}.json", stamp, n);
+    }
     if (!writeJson(path, document)) return false;
 
     std::vector<std::filesystem::path> existing;
@@ -442,8 +446,12 @@ std::vector<ProfileVersion> ProfileManager::versions(const std::string& profile)
 
         const nlohmann::json document = readJson(entry.path());
 
+        if (!document.is_object() || !document.contains("modules") ||
+            !document["modules"].is_object() || !document.contains("createdAt") ||
+            !document["createdAt"].is_number_integer() ||
+            (document.contains("versionLabel") && !document["versionLabel"].is_string())) continue;
         ProfileVersion version;
-        version.id = entry.path().stem().string();
+        version.id = strings::toUtf8(entry.path().stem().native());
         version.label = document.value("versionLabel", std::string("auto"));
         version.createdAt = document.value("createdAt", 0LL);
         result.push_back(std::move(version));
@@ -456,13 +464,16 @@ std::vector<ProfileVersion> ProfileManager::versions(const std::string& profile)
 }
 
 bool ProfileManager::restore(const std::string& profile, const std::string& versionId) {
-    const auto path = Paths::profileVersions(profile) / (versionId + ".json");
+    if (profile != current_.name || versionId.empty() || versionId != Paths::sanitize(versionId))
+        return false;
+    const auto path = Paths::profileVersions(profile) / strings::toUtf16(versionId + ".json");
 
     std::error_code ec;
     if (!std::filesystem::exists(path, ec)) return false;
 
     const nlohmann::json document = readJson(path);
-    if (profile != current_.name || !document.is_object() || !snapshot("before restore")) return false;
+    if (!document.is_object() || !document.contains("modules") || !document["modules"].is_object() ||
+        !snapshot("before restore")) return false;
     if (!applyDocument(document)) return false;
     saveCurrent();
 
@@ -500,7 +511,8 @@ bool ProfileManager::importCode(std::string_view code, std::string* importedName
     }
 
     if (!document.is_object() || !document.contains("modules") || !document["modules"].is_object()) return false;
-    Profile profile = profileFromJson(document.value("profile", nlohmann::json::object()),
+    Profile profile = profileFromJson(document.contains("profile") ? document["profile"]
+                                                                    : nlohmann::json::object(),
                                       "Imported profile");
     profile.name = uniqueName(Paths::sanitize(profile.name));
     profile.isDefault = false;
