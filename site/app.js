@@ -26,81 +26,34 @@
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
 
-  var INSTANCES = [
-    { av: 'M', fr: 'Principal', en: 'Main',    account: 'MainAccount',  ver: '1.26.44', on: true },
-    { av: 'S', fr: 'Second',    en: 'Second',  account: 'AltAccount',   ver: '1.26.44', on: true },
-    { av: 'B', fr: 'Build',     en: 'Build',   account: 'BuildAccount', ver: '1.26.44', on: false },
-    { av: 'T', fr: 'Tests',     en: 'Testing', account: null,           ver: '1.25.60', on: false }
-  ];
-
   var META = {
     fr: {
-      title: 'Velyx — client utilitaire pour Minecraft Bedrock',
+      title: 'Velyx — Lanceur Minecraft Bedrock pour Windows',
       all: 'Tous',
       search: 'Rechercher un module',
       none: 'Aucun module ne correspond.',
       on1: 'module actif', onN: 'modules actifs',
       swOn: 'Désactiver', swOff: 'Activer',
-      noAcc: 'aucun compte', live: 'En cours', start: 'Lancer',
+      live: 'Arrêter', start: 'Jouer',
       inst1: 'instance lancée', instN: 'instances lancées',
-      acc1: 'compte associé', accN: 'comptes associés',
       stopA: 'Arrêter', startA: 'Lancer'
     },
     en: {
-      title: 'Velyx — utility client for Minecraft Bedrock',
+      title: 'Velyx — Minecraft Bedrock launcher for Windows',
       all: 'All',
       search: 'Search for a module',
       none: 'No module matches that.',
       on1: 'module on', onN: 'modules on',
       swOn: 'Turn off', swOff: 'Turn on',
-      noAcc: 'no account', live: 'Running', start: 'Launch',
+      live: 'Stop', start: 'Play',
       inst1: 'instance running', instN: 'instances running',
-      acc1: 'linked account', accN: 'linked accounts',
       stopA: 'Stop', startA: 'Launch'
     }
   };
 
-  var lang = 'fr';
+  var lang = 'en';
 
-  function applyLang(next) {
-    if (next !== 'en' && next !== 'fr') next = 'fr';
-    lang = next;
-    document.documentElement.lang = next;
-    document.title = META[next].title;
-
-    var nodes = document.querySelectorAll('[data-en]');
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      if (el.dataset.fr === undefined) el.dataset.fr = el.innerHTML;
-      el.innerHTML = next === 'en' ? el.dataset.en : el.dataset.fr;
-    }
-
-    var holders = document.querySelectorAll('[data-en-placeholder]');
-    for (var j = 0; j < holders.length; j++) {
-      var h = holders[j];
-      if (h.dataset.frPlaceholder === undefined) h.dataset.frPlaceholder = h.placeholder;
-      h.placeholder = next === 'en' ? h.dataset.enPlaceholder : h.dataset.frPlaceholder;
-      h.setAttribute('aria-label', h.placeholder);
-    }
-
-    var segs = document.querySelectorAll('.seg-btn');
-    for (var k = 0; k < segs.length; k++) {
-      var on = segs[k].dataset.lang === next;
-      segs[k].classList.toggle('is-on', on);
-      segs[k].setAttribute('aria-pressed', on ? 'true' : 'false');
-    }
-
-    try { localStorage.setItem('velyx-lang', next); } catch (e) {}
-
-    drawLauncher();
-    drawHudChips();
-    drawChips();
-    drawGrid();
-    drawInventory();
-    paintRelease();
-  }
-
-  /* ── the menu in the hero ────────────────────────────────────── */
+  /* Module explorer */
 
   var grid  = document.getElementById('grid');
   var chips = document.getElementById('chips');
@@ -134,11 +87,20 @@
               '" data-cat="' + CATS[c].id + '">' + CATS[c][lang] + '</button>';
     }
     chips.innerHTML = html;
+    syncChips();
+  }
+
+  function syncChips() {
+    for (const button of chips.children) {
+      const active = button.dataset.cat === pick;
+      button.setAttribute('aria-pressed', String(active));
+      button.classList.toggle('is-on', active);
+    }
   }
 
   function drawGrid() {
     if (!grid) return;
-    var q = fold(find && find.value ? find.value : '');
+    var q = fold(find.value.trim());
     var list = menuList();
     var html = '';
     var shown = 0;
@@ -146,7 +108,7 @@
     for (var i = 0; i < list.length; i++) {
       var it = list[i];
       if (pick !== 'all' && it.cat !== pick) continue;
-      if (q && fold(label(it) + ' ' + desc(it)).indexOf(q) === -1) continue;
+      if (q && fold(it.en + ' ' + it.fr + ' ' + it.den + ' ' + it.dfr + ' ' + it.id).indexOf(q) === -1) continue;
 
       var on = !!ON[it.id];
       html += '<button type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') +
@@ -177,7 +139,7 @@
   if (grid) {
     grid.addEventListener('click', function (e) {
       var card = e.target.closest ? e.target.closest('.mcard') : null;
-      if (!card) return;
+      if (!card || card.disabled) return;
       var id = card.dataset.id;
       if (ON[id]) delete ON[id]; else ON[id] = 1;
       var on = !!ON[id];
@@ -208,74 +170,14 @@
       var b = e.target.closest ? e.target.closest('.chip') : null;
       if (!b) return;
       pick = b.dataset.cat;
-      drawChips();
+      syncChips();
+      grid.scrollTop = 0;
       drawGrid();
     });
   }
 
   if (find) {
-    find.addEventListener('input', drawGrid);
-  }
-
-  /* ── the launcher, running in the hero ────────────────────────────────── */
-
-  var lcRows = document.getElementById('lc-rows');
-
-  function drawLauncher() {
-    if (!lcRows) return;
-    var html = '';
-    for (var i = 0; i < INSTANCES.length; i++) {
-      var it = INSTANCES[i];
-      var name = lang === 'en' ? it.en : it.fr;
-      var acc = it.account || META[lang].noAcc;
-      html += '<li>' +
-                '<i class="av av-' + (i + 1) + '">' + it.av + '</i>' +
-                '<span class="lc-name"><b>' + name + '</b><em>' + acc + '</em></span>' +
-                '<span class="mono lc-ver">' + it.ver + '</span>' +
-                '<button type="button" class="lc-go' + (it.on ? ' is-live' : '') + '" data-i="' + i +
-                '" aria-label="' + (it.on ? META[lang].stopA : META[lang].startA) + ' — ' + name + '">' +
-                  (it.on ? META[lang].live : META[lang].start) +
-                '</button>' +
-              '</li>';
-    }
-    lcRows.innerHTML = html;
-    drawLauncherCount();
-  }
-
-  function drawLauncherCount() {
-    var running = 0, accounts = 0;
-    for (var i = 0; i < INSTANCES.length; i++) {
-      if (!INSTANCES[i].on) continue;
-      running++;
-      if (INSTANCES[i].account) accounts++;
-    }
-    var c = document.getElementById('lc-count');
-    var a = document.getElementById('lc-acc');
-    if (c) c.textContent = running + ' ' + (running === 1 ? META[lang].inst1 : META[lang].instN);
-    if (a) a.textContent = accounts + ' ' + (accounts === 1 ? META[lang].acc1 : META[lang].accN);
-  }
-
-  if (lcRows) {
-    lcRows.addEventListener('click', function (e) {
-      var b = e.target.closest ? e.target.closest('.lc-go') : null;
-      if (!b) return;
-      var it = INSTANCES[+b.dataset.i];
-      it.on = !it.on;
-      drawLauncher();
-    });
-  }
-
-  /* ── the HUD elements ──────────────────────────────── */
-
-  function drawHudChips() {
-    var host = document.getElementById('hud-chips');
-    if (!host) return;
-    var html = '';
-    for (var i = 0; i < MODULES.length; i++) {
-      if (MODULES[i].cat !== 'hud') continue;
-      html += '<li>' + label(MODULES[i]) + '</li>';
-    }
-    host.innerHTML = html;
+    find.addEventListener('input', function () { drawGrid(); grid.scrollTop = 0; });
   }
 
   /* ── the full list ───────────────────────────────────────────── */
@@ -302,62 +204,289 @@
     host.innerHTML = html;
   }
 
-  /* ── the download button, once there is something to download ── */
+  const $ = id => document.getElementById(id);
+  const all = selector => [...document.querySelectorAll(selector)];
+  const text = (en, fr) => lang === 'en' ? en : fr;
+  const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`;
+  const select = (buttons, active) => {
+    for (const b of buttons) b.setAttribute('aria-pressed', String(b === active));
+  };
 
-  var release = null;
+  // Each demo session lives only in this tab. The only persisted choice is the locale.
+  const defaults = () => [
+    {en: 'Survival', fr: 'Survie', profile: 0, on: false},
+    {en: 'PvP Arena', fr: 'Arène PvP', profile: 1, on: true},
+    {en: 'Creative', fr: 'Créatif', profile: 2, on: true},
+    {en: 'Sky Islands', fr: 'Îles célestes', profile: 0, on: false}
+  ];
+  let instances = defaults();
+  const rows = $('lc-rows');
 
-  function paintRelease() {
-    var meta = document.getElementById('dl-meta');
-    if (!release || !meta || !release.tag) return;
-    var size = release.exeSize ? ' · ' + Math.round(release.exeSize / 1048576) + ' ' + (lang === 'en' ? 'MB' : 'Mo') : '';
-    var base = lang === 'en'
-      ? ' · Windows 10 and 11 · 64-bit · free and open source'
-      : ' · Windows 10 et 11 · 64 bits · gratuit et open source';
-    meta.removeAttribute('data-en');
-    meta.textContent = release.tag + size + base;
+  // Isometric blocks echo the instance picker in the desktop app.
+  function cube(index) {
+    const palettes = [
+      ['#b2d878','#79ae50','#508840','#a77552','#835439'],
+      ['#cbadff','#a37cea','#8154bd','#7750b0','#58398b'],
+      ['#ffccdc','#ef96bb','#ca78aa','#be6292','#924675'],
+      ['#b3ecff','#77c7eb','#529fd0','#7696c0','#52649b']
+    ];
+    const [top,left,right,soil,shadow] = palettes[index % palettes.length];
+    const faces = [
+      ['matrix(1 .5 0 1 1 13)',soil,left],
+      ['matrix(1 -.5 0 1 24 24.5)',shadow,right]
+    ].map(([transform,base,grass]) => `<g transform="${transform}">
+      <path fill="${base}" d="M0 0h23v23H0z"/>
+      <path fill="${grass}" d="M0 0h23v7h-5V5h-4v4H9V7H5v4H0Z"/>
+      <path fill="#fff" opacity=".21" d="M0 2h5v3H0zM9 10h5v4H9zM18 16h5v3h-5zM4 19h4v4H4z"/>
+      <path fill="#261443" opacity=".17" d="M5 5h4v3H5zM14 17h4v4h-4zM1 12h5v4H1zM18 8h5v4h-5z"/>
+    </g>`).join('');
+    return `<svg class="cube" aria-hidden="true" viewBox="0 0 48 50">
+      <path fill="${top}" d="m1 13 23-11.5L47 13v1L24 25 1 14Z"/>
+      <path fill="${left}" opacity=".57" d="m11 10 5-2.5 5 2.5-5 2.5zM23 18l5-2.5 5 2.5-5 2.5zM29 9l4-2 4 2-4 2Z"/>
+      <path fill="white" opacity=".4" d="m20 11 5-2.5 5 2.5-5 2.5zM11 15l4-2 4 2-4 2Z"/>${faces}</svg>`;
   }
 
-  /* Every download link says which file it wants; until a release exists they
-     all lead to the releases page, which is the honest answer. */
-  function pointDownloads(exe, dll) {
-    var links = document.querySelectorAll('[data-dl]');
-    for (var i = 0; i < links.length; i++) {
-      var want = links[i].dataset.dl === 'dll' ? dll : exe;
-      if (want) links[i].href = want.browser_download_url;
+  function drawLauncher() {
+    const labels = all('#profile option').map(el => el.textContent);
+    rows.innerHTML = instances.map((it, i) => {
+      const name = escapeText(it[lang]);
+      const action = it.on ? META[lang].stopA : META[lang].startA;
+      return `<li>${cube(i)}<span class="lc-name"><b>${name}</b>
+        <span>${labels[it.profile]} · ${[text('Smooth','Fluidité'),text('Multi-window','Multi'),text('Battery saver','Éco')][it.profile]}</span></span>
+        <span class="lc-ver">1.26.51.1</span>
+        <button class="lc-go${it.on ? ' is-live' : ''}" data-i="${i}" aria-label="${action} · ${name}">
+          ${it.on ? '<i class="dot"></i>' : icon('play')}${it.on ? META[lang].live : META[lang].start}
+        </button></li>`;
+    }).join('');
+    const n = instances.filter(it => it.on).length;
+    $('lc-count').textContent = n + ' ' + (n === 1 ? META[lang].inst1 : META[lang].instN);
+  }
+
+  rows.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const i = Number(button.dataset.i);
+    instances[i].on = !instances[i].on;
+    drawLauncher();
+    rows.querySelectorAll('button')[i].focus({preventScroll:true});
+  });
+  $('reset-instances').onclick = () => { instances = defaults(); drawLauncher(); rows.scrollTop = 0; };
+  const dialog = $('create');
+  const field = $('instance-name');
+  $('new').onclick = () => {
+    dialog.querySelector('form').reset();
+    field.setCustomValidity('');
+    dialog.showModal();
+    field.focus();
+  };
+  $('cancel').onclick = () => dialog.close();
+  field.oninput = () => field.setCustomValidity('');
+  dialog.querySelector('form').onsubmit = event => {
+    event.preventDefault();
+    const name = field.value.trim();
+    if (!name || instances.some(it => fold(it[lang]) === fold(name))) {
+      field.setCustomValidity(text('Choose a unique name.', 'Choisis un nom unique.'));
+      field.reportValidity();
+      return;
     }
+    instances.unshift({en:name, fr:name, profile:Number($('profile').value), on:false});
+    dialog.close();
+    drawLauncher();
+    rows.scrollTop = 0;
+    rows.querySelector('button').focus({preventScroll:true});
+  };
+  $('theme').onclick = () => {
+    const dark = document.querySelector('.window').classList.toggle('dark');
+    $('theme').setAttribute('aria-pressed', String(dark));
+  };
+
+  function showPanel(id) {
+    const tabs = all('[data-panel]');
+    select(tabs, tabs.find(tab => tab.dataset.panel === id));
+    all('.pane').forEach(p => { p.hidden = p.id !== id; });
+    if (id === 'shaders') previewShader();
+    if (id === 'hud') layoutHud();
+  }
+  all('[data-panel]').forEach(tab => { tab.onclick = () => showPanel(tab.dataset.panel); });
+  $('try').onclick = () => {
+    showPanel('instances');
+    document.querySelector('[data-panel]').focus({preventScroll:true});
+  };
+
+  // Store relative positions so the HUD stays within the scene on resize.
+  const stage = document.querySelector('.stage');
+  const widgets = all('.widget');
+  const clamp = value => Math.max(0, Math.min(1, value));
+  function place(el, x, y) {
+    el.dataset.left = clamp(x);
+    el.dataset.top = clamp(y);
+    el.style.left = clamp(x) * (stage.clientWidth - el.offsetWidth) + 'px';
+    el.style.top = clamp(y) * (stage.clientHeight - el.offsetHeight) + 'px';
+  }
+  function layoutHud(reset = false) {
+    widgets.forEach(el => {
+      const d = el.dataset;
+      if (reset || d.left == null) place(el, d.x/100, d.y/100);
+      else place(el, Number(d.left), Number(d.top));
+    });
+  }
+  for (const el of widgets) {
+    let drag;
+    el.onpointerdown = event => {
+      if (!event.isPrimary || event.button !== 0) return;
+      el.setPointerCapture(event.pointerId);
+      const rect = el.getBoundingClientRect();
+      drag = [event.clientX - rect.x, event.clientY - rect.y];
+    };
+    el.onpointermove = event => {
+      if (!drag || !el.hasPointerCapture(event.pointerId)) return;
+      const r = stage.getBoundingClientRect();
+      place(el,(event.clientX-r.left-drag[0])/(r.width-el.offsetWidth),
+        (event.clientY-r.top-drag[1])/(r.height-el.offsetHeight));
+    };
+    el.onlostpointercapture = () => { drag = null; };
+    el.onkeydown = event => {
+      const delta = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[event.key];
+      if (!delta) return;
+      event.preventDefault();
+      place(el,Number(el.dataset.left)+delta[0]*.025,Number(el.dataset.top)+delta[1]*.025);
+    };
+  }
+  window.addEventListener('resize', () => { if (!$('hud').hidden) layoutHud(); });
+  $('reset-hud').onclick = () => layoutHud(true);
+
+  // Approximate the two bundled colour passes on the demo landscape.
+  // Cache endpoints. Dragging only mixes the cached image with the original.
+  const landscape = document.querySelector('.valley');
+  const canvas = $('filtered');
+  const cache = {};
+  let shader = 'aurore', frame = 0;
+  function tint(pixels, name) {
+    function curve(c) { return .62*c + .38*c*c*(3-2*c); }
+    const result = new Uint8ClampedArray(pixels);
+    for (let i=0; i<pixels.length; i+=4) {
+      let r=pixels[i]/255, g=pixels[i+1]/255, b=pixels[i+2]/255;
+      if (name === 'aurore') { r=curve(r); g=curve(g); b=curve(b); }
+      const l=.2126*r + .7152*g + .0722*b;
+      if (name === 'aurore') {
+        result[i]=255*(.77*r**.92 + .23*(.045+.955*l));
+        result[i+1]=255*(.77*g**1.07 + .23*(.03+.79*l));
+        result[i+2]=255*(.77*b**1.01 + .23*(.11+.54*l));
+      } else {
+        result[i]=255*((r*1.08-.08*l)*1.02+.028);
+        result[i+1]=255*((g*1.08-.08*l)*.975+.016);
+        result[i+2]=255*((b*1.08-.08*l)*.89+.012);
+      }
+    }
+    return result;
   }
 
-  function askRelease() {
-    if (!window.fetch) return;
-    fetch(API, { headers: { 'Accept': 'application/vnd.github+json' } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (rel) {
-        if (!rel || !rel.assets) return;
-        var exe = null, dll = null;
-        for (var i = 0; i < rel.assets.length; i++) {
-          var name = rel.assets[i].name;
-          if (!exe && /\.exe$/i.test(name)) exe = rel.assets[i];
-          if (!dll && /\.dll$/i.test(name)) dll = rel.assets[i];
-        }
-        release = { tag: rel.tag_name, exeSize: exe ? exe.size : 0 };
-        pointDownloads(exe, dll);
-        paintRelease();
-      })
-      .catch(function () {});
+  function previewShader() {
+    if (!landscape.naturalWidth || $('shaders').hidden) return;
+    const value = Number($('intensity').value);
+    $('value').textContent = value + '%';
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      const ctx = canvas.getContext('2d');
+      if (!cache.source) {
+        ctx.drawImage(landscape,0,0,canvas.width,canvas.height);
+        cache.source=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+        cache.out=ctx.createImageData(canvas.width,canvas.height);
+      }
+      const source=cache.source;
+      const target=cache[shader] ||= tint(source, shader);
+      const out=cache.out.data;
+      for(let i=0;i<source.length;i++) out[i]=source[i]+(target[i]-source[i])*value/100;
+      ctx.putImageData(cache.out,0,0);
+    });
   }
-
-  /* ── go ──────────────────────────────────────────────────────── */
-
-  var saved = null;
-  try { saved = localStorage.getItem('velyx-lang'); } catch (e) {}
-  var start = saved || ((navigator.language || 'fr').toLowerCase().indexOf('fr') === 0 ? 'fr' : 'en');
-
-  document.addEventListener('click', function (e) {
-    var b = e.target.closest ? e.target.closest('.seg-btn') : null;
-    if (!b) return;
-    applyLang(b.dataset.lang);
+  landscape.addEventListener('load', previewShader);
+  $('intensity').oninput = previewShader;
+  all('[data-shader]').forEach(button => {
+    button.onclick = () => {
+      shader = button.dataset.shader;
+      select(all('[data-shader]'), button);
+      previewShader();
+    };
   });
 
-  applyLang(start);
-  askRelease();
+  function applyLang(next) {
+    lang = next === 'fr' ? 'fr' : 'en';
+    document.documentElement.lang = lang;
+    document.title = META[lang].title;
+    for (const el of all('[data-fr]')) {
+      el.dataset.en ??= el.textContent;
+      el.textContent = el.dataset[lang];
+    }
+    for (const el of all('[data-label]')) {
+      el.dataset.originalLabel ??= el.getAttribute('aria-label');
+      el.setAttribute('aria-label', text(el.dataset.originalLabel, el.dataset.label));
+    }
+    find.placeholder = META[lang].search;
+    $('lang').querySelector('span').textContent = lang.toUpperCase();
+    select(all('[data-lang]'), document.querySelector(`[data-lang="${lang}"]`));
+    drawLauncher();
+    drawChips();
+    drawGrid();
+    drawInventory();
+  }
+  function dropdown(show) {
+    $('languages').hidden = !show;
+    $('lang').setAttribute('aria-expanded', String(show));
+  }
+  function navigation(show) {
+    $('nav').classList.toggle('open', show);
+    $('hamburger').setAttribute('aria-expanded', String(show));
+  }
+  $('lang').onclick = () => dropdown($('languages').hidden);
+  $('hamburger').onclick = () => navigation(!$('nav').classList.contains('open'));
+  all('[data-lang]').forEach(button => {
+    button.onclick = () => {
+      applyLang(button.dataset.lang);
+      try { localStorage.setItem('velyx-lang', lang); } catch { /* session only */ }
+      dropdown(false);
+      $('lang').focus();
+    };
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.locale')) dropdown(false);
+    if (!event.target.closest('#hamburger')) navigation(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      if (!$('languages').hidden) $('lang').focus();
+      if ($('nav').classList.contains('open')) $('hamburger').focus();
+      dropdown(false);
+      navigation(false);
+    }
+  });
+  function followHash() {
+    const id = location.hash.slice(1);
+    if (['instances','shaders','hud'].includes(id)) {
+      showPanel(id);
+      $('launcher').scrollIntoView();
+    }
+    const active = id === 'settings' ? 'modules' : ['hud','instances','shaders'].includes(id) ? 'launcher' : id;
+    if (id==='settings') $('modules').scrollIntoView();
+    all('#nav a').forEach(a => {
+      if (a.hash.slice(1)===active) a.setAttribute('aria-current','location');
+      else a.removeAttribute('aria-current');
+    });
+  }
+  let saved;
+  try { saved = localStorage.getItem('velyx-lang'); } catch { /* English by default */ }
+  applyLang(saved);
+  window.addEventListener('hashchange', followHash);
+  followHash();
+
+  // Downloads work without JavaScript or a successful GitHub API request.
+  if (window.fetch) {
+    fetch(API, {headers:{Accept:'application/vnd.github+json'}})
+      .then(r => r.ok ? r.json() : null)
+      .then(release => {
+        if (release && /^v\d+\.\d+\.\d+$/.test(release.tag_name)) {
+          all('[data-version]').forEach(el => { el.textContent=release.tag_name; });
+        }
+      }).catch(() => {});
+  }
 })();

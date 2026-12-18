@@ -426,4 +426,7 @@ The Rust workspace separates shared profile data in `src/client-core` from the d
 * Comments are rare and explain decisions, not syntax. If the code needs a
   paragraph, the code is usually wrong.
 * Developer facing text (code, comments, logs, crash reports, commits, docs) is
-  English. The in game interface is French, which is its audience.
+  English. The launcher and client support English and French. The launcher
+  stores its own choice in `launcherLanguage`. The `language` field seeds new
+  game configurations. Existing libraries without a launcher preference inherit
+  their in-game preference. The web demo uses a separate local preference.

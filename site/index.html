@@ -1,287 +1,198 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Velyx — gérez vos instances Minecraft Bedrock</title>
-<meta name="description" content="Lancez plusieurs instances de Minecraft Bedrock sur Windows. Personnalisez les profils, les raccourcis et les modules de chaque partie.">
-<meta property="og:type" content="website">
-<meta property="og:title" content="Velyx — vos instances Minecraft Bedrock sur Windows">
-<meta property="og:description" content="Préparez vos profils, choisissez vos modules et lancez plusieurs instances depuis une seule fenêtre.">
-<meta property="og:image" content="https://wyze3306.github.io/Velyx/assets/velyx-icon.png">
-<meta property="og:url" content="https://wyze3306.github.io/Velyx/">
-<meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0E0F11">
-<link rel="icon" href="assets/velyx-icon.png" type="image/png">
-<link rel="apple-touch-icon" href="assets/velyx-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
-<link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Velyx — Minecraft Bedrock launcher for Windows</title>
+  <meta name="description" content="Create profiles, run multiple Bedrock windows and customise your HUD with Velyx, a free, open-source launcher for Minecraft on Windows.">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Velyx — Bedrock, your way.">
+  <meta property="og:description" content="Launch multiple instances, switch profiles and customise your HUD in Minecraft Bedrock for Windows.">
+  <meta property="og:image" content="https://wyze3306.github.io/Velyx/assets/valley.webp">
+  <meta property="og:url" content="https://wyze3306.github.io/Velyx/">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#f8f6ff">
+  <link rel="icon" href="assets/velyx-icon.png?v=041" type="image/png">
+  <link rel="apple-touch-icon" href="assets/velyx-icon.png?v=041">
+  <link rel="preload" href="assets/valley.webp" as="image">
+  <link rel="preload" href="fonts/space-Bold.woff" as="font" type="font/woff" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=041">
+  <script defer src="catalog.js"></script>
+  <script defer src="app.js?v=041"></script>
 </head>
 <body id="top">
-
-<a class="skip" href="#main" data-en="Skip to content">Aller au contenu</a>
-
-<header class="hdr">
-  <div class="hdr-in">
-    <a class="brand" href="#top">
-      <img class="brand-mark" src="assets/velyx-icon.png" alt="" width="26" height="26">
-      <span class="brand-name">VELYX</span>
-    </a>
-
-    <nav class="nav" aria-label="Sections">
-      <a href="#hud" data-en="The HUD">Le HUD</a>
-      <a href="#settings" data-en="Settings">Les réglages</a>
-      <a href="#modules" data-en="Modules">Les modules</a>
-      <a href="#install" data-en="Install">Installer</a>
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="win" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M1 1h10v10H1zM13 1h10v10H13zM1 13h10v10H1zM13 13h10v10H13z"/></symbol>
+  <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7A11.55 11.55 0 0 0 8.35 23.2c.58.1.79-.25.79-.56v-2.16c-3.23.7-3.91-1.36-3.91-1.36-.53-1.34-1.29-1.69-1.29-1.69-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.19 1.78 1.19 1.04 1.77 2.71 1.26 3.38.96.1-.74.4-1.26.74-1.54-2.58-.3-5.29-1.3-5.29-5.73 0-1.27.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.06 0 0 .98-.31 3.19 1.19a11.2 11.2 0 0 1 5.81 0c2.21-1.5 3.18-1.19 3.18-1.19.64 1.59.24 2.77.12 3.06.74.81 1.19 1.84 1.19 3.11 0 4.45-2.72 5.42-5.3 5.71.42.36.79 1.06.79 2.15v3.18c0 .31.21.67.8.56A11.55 11.55 0 0 0 12 .7Z"/></symbol>
+  <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M2.5 12h19M12 2.5c-5 5-5 14 0 19 5-5 5-14 0-19Z"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="stars" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10 3c1.6 7.2 2.5 8.1 9 9.5-6.5 1.4-7.4 2.3-9 9.5-1.6-7.2-2.5-8.1-9-9.5C7.5 11 8.4 10.2 10 3Zm9-3c.9 3.7 1.3 4.1 5 5-3.7.9-4.1 1.3-5 5-.9-3.7-1.3-4.1-5-5C17.7 4.1 18.1 3.7 19 0Z"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5ZM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="tiles" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="focus" viewBox="0 0 24 24"><path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M9 12h6m-3 3V9"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4Q6 1.5 8.2 3l12 7.5q2.2 1.5 0 3l-12 7.5Q6 22.5 6 20Z"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="moon" viewBox="0 0 24 24"><path d="M21 13a9.3 9.3 0 1 1-10-10 7.2 7.2 0 0 0 10 10Z"/></symbol>
+  <symbol id="magnify" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="menu" viewBox="0 0 24 24"><path d="M3 6h18M3 12h18M3 18h18"/></symbol>
+</svg>
+<a class="skip" href="#main" data-fr="Aller au contenu">Skip to content</a>
+<header class="header">
+  <div class="shell head">
+    <a class="brand" href="#top"><img src="assets/velyx-icon.png?v=041" alt="" width="40" height="40">Velyx</a>
+    <nav id="nav" aria-label="Main" data-label="Navigation">
+      <a href="#launcher" data-fr="Lanceur">Launcher</a>
+      <a href="#modules">Modules</a>
+      <a href="#install" data-fr="Installation">Get started</a>
+      <a href="#faq">FAQ</a>
     </nav>
-
-    <div class="hdr-end">
-      <div class="seg" role="group" aria-label="Langue / Language">
-        <button type="button" class="seg-btn is-on" data-lang="fr" aria-pressed="true">FR</button>
-        <button type="button" class="seg-btn" data-lang="en" aria-pressed="false">EN</button>
+    <div class="actions">
+      <div class="locale">
+        <button id="lang" aria-label="Language" data-label="Langue" aria-expanded="false" aria-controls="languages">
+          <svg><use href="#globe"/></svg><span>EN</span><svg class="tiny"><use href="#down"/></svg>
+        </button>
+        <div id="languages" hidden>
+          <button data-lang="en" lang="en" aria-pressed="true">English</button>
+          <button data-lang="fr" lang="fr" aria-pressed="false">Français</button>
+        </div>
       </div>
-      <a class="btn btn-ghost hdr-gh" href="https://github.com/Wyze3306/Velyx" rel="noopener">GitHub</a>
-      <a class="btn btn-primary" data-dl="exe" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Download">Télécharger</a>
+      <a href="https://github.com/Wyze3306/Velyx" class="github" aria-label="GitHub"><svg><use href="#git"/></svg></a>
+      <a class="button primary compact" href="https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe"><svg><use href="#download"/></svg><span data-fr="Télécharger">Download</span></a>
+      <button id="hamburger" aria-controls="nav" aria-expanded="false" aria-label="Menu"><svg><use href="#menu"/></svg></button>
     </div>
   </div>
 </header>
 
 <main id="main">
-
-  <!-- ─────────────────────────── HERO ─────────────────────────── -->
-  <section class="hero">
-    <div class="hero-glow" aria-hidden="true"></div>
-    <div class="wrap hero-in">
-
-      <div class="hero-say">
-        <h1 data-en="Several Bedrock windows. One launcher.">Plusieurs fenêtres Bedrock. Un seul lanceur.</h1>
-        <p class="lede" data-en="Create a profile for each session, pick your modules and launch the selected games together.">Créez un profil par session, choisissez vos modules et lancez les parties sélectionnées en même temps.</p>
-
-        <div class="cta">
-          <a class="btn btn-primary btn-lg" id="dl" data-dl="exe" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v9M4.4 7.6 8 11.2l3.6-3.6M3 13.4h10" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-            <span data-en="Download Velyx.exe">Télécharger Velyx.exe</span>
-          </a>
-          <a class="btn btn-ghost btn-lg" href="https://github.com/Wyze3306/Velyx" rel="noopener" data-en="See it on GitHub">Voir sur GitHub</a>
-        </div>
-
-        <p class="cta-meta" id="dl-meta" data-en="Windows 10 and 11 · 64-bit · free and open source">Windows 10 et 11 · 64 bits · gratuit et open source</p>
-        <p class="dl-alt" data-en="Pick a play style and a performance target. Velyx sets up your first profile.">Choisissez une façon de jouer et une priorité. Velyx prépare votre premier profil.</p>
+  <div class="sky">
+    <img class="valley" src="assets/valley.webp" alt="" width="1962" height="801" fetchpriority="high">
+    <section class="intro shell">
+      <a class="news" href="https://github.com/Wyze3306/Velyx/releases/latest">
+        <svg><use href="#stars"/></svg><span>Velyx <span data-version>v0.4.1</span></span><i></i><span data-fr="Nouveautés">What's new</span><svg class="next"><use href="#down"/></svg>
+      </a>
+      <h1>Bedrock<span data-fr=" ">, </span><em data-fr="à ta façon.">your way.</em></h1>
+      <p data-fr="Lance plusieurs instances de Minecraft Bedrock, change de profil et personnalise ton HUD avec un seul lanceur gratuit.">Run multiple Minecraft Bedrock instances, switch profiles and customise your HUD with one free launcher.</p>
+      <div class="cta">
+        <a class="button primary" href="https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe">
+          <svg><use href="#win"/></svg><span data-fr="Télécharger pour Windows">Download for Windows</span>
+        </a>
+        <a class="button ghost" href="#launcher" id="try"><svg><use href="#play"/></svg><span data-fr="Voir la démo">Try the demo</span></a>
       </div>
+      <div class="meta" data-fr="Windows 10 et 11  ·  64 bits  ·  Open source">Windows 10 &amp; 11 &nbsp;·&nbsp; 64-bit &nbsp;·&nbsp; Open source</div>
+    </section>
 
-      <div class="hero-show">
-        <div class="lc">
-          <div class="lc-head">
-            <span class="mono lc-title">VELYX LAUNCHER</span>
-            <span class="lc-new" data-en="New instance">Nouvelle instance</span>
+    <section id="launcher" class="demo" aria-label="Interactive launcher demo" data-label="Démo interactive du lanceur">
+      <div class="window">
+        <div class="side">
+          <a class="brand" href="#top"><img src="assets/velyx-icon.png?v=041" alt="" width="33" height="33">Velyx</a>
+          <div class="rail">
+            <button data-panel="instances" aria-pressed="true"><svg><use href="#layers"/></svg>Instances</button>
+            <button data-panel="hud" aria-pressed="false"><svg><use href="#focus"/></svg><span data-fr="Éditeur HUD">HUD editor</span></button>
+            <button data-panel="shaders" aria-pressed="false"><svg><use href="#stars"/></svg>Shaders</button>
+            <a href="#modules"><svg><use href="#tiles"/></svg>Modules</a>
           </div>
-          <ul class="lc-rows" id="lc-rows"></ul>
-          <div class="lc-foot mono">
-            <span id="lc-count">2 instances lancées</span>
-            <span class="sep">·</span>
-            <span id="lc-acc">2 comptes associés</span>
-          </div>
+          <button id="theme" aria-label="Dark mode" data-label="Mode sombre" aria-pressed="false"><svg><use href="#moon"/></svg><span data-fr="Mode sombre">Dark mode</span><i class="sw"></i></button>
         </div>
-        <p class="show-cap" data-en="Try launching a third window in this demo.">Essayez de lancer une troisième fenêtre dans cette démo.</p>
-      </div>
-
-    </div>
-  </section>
-
-  <!-- ────────────────────── WHAT YOU GET ─────────────────────── -->
-  <section class="gains">
-    <div class="wrap">
-      <h2 class="sec-h" data-en="What you actually get.">Ce que vous y gagnez.</h2>
-
-      <div class="gain-grid">
-        <article class="gcard">
-          <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="9.5" y="10" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-          <h3 data-en="Keep your accounts organized">Retrouvez vos comptes</h3>
-          <p data-en="Sign in to Xbox inside Minecraft. GDK instances can share an Xbox session and worlds under the same Windows user. Use a separate Windows user for a second account.">Connectez-vous à Xbox dans Minecraft. Les instances GDK peuvent partager la session Xbox et les mondes du même utilisateur Windows. Utilisez un autre utilisateur Windows pour le second compte.</p>
-        </article>
-        <article class="gcard">
-          <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="6" y="7.5" width="6.5" height="4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15 15.5h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-          <h3 data-en="An interface that looks like you">Une interface qui vous ressemble</h3>
-          <p data-en="Choose your HUD, settings and shortcuts for each profile. The in-game menu shows which modules your Bedrock version supports.">Réglez le HUD, les modules et les raccourcis de chaque profil. Le menu en jeu indique les fonctions compatibles avec votre version de Bedrock.</p>
-        </article>
-        <article class="gcard">
-          <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10M8 9.6l4 4 4-4M4 18.5h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-          <h3 data-en="One file to launch">Un seul fichier à ouvrir</h3>
-          <p data-en="Velyx includes the in-game client. Select a licensed installation of Minecraft for Windows to get started.">Le client est intégré au lanceur. Pour commencer, choisissez votre installation sous licence de Minecraft pour Windows.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <!-- ──────────────────────── THE HUD ──────────────────────── -->
-  <section class="shot" id="hud">
-    <div class="wrap shot-in">
-      <div class="shot-say">
-        <h2 data-en="Everything on screen, exactly where you want it.">Tout à l'écran, exactement où vous voulez.</h2>
-        <p class="body" data-en="Grab a counter, drop it. It snaps, it lines up with the others, it turns, it fades, it locks. Group a few together and they move as one. Each keeps its own font, size, colours and background — so your screen ends up looking like nobody else&rsquo;s.">Attrapez un compteur, lâchez-le. Il s'aimante, il s'aligne sur les autres, il tourne, il s'estompe, il se verrouille. Groupez-en plusieurs et ils bougent ensemble. Chacun garde sa police, sa taille, ses couleurs et son fond — votre écran finit par ne ressembler à aucun autre.</p>
-        <ul class="hud-chips" id="hud-chips"></ul>
-      </div>
-
-      <figure class="mock">
-        <div class="hud-scene">
-          <span class="guide guide-v" aria-hidden="true"></span>
-          <span class="guide guide-h" aria-hidden="true"></span>
-
-          <div class="hud-el hud-fps"><span class="mono">312</span> FPS</div>
-          <div class="hud-el hud-coords mono">128, 64, -412</div>
-
-          <div class="hud-el hud-keys is-picked">
-            <div class="keys">
-              <span></span><span class="k-w">W</span><span></span>
-              <span class="k-a">A</span><span>S</span><span>D</span>
+        <div class="workspace">
+          <div id="instances" class="pane">
+            <div class="pane-title">
+              <h2 tabindex="-1" data-fr="Mes instances">My instances</h2>
+              <button id="new" class="small"><svg><use href="#plus"/></svg><span data-fr="Nouvelle instance">New instance</span></button>
             </div>
-            <span class="pick-tool" aria-hidden="true">
-              <b class="pt-grab"></b><b class="pt-cog"></b><b class="pt-lock"></b><b class="pt-x"></b>
-            </span>
+            <ul id="lc-rows"></ul>
+            <div class="statusline"><span id="lc-count" role="status"></span><button class="link" id="reset-instances" data-fr="Réinitialiser">Reset demo</button></div>
           </div>
-
-          <div class="hud-el hud-cps mono">7 CPS</div>
-        </div>
-      </figure>
-    </div>
-  </section>
-
-  <!-- ─────────────────── EVERYTHING IS TUNABLE ─────────────────── -->
-  <section class="tune" id="settings">
-    <div class="wrap">
-      <h2 class="sec-h" data-en="Start with the essentials">Commencez par l’essentiel</h2>
-      <p class="sec-p" data-en="Try the eight essentials, then switch to Advanced to explore all 61 profile modules. Changes to this demo stay on this page.">Essayez les huit essentiels puis passez en mode Avancé pour explorer les 61 modules de profil. Vos choix dans cette démo restent sur cette page.</p>
-
-      <div class="tune-in">
-        <div class="menu" id="app">
-          <aside class="menu-side">
-            <div class="menu-head">
-              <img src="assets/velyx-icon.png" alt="" width="16" height="16">
-              <span class="menu-word">VELYX</span>
-              <span class="mono menu-ver">0.4.0</span>
+          <div id="hud" class="pane" hidden>
+            <div class="pane-title"><h2 data-fr="Éditeur du HUD">HUD editor</h2>
+              <button id="reset-hud" class="small" data-fr="Réinitialiser">Reset layout</button>
             </div>
-            <p class="menu-label" data-en="PROFILES">PROFILS</p>
-            <ul class="menu-profiles">
-              <li class="is-on"><i></i><span class="p-name">Global</span><em class="p-hint" data-en="the default one">le profil par défaut</em></li>
-              <li><i></i><span class="p-name">PvP</span><em class="p-hint" data-en="readable HUD, no effects">HUD lisible, effets coupés</em></li>
-              <li><i></i><span class="p-name">Performance</span><em class="p-hint" data-en="the bare minimum">le strict nécessaire</em></li>
-              <li><i></i><span class="p-name" data-en="Survival">Survie</span><em class="p-hint" data-en="coordinates, compass">coordonnées, boussole</em></li>
-            </ul>
-            <div class="menu-new">
-              <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-              <span data-en="New profile">Nouveau profil</span>
+            <div class="stage">
+              <button class="widget" data-x="6" data-y="9">120 FPS</button>
+              <button class="widget" data-x="94" data-y="9">12, 72, -43</button>
+              <button class="widget keys" data-x="6" data-y="91">W<br>A S D</button>
+              <span class="aim" aria-hidden="true">+</span>
             </div>
-          </aside>
-
-          <div class="menu-main">
-            <div class="menu-bar">
-              <div class="chips" role="group" aria-label="Mode">
-                <button type="button" class="mode-btn" data-mode="simple" aria-pressed="true">Simple</button>
-                <button type="button" class="mode-btn" data-mode="advanced" aria-pressed="false" data-en="Advanced">Avancé</button>
-              </div>
-              <div class="chips" id="chips" role="group" aria-label="Catégories"></div>
-              <label class="find">
-                <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6.2" cy="6.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.4 9.4 12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-                <input type="search" id="find" placeholder="Rechercher un module" data-en-placeholder="Search for a module" aria-label="Rechercher un module">
-              </label>
+            <p class="hint" data-fr="Déplace les éléments à la souris, au toucher ou avec les flèches.">Drag the counters or use the arrow keys to position them.</p>
+          </div>
+          <div id="shaders" class="pane" hidden>
+            <div class="pane-title"><h2 data-fr="Shaders Java">Java shaders</h2>
+              <div class="switcher"><button data-shader="aurore" aria-pressed="true">Aurore</button><button data-shader="soleil" aria-pressed="false">Soleil</button></div>
             </div>
-            <div class="menu-grid" id="grid"></div>
-            <div class="menu-foot mono">
-              <span id="count">3 modules actifs</span>
-              <span class="sep">·</span>
-              <span data-en="profile Global">profil Global</span>
-              <span class="sep">·</span>
-              <span data-en="Demo">Démo</span>
-            </div>
+            <div class="scene"><canvas width="840" height="343" id="filtered" role="img" aria-label="Colour filter preview" data-label="Aperçu du filtre"></canvas></div>
+            <label class="intensity"><span data-fr="Intensité">Intensity</span><input type="range" min="0" max="100" value="100" id="intensity"><output for="intensity" id="value">100%</output></label>
+            <p class="hint" data-fr="Aperçu des couleurs uniquement. Les ombres, les reflets et la profondeur ne sont pas pris en charge.">Colour preview only. Shadows, reflections and depth effects are unsupported.</p>
           </div>
         </div>
-
-        <div class="tune-grid">
-          <article class="fcard">
-            <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m15.2 15.2 4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-            <h3 data-en="Ctrl+K finds anything">Ctrl+K trouve tout</h3>
-            <p data-en="Ctrl+K opens the menu straight on its search field: three letters and you land on the module — or the exact slider — you were after.">Ctrl+K ouvre le menu directement sur sa recherche : trois lettres et vous tombez sur le module, ou sur le curseur exact, que vous cherchiez.</p>
-          </article>
-          <article class="fcard">
-            <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>
-            <h3 data-en="Preview Java colours">Comparez les couleurs Java</h3>
-            <p data-en="Preview Soleil or Aurore and adjust intensity. Import up to eight compatible colour passes. World lighting, shadows and reflections are unsupported.">Essayez Soleil ou Aurore, puis ajustez l’intensité. Importez jusqu’à huit passes de couleur compatibles. L’éclairage du monde, les ombres et les reflets restent incompatibles.</p>
-          </article>
-          <article class="fcard">
-            <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-            <h3 data-en="Profiles you switch in one click">Des profils qui basculent d'un clic</h3>
-            <p data-en="Keep different HUD layouts and modules for every profile. Send a profile to a friend with a single code.">Créez un profil par style de jeu avec ses modules et son HUD. Un seul code suffit pour le partager.</p>
-          </article>
-          <article class="fcard">
-            <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-            <h3 data-en="Your keys, your way">Vos touches, à votre façon</h3>
-            <p data-en="Every module takes a keybind — hold it, tap it, toggle it. Favourites get their own page.">Chaque module accepte une touche&nbsp;: en maintien, en pression, en bascule. Les favoris ont leur page.</p>
-          </article>
-        </div>
       </div>
-    </div>
-  </section>
-
-  <!-- ───────────────────────── MODULES ───────────────────────── -->
-  <section class="mods" id="modules">
-    <div class="wrap">
-      <h2 class="sec-h" data-en="Explore the modules">Découvrez les modules</h2>
-      <p class="sec-p" data-en="No partial list, no “and much more”.">Pas de liste partielle, pas de «&nbsp;et bien plus encore&nbsp;».</p>
-      <div class="mod-cols" id="mod-cols"></div>
-    </div>
-  </section>
-
-  <!-- ───────────────────────── INSTALL ───────────────────────── -->
-  <section class="steps" id="install">
-    <div class="wrap">
-      <h2 class="sec-h" data-en="Three steps.">Trois étapes.</h2>
-
-      <ol class="step-list">
-        <li>
-          <span class="mono step-n">1</span>
-          <h3 data-en="Download Velyx.exe">Téléchargez Velyx.exe</h3>
-          <p data-en="One file. Everything travels inside it.">Un seul fichier. Tout est dedans.</p>
-        </li>
-        <li>
-          <span class="mono step-n">2</span>
-          <h3 data-en="Open it">Ouvrez-le</h3>
-          <p data-en="Choose your preferred HUD and frame rate limits. You can change them later.">Choisissez votre affichage et vos plafonds de FPS. Vous pourrez les modifier à tout moment.</p>
-        </li>
-        <li>
-          <span class="mono step-n">3</span>
-          <h3 data-en="Create your instances">Créez vos instances</h3>
-          <p data-en="Choose your existing Bedrock installation. Sign in through the game and check the gamertag in each window.">Sélectionnez votre installation Bedrock. Connectez-vous dans le jeu et vérifiez le gamertag de chaque fenêtre.</p>
-        </li>
-      </ol>
-
-      <div class="steps-cta">
-        <a class="btn btn-primary btn-lg" data-dl="exe" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Download Velyx.exe">Télécharger Velyx.exe</a>
-        <a class="btn btn-ghost btn-lg" data-dl="dll" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Download Velyx.dll">Télécharger Velyx.dll</a>
-      </div>
-      <p class="steps-note" data-en="Use a test world first. Never open the same world twice.">Commencez avec un monde de test. N’ouvrez jamais le même monde dans deux fenêtres.</p>
-    </div>
-  </section>
-
-</main>
-
-<footer class="ftr">
-  <div class="wrap ftr-in">
-    <div class="ftr-brand">
-      <img src="assets/velyx-icon.png" alt="" width="22" height="22">
-      <span class="brand-name">VELYX</span>
-    </div>
-    <nav class="ftr-nav" aria-label="Liens">
-      <a href="https://github.com/Wyze3306/Velyx" rel="noopener">GitHub</a>
-      <a href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Releases">Téléchargements</a>
-      <a href="https://github.com/Wyze3306/Velyx/blob/main/LICENSE" rel="noopener" data-en="GPL‑3.0 licence">Licence GPL‑3.0</a>
-    </nav>
-    <p class="ftr-fine" data-en="Minecraft is a trademark of Mojang AB. Velyx is not affiliated with, or endorsed by, Mojang or Microsoft.">Minecraft est une marque de Mojang AB. Velyx n'est ni affilié à Mojang ou Microsoft, ni approuvé par eux.</p>
+      <p class="caption" data-fr="Démo interactive · Les modifications restent sur cette page.">Interactive preview · Changes stay on this page.</p>
+      <dialog id="create">
+        <form>
+          <h2 data-fr="Nouvelle instance">New instance</h2>
+          <label><span data-fr="Nom">Name</span><input id="instance-name" required maxlength="24" autocomplete="off"></label>
+          <label><span data-fr="Profil">Profile</span><select id="profile">
+            <option value="0" data-fr="Aventure">Adventure</option><option value="1">Duel</option><option value="2">Minimal</option>
+          </select></label>
+          <p data-fr="Cette instance existe uniquement dans la démo.">This instance only exists in the demo.</p>
+          <div class="form-actions"><button type="button" class="small" id="cancel" data-fr="Annuler">Cancel</button><button class="small primary" data-fr="Créer">Create</button></div>
+        </form>
+      </dialog>
+    </section>
   </div>
-</footer>
 
-<script src="catalog.js"></script>
-<script src="app.js"></script>
+  <section id="modules" class="block shell">
+    <div class="eyebrow"><svg><use href="#tiles"/></svg><span data-fr="Modules en jeu">In-game modules</span></div>
+    <h2 data-fr="Choisis tes essentiels.">Pick your essentials.</h2>
+    <p class="lead" data-fr="Teste les huit raccourcis du menu en jeu. Passe en mode Avancé pour retrouver les 61 modules configurables par profil.">Try the eight quick controls from the in-game menu. Switch to Advanced to explore all 61 profile modules.</p>
+    <div class="explorer">
+      <div class="controls">
+        <div class="switcher"><button data-mode="simple" aria-pressed="true">Simple</button><button data-mode="advanced" aria-pressed="false" data-fr="Avancé">Advanced</button></div>
+        <label class="search"><svg><use href="#magnify"/></svg><input id="find" type="search" placeholder="Search modules" aria-label="Search modules" data-label="Rechercher un module" maxlength="80"></label>
+      </div>
+      <div id="chips"></div>
+      <div id="grid"></div>
+      <div class="statusline"><span id="count" role="status"></span><span data-fr="Simulation dans le navigateur">Browser demo</span></div>
+    </div>
+    <details class="index"><summary data-fr="Liste complète des modules">Full module list</summary><div id="mod-cols"></div></details>
+  </section>
+
+  <section id="install" class="block shell">
+    <div class="install-box">
+      <div class="eyebrow"><svg><use href="#win"/></svg>Windows x64</div>
+      <h2 data-fr="Ta première partie.">Your first game.</h2>
+      <ol>
+        <li data-fr="Ouvre Velyx.exe. Le client est inclus.">Open Velyx.exe. The client is included.</li>
+        <li data-fr="Choisis un style de jeu et une priorité pour les performances.">Pick a play style and a performance priority.</li>
+        <li data-fr="Sélectionne ton installation Bedrock sous licence, crée ton instance et clique sur Jouer.">Select your licensed Bedrock installation, create an instance and press Play.</li>
+      </ol>
+      <a class="button primary" href="https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe"><svg><use href="#download"/></svg><span data-fr="Télécharger Velyx.exe">Download Velyx.exe</span></a>
+    </div>
+  </section>
+
+  <section id="faq" class="block shell">
+    <h2 data-fr="Questions fréquentes">Frequently asked questions</h2>
+    <details><summary data-fr="De quoi ai-je besoin pour jouer ?">What do I need to play?</summary>
+      <p data-fr="Velyx est gratuit et libre. Il te faut Windows 10 ou 11 en 64 bits et une licence de Minecraft Bedrock. Sauvegarde tes mondes avant tout changement de version.">Velyx is free and open source. You need 64-bit Windows 10 or 11 and a licensed copy of Minecraft Bedrock. Back up your worlds before changing versions.</p></details>
+    <details><summary data-fr="Puis-je utiliser plusieurs comptes Xbox ?">Can I use more than one Xbox account?</summary>
+      <p data-fr="Le lancement groupé Xbox / GDK reste expérimental. Utilise un utilisateur Windows par compte et vérifie chaque gamertag dans Minecraft. Sous un même utilisateur, les connexions et les mondes peuvent être partagés. N’ouvre jamais le même monde deux fois.">Group launch on Xbox / GDK is experimental. Use a separate Windows user per account and verify each gamertag in Minecraft. Instances under one user can share Xbox sign-in and worlds. Never open the same world twice.</p></details>
+    <details><summary data-fr="Quelles versions sont compatibles ?">Which Bedrock versions are supported?</summary>
+      <p data-fr="Les données de compatibilité couvrent 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 et les suivantes restent à vérifier en jeu. Dans Diagnostics, vérifie les modules disponibles pour ta version.">The included compatibility data covers 1.26.44.3, 1.26.45.1, 1.26.50.27 and 1.26.51.1. Version 1.26.52 and newer builds still need in-game verification. Check Diagnostics for module availability.</p></details>
+    <details><summary data-fr="Puis-je importer un pack de shaders Java ?">Can I import a Java shader pack?</summary>
+      <p data-fr="Dans Modules → Shaders Java, importe un fichier .fsh, .glsl ou .zip. Velyx combine jusqu’à huit passes de couleur compatibles. Les effets de profondeur, les reflets et les packs Iris ou OptiFine complets restent incompatibles.">In Modules → Java Shaders, import a .fsh, .glsl or .zip file. Velyx combines up to eight compatible colour passes. Depth effects, reflections and full Iris or OptiFine packs are unsupported.</p></details>
+    <details><summary data-fr="Comment ouvrir le menu en jeu ?">How do I open the in-game menu?</summary>
+      <p data-fr="Active Charger Velyx en jeu avant de lancer la partie. Utilise Inser pour le menu, Ctrl + K pour la recherche et F6 pour l’éditeur du HUD.">Enable the in-game client before launching. Press Insert to open the menu, Ctrl + K to search or F6 to edit your HUD.</p></details>
+  </section>
+</main>
+<footer><div class="shell">
+  <div class="foot">
+    <a class="brand" href="#top"><img src="assets/velyx-icon.png?v=041" alt="" width="34" height="34">Velyx</a>
+    <a href="https://github.com/Wyze3306/Velyx">GitHub</a>
+    <a href="https://github.com/Wyze3306/Velyx/releases" data-fr="Versions">Releases</a>
+    <a href="https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.dll" data-fr="DLL seule">Client DLL</a>
+    <a href="https://github.com/Wyze3306/Velyx/blob/main/LICENSE">GPL-3.0</a>
+  </div>
+  <p data-fr="Minecraft est une marque de Mojang AB. Velyx est indépendant de Mojang et de Microsoft.">Minecraft is a trademark of Mojang AB. Velyx is independent of Mojang and Microsoft.</p>
+</div></footer>
 </body>
 </html>

@@ -4,6 +4,10 @@ Velyx utilise une installation de Minecraft Bedrock pour Windows x64 à laquelle
 
 [Voir les choix d’interface et les mesures de performance](EXPERIENCE.md)
 
+## Choisir la langue
+
+Sur une nouvelle installation, clique sur **Français** en haut à droite du premier écran. Tu peux aussi ouvrir **Settings → Launcher language → Français**. Le choix du lanceur reste indépendant du réglage **Langue des nouveaux profils**. Tes profils existants conservent leurs noms et leur langue.
+
 ## Lancer ta première partie
 
 1. Télécharge [Velyx.exe pour Windows x64](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe). Le client est inclus. Ouvre le lanceur et garde le mode **Simple**.
@@ -108,7 +112,7 @@ Le bouton **Profil** permet de dupliquer le profil affiché et de choisir les se
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
-Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.4.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
+Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.4.1 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
 
 ## Si tu utilises Patcher
 

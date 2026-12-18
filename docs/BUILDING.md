@@ -37,6 +37,8 @@ node --check site/app.js
 node --check site/catalog.js
 ```
 
+To test the bilingual website, run `node tests/site.cjs` with Playwright available to Node and its Chromium browser installed. Set `CHROMIUM_PATH` to use an existing Chromium executable. The test serves static assets through request interception, simulates a GitHub API outage and checks 13 viewport widths in both languages.
+
 On Windows, run the following after building with `VELYX_TESTS=ON`.
 
 ```powershell
