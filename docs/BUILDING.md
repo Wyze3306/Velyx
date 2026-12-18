@@ -33,6 +33,10 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --workspace --locked
 g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
 /tmp/velyx-events
+g++ -std=c++23 -Isrc tests/pacing.cpp -o /tmp/velyx-pacing
+/tmp/velyx-pacing
+node --check site/app.js
+node --check site/catalog.js
 ```
 
 On Windows, run the following after building with `VELYX_TESTS=ON`.
@@ -45,7 +49,15 @@ build/bin/Release/velyx_modules_test.exe build/modules.json
 python tests/check_catalog.py build/modules.json
 ```
 
-The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. The registry test loads real modules into a separate test process. It covers profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated catalog.
+The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. The registry test loads real modules into a separate test process. It covers profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
+
+The pacing test uses a synthetic clock to cover focus switches, power limits, sleeping and missed deadlines. To compare process matching on synthetic paths for 4, 16 and 64 instances, run the following command.
+
+```bash
+cargo test --release -p velyx-launcher benchmark_process_matching -- --ignored --nocapture
+```
+
+The benchmark covers path and package matching only. It excludes Windows process enumeration, launching, graphics and in-game FPS.
 
 For interface development, `cargo run -p velyx-launcher` builds an unbundled launcher. On Linux set `VELYX_HOME` to a disposable directory. Windows client integration and UWP activation require the CMake build.
 

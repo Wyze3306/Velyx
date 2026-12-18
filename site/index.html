@@ -68,10 +68,7 @@
         </div>
 
         <p class="cta-meta" id="dl-meta" data-en="Windows 10 and 11 · 64-bit · free and open source">Windows 10 et 11 · 64 bits · gratuit et open source</p>
-        <p class="dl-alt">
-          <span data-en="Prefer to inject it yourself?">Vous préférez l'injecter vous-même&nbsp;?</span>
-          <a data-dl="dll" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Get Velyx.dll">Prenez Velyx.dll</a>
-        </p>
+        <p class="dl-alt" data-en="This preview shows version 0.1.0 in development. Downloads always point to the latest published release.">Cet aperçu présente la version 0.1.0 en développement. Le téléchargement propose la dernière version publiée.</p>
       </div>
 
       <div class="hero-show">
@@ -87,7 +84,7 @@
             <span id="lc-acc">2 comptes associés</span>
           </div>
         </div>
-        <p class="show-cap" data-en="Try it: launch a third one.">Essayez&nbsp;: lancez-en une troisième.</p>
+        <p class="show-cap" data-en="Try launching a third window in this demo.">Essayez de lancer une troisième fenêtre dans cette démo.</p>
       </div>
 
     </div>
@@ -101,7 +98,7 @@
       <div class="gain-grid">
         <article class="gcard">
           <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="9.5" y="10" width="12" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
-          <h3 data-en="Never log out again">Ne vous déconnectez plus jamais</h3>
+          <h3 data-en="Keep your accounts organized">Retrouvez vos comptes</h3>
           <p data-en="Sign in to Xbox inside Minecraft. GDK instances can share an Xbox session and worlds under the same Windows user. Use a separate Windows user for a second account.">Connectez-vous à Xbox dans Minecraft. Les instances GDK peuvent partager la session Xbox et les mondes du même utilisateur Windows. Utilisez un autre utilisateur Windows pour le second compte.</p>
         </article>
         <article class="gcard">
@@ -111,8 +108,8 @@
         </article>
         <article class="gcard">
           <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v10M8 9.6l4 4 4-4M4 18.5h16" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>
-          <h3 data-en="One file, and you are playing">Un fichier, et vous jouez</h3>
-          <p data-en="No installer, no folder to keep together, nothing to configure. Download it, open it, play. And it is free and open source — no subscription, no premium tier, no ads.">Pas d'installateur, pas de dossier à garder ensemble, rien à configurer. Vous téléchargez, vous ouvrez, vous jouez. Et c'est gratuit et open source&nbsp;: pas d'abonnement, pas de version premium, pas de pub.</p>
+          <h3 data-en="One file to launch">Un seul fichier à ouvrir</h3>
+          <p data-en="Velyx includes the in-game client. Select a licensed installation of Minecraft for Windows to get started.">Le client est intégré au lanceur. Pour commencer, choisissez votre installation sous licence de Minecraft pour Windows.</p>
         </article>
       </div>
     </div>
@@ -154,8 +151,8 @@
   <!-- ─────────────────── EVERYTHING IS TUNABLE ─────────────────── -->
   <section class="tune" id="settings">
     <div class="wrap">
-      <h2 class="sec-h" data-en="Nothing is fixed. Everything has a setting.">Rien n'est figé. Tout a un réglage.</h2>
-      <p class="sec-p" data-en="Forty-five modules, and each one opens onto its own settings. Try the menu below — it is the real one.">Quarante-cinq modules, et chacun ouvre sur ses propres réglages. Essayez le menu ci-dessous, c'est le vrai.</p>
+      <h2 class="sec-h" data-en="Start with the essentials">Commencez par l’essentiel</h2>
+      <p class="sec-p" data-en="Try the eight essentials, then switch to Advanced to explore all 60 profile modules. Changes to this demo stay on this page.">Essayez les huit essentiels puis passez en mode Avancé pour explorer les 60 modules de profil. Vos choix dans cette démo restent sur cette page.</p>
 
       <div class="tune-in">
         <div class="menu" id="app">
@@ -163,7 +160,7 @@
             <div class="menu-head">
               <img src="assets/velyx-icon.png" alt="" width="16" height="16">
               <span class="menu-word">VELYX</span>
-              <span class="mono menu-ver">0.0.1</span>
+              <span class="mono menu-ver">0.1.0</span>
             </div>
             <p class="menu-label" data-en="PROFILES">PROFILS</p>
             <ul class="menu-profiles">
@@ -180,6 +177,10 @@
 
           <div class="menu-main">
             <div class="menu-bar">
+              <div class="chips" role="group" aria-label="Mode">
+                <button type="button" class="mode-btn" data-mode="simple" aria-pressed="true">Simple</button>
+                <button type="button" class="mode-btn" data-mode="advanced" aria-pressed="false" data-en="Advanced">Avancé</button>
+              </div>
               <div class="chips" id="chips" role="group" aria-label="Catégories"></div>
               <label class="find">
                 <svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="6.2" cy="6.2" r="4.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M9.4 9.4 12 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
@@ -192,7 +193,7 @@
               <span class="sep">·</span>
               <span data-en="profile Global">profil Global</span>
               <span class="sep">·</span>
-              <span>1.26.44.3</span>
+              <span data-en="Demo">Démo</span>
             </div>
           </div>
         </div>
@@ -211,7 +212,7 @@
           <article class="fcard">
             <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="17.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
             <h3 data-en="Profiles you switch in one click">Des profils qui basculent d'un clic</h3>
-            <p data-en="One set-up for PvP, another for building. Modules, HUD and theme change together, and you can send a whole profile to a friend as one line.">Une configuration pour le PvP, une autre pour construire. Modules, HUD et thème changent ensemble, et vous envoyez un profil entier à un ami en une ligne.</p>
+            <p data-en="Keep different HUD layouts and modules for every profile. Send a profile to a friend with a single code.">Créez un profil par style de jeu avec ses modules et son HUD. Un seul code suffit pour le partager.</p>
           </article>
           <article class="fcard">
             <svg class="fico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -246,7 +247,7 @@
         <li>
           <span class="mono step-n">2</span>
           <h3 data-en="Open it">Ouvrez-le</h3>
-          <p data-en="It sets itself up. Nothing to install, nothing to copy anywhere.">Il se met en place tout seul. Rien à installer, rien à copier nulle part.</p>
+          <p data-en="Create your first instance from the Bedrock installation detected by Velyx.">Créez une instance à partir de la version de Bedrock détectée par Velyx.</p>
         </li>
         <li>
           <span class="mono step-n">3</span>
@@ -259,7 +260,7 @@
         <a class="btn btn-primary btn-lg" data-dl="exe" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Download Velyx.exe">Télécharger Velyx.exe</a>
         <a class="btn btn-ghost btn-lg" data-dl="dll" href="https://github.com/Wyze3306/Velyx/releases" rel="noopener" data-en="Download Velyx.dll">Télécharger Velyx.dll</a>
       </div>
-      <p class="steps-note" data-en="Velyx.exe already carries the client inside it, so it is the one you want. Velyx.dll is there on its own for anyone who injects it with their own tool.">Velyx.exe contient déjà le client&nbsp;: c'est celui qu'il vous faut. Velyx.dll est là à part, pour ceux qui l'injectent avec leur propre outil.</p>
+      <p class="steps-note" data-en="Use a test world first. Never open the same world twice.">Commencez avec un monde de test. N’ouvrez jamais le même monde dans deux fenêtres.</p>
     </div>
   </section>
 
@@ -280,6 +281,7 @@
   </div>
 </footer>
 
+<script src="catalog.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

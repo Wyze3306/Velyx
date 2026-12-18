@@ -19,11 +19,19 @@ This branch builds a single `Velyx.exe`. Rust powers the French desktop interfac
 
 ![Group selection with sample instances](docs/images/instances.png)
 
+## Simple and advanced modes
+
+Start in **Simple**. Choose a Bedrock installation and press **Jouer**. The first launch shows the shortcuts in one screen. **Modules** offers six switches and three frame rate presets. The multi-instance preset targets up to 90 FPS in the active game and 10 FPS in background windows. Actual FPS depend on the machine and game. Enable the Velyx client in each instance that uses these profiles.
+
+![Quick module and performance controls](docs/images/simple.png)
+
+Switch to **Avancé** for all profile options, detailed Windows preferences and the optional Patcher editor. Light and dark themes are independent of the mode.
+
 ## Running more than one game
 
 1. Add optional labels in **Comptes**, then create one instance per session in **Instances**. Select a detected source or enter a readable folder that contains `Minecraft.Windows.exe` and its game manifest.
-2. In **Gérer**, select the startup profile. Disable **Charger Velyx en jeu** for a plain Bedrock test. Save before launching.
-3. Select the instances and click **Lancer la sélection**. The launcher starts up to four at a time and reports the result separately for each. Check the gamertag in each game window.
+2. Use **Avancé → Gérer** to select a different startup profile if needed. Disable **Charger Velyx en jeu** for a plain Bedrock test. Save before launching.
+3. Select the instances and click **Lancer la sélection**. The launcher starts up to four at a time and reports the result separately for each. Check the gamertag in each game window. **Épingler** saves a group of two or more instances. **Lancer mon groupe** skips running and archived instances.
 
 | Installation | Launch path | Account and data separation |
 | --- | --- | --- |
@@ -36,7 +44,7 @@ The first save imports the legacy account and instance lists into `%APPDATA%/Vel
 
 ## What it does
 
-**In game.** The interface is in English, and French comes as a translation table
+**In game.** The client supports English and a French translation table
 (`assets/lang/fr.json`) you can pick from the menu. Adding a language means adding
 a file. The menu has a fuzzy search over every module and every setting (`Ctrl+K`
 opens it directly on the search), a HUD editor with grid snapping, alignment
@@ -69,9 +77,11 @@ the game, waypoints that stay visible at the edge of the screen, chat macros,
 coordinates you can copy or post in chat with one key, and a badge next to other
 people who use Velyx.
 
-The **Modules** tab searches both module names and settings. Changes are saved for the selected instance and profile. Save or discard them before switching. The editor keeps a backup of an existing profile and detects concurrent changes on disk.
+In **Avancé**, the **Modules** tab searches both module names and settings. Changes are saved for the selected instance and profile. Save or discard them before switching. The editor keeps a backup of an existing profile and detects concurrent changes on disk.
 
 ![Module editor with sample configuration](docs/images/modules.png)
+
+**Patcher settings.** The advanced editor reads and writes the ten preferences in the shared `patcherconf.json` used by [Patcher](https://github.com/Zwuiix-cmd/patcher/tree/037bd8f536dbe791089e4aaf12988039f0f3ca38). It backs up changes, checks values and supports restore. Import the Fullbright toggle for Velyx’s own filter or apply reduced camera motion to existing Bedrock options. Other Patcher effects require a separate compatible installation. The launcher does not bundle Patcher.
 
 **Other Velyx users.** There is no server listing them and no account to create.
 Velyx finds them in two ways. On a server, a client posts one line in the chat a

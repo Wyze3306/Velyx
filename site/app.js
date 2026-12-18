@@ -1,7 +1,4 @@
-/* Velyx — site behaviour
-   Three jobs: swap the language, run the menu in the hero, list the
-   45 modules. The module list below is the real one, taken from the
-   client's registry. */
+/* Velyx launcher and module demos. No game or account access. */
 
 (function () {
   'use strict';
@@ -13,73 +10,21 @@
   var CATS = [
     { id: 'client',   fr: 'Client',      en: 'Client' },
     { id: 'movement', fr: 'Déplacement', en: 'Movement' },
+    { id: 'combat',   fr: 'Combat',      en: 'Combat' },
     { id: 'hud',      fr: 'HUD',         en: 'HUD' },
     { id: 'render',   fr: 'Rendu',       en: 'Render' },
     { id: 'utility',  fr: 'Utilitaires', en: 'Utilities' }
   ];
 
-  function m(cat, fr, en, dfr, den) {
-    return { cat: cat, fr: fr, en: en, dfr: dfr || '', den: den || '' };
+  var MODULES = window.VELYX_MODULES;
+  var SIMPLE = ['fps', 'crosshair', 'keystrokes', 'fullbright', 'frame_limiter',
+                'performance_mode', 'streamer_mode', 'accessibility'];
+  var ON = { fps: 1, crosshair: 1, keystrokes: 1 };
+  var advanced = false;
+
+  function escapeText(text) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
-
-  var MODULES = [
-    /* client */
-    m('client', 'Menu Velyx', 'Velyx menu', 'Le menu principal. Ctrl+K l’ouvre sur la recherche.', 'The main menu. Ctrl+K opens it on the search.'),
-    m('client', 'Éditeur de HUD', 'HUD editor', 'Place les éléments à l’écran.', 'Arranges the elements on screen.'),
-    m('client', 'Centre de notifications', 'Notification centre', 'Ce que le client a fait, et quand.', 'What the client did, and when.'),
-    m('client', 'Rappel du menu', 'Menu reminder', 'Un badge dans le coin, avec la touche qui ouvre le client.', 'A corner badge naming the key that opens the client.'),
-    m('client', 'Assistant de démarrage', 'Setup assistant', 'Cinq écrans au premier lancement.', 'Five screens on the first run.'),
-
-    /* movement */
-    m('movement', 'Zoom', 'Zoom', 'Réduit le champ de vision tant que la touche est maintenue.', 'Narrows the field of view while the key is held.'),
-    m('movement', 'FOV personnalisé', 'Custom FOV', 'Permet un champ de vision au-delà des limites du jeu.', 'Allows a field of view past the game’s own limits.'),
-    m('movement', 'FOV dynamique (Java)', 'Dynamic FOV (Java)', 'Élargit le champ de vision en sprint, comme sur Java.', 'Widens the field of view while sprinting, like Java.'),
-    m('movement', 'Multiplicateur de sensibilité', 'Sensitivity multiplier', 'Ajuste la sensibilité au-delà du curseur du jeu.', 'Tunes sensitivity beyond the game’s own slider.'),
-    m('movement', 'Sprint automatique', 'Auto sprint', 'Garde le sprint sans tenir la touche.', 'Keeps sprinting without holding the key.'),
-    m('movement', 'Accroupissement à bascule', 'Toggle sneak', 'Une pression pour s’accroupir, une pour se relever.', 'One press to sneak, one to stand.'),
-    m('movement', 'FreeLook', 'FreeLook', 'Regarde autour de soi sans changer de direction.', 'Look around without changing where you go.'),
-    m('movement', 'SnapLook', 'SnapLook', 'Fait pivoter la caméra d’un angle fixe en une pression.', 'Turns the camera by a fixed angle in one press.'),
-    m('movement', 'Caméra cinématique', 'Cinematic camera', 'Lisse les mouvements de caméra pour l’enregistrement.', 'Smooths camera movement for recording.'),
-    m('movement', 'Perspective automatique', 'Auto perspective', 'Change de vue selon la situation.', 'Switches view to suit the situation.'),
-    m('movement', 'Null Movement', 'Null movement', 'Donne la priorité à la dernière touche de direction.', 'Gives priority to the last direction key pressed.'),
-
-    /* hud */
-    m('hud', 'FPS', 'FPS', 'Images par seconde, à l’endroit que vous choisissez.', 'Frames per second, wherever you put it.'),
-    m('hud', 'CPS', 'CPS', 'Clics par seconde, clic gauche et clic droit.', 'Clicks per second, left and right.'),
-    m('hud', 'Horloge', 'Clock', 'L’heure réelle, sans quitter le jeu.', 'The real time, without leaving the game.'),
-    m('hud', 'Coordonnées', 'Coordinates', 'X, Y, Z, et la dimension.', 'X, Y, Z, and the dimension.'),
-    m('hud', 'Direction', 'Direction', 'Le point cardinal que vous regardez.', 'The compass direction you are facing.'),
-    m('hud', 'Vitesse', 'Speed', 'Blocs par seconde.', 'Blocks per second.'),
-    m('hud', 'Ping', 'Ping', 'La latence vers le serveur.', 'Latency to the server.'),
-    m('hud', 'Mémoire', 'Memory', 'La mémoire prise par le jeu.', 'Memory the game is using.'),
-    m('hud', 'Adresse du serveur', 'Server address', 'Le serveur où vous êtes. Masqué en mode streamer.', 'The server you are on. Hidden in streamer mode.'),
-    m('hud', 'Minuteur AFK', 'AFK timer', 'Le temps depuis votre dernière action.', 'Time since you last did anything.'),
-    m('hud', 'Stats de session', 'Session stats', 'Ce que vous avez fait depuis le lancement.', 'What you have done since launch.'),
-    m('hud', 'Chronomètre', 'Stopwatch', 'Départ, arrêt, tours.', 'Start, stop, laps.'),
-    m('hud', 'Keystrokes', 'Keystrokes', 'Les touches et les clics, affichés à l’écran.', 'Your keys and clicks, drawn on screen.'),
-    m('hud', 'Graphique FPS', 'FPS graph', 'Temps par image, gels et 1 % les plus bas.', 'Frame times, freezes and 1% lows.'),
-    m('hud', 'Moniteur serveur', 'Server monitor', 'L’état du serveur pendant que vous jouez.', 'How the server is holding up while you play.'),
-    m('hud', 'Armure', 'Armour', 'Vos pièces d’armure et leur usure.', 'Your armour pieces and how worn they are.'),
-    m('hud', 'Temps de jeu', 'Playtime', 'Aujourd’hui, cette semaine, au total.', 'Today, this week, all time.'),
-
-    /* render */
-    m('render', 'Viseur', 'Crosshair', 'Six formes, contour, éclair au coup, écart dynamique.', 'Six shapes, outline, hit flash, dynamic spread.'),
-    m('render', 'Filtres d’écran', 'Screen filters', 'Nuit, contraste, saturation et aides pour daltoniens.', 'Night, contrast, saturation and colour-blindness aids.'),
-    m('render', 'Couleur de coup', 'Hit colour', 'Change la couleur d’un joueur touché. Purement visuel.', 'Changes the colour of a player you hit. Purely visual.'),
-    m('render', 'Teinte de dégâts', 'Damage tint', 'Remplace le voile rouge quand vous prenez des dégâts.', 'Replaces the red flash when you take damage.'),
-
-    /* utility */
-    m('utility', 'Mode confidentialité', 'Privacy mode', 'Masque ce qui vous identifie à l’écran.', 'Hides anything that identifies you on screen.'),
-    m('utility', 'Mode streamer', 'Streamer mode', 'Masque le personnel et filtre le chat pendant un live.', 'Hides personal details and filters chat during a stream.'),
-    m('utility', 'Mode performance', 'Performance mode', 'Coupe les effets coûteux quand le framerate chute.', 'Drops expensive effects when the frame rate falls.'),
-    m('utility', 'Mode batterie', 'Battery mode', 'Limite le framerate quand le portable est débranché.', 'Caps the frame rate when the laptop is unplugged.'),
-    m('utility', 'Mode accessibilité', 'Accessibility mode', 'Texte plus grand, contours marqués, animations réduites.', 'Larger text, thicker borders, less motion.'),
-    m('utility', 'Mode capture', 'Screenshot mode', 'Masque le HUD marqué, capture, range par serveur et par date.', 'Hides marked HUD, captures, files it by server and date.'),
-    m('utility', 'Benchmark', 'Benchmark', 'Mesure quelques secondes et propose des réglages.', 'Measures for a few seconds and suggests settings.'),
-    m('utility', 'Marqueurs', 'Clip markers', 'Pose un repère horodaté pour retrouver un moment.', 'Drops a timestamped marker to find a moment again.')
-  ];
-
-  /* the launcher's rows: one instance per account, and they run together */
 
   var INSTANCES = [
     { av: 'M', fr: 'Principal', en: 'Main',    account: 'MainAccount',  ver: '1.26.44', on: true },
@@ -87,14 +32,6 @@
     { av: 'B', fr: 'Build',     en: 'Build',   account: 'BuildAccount', ver: '1.26.44', on: false },
     { av: 'T', fr: 'Tests',     en: 'Testing', account: null,           ver: '1.25.60', on: false }
   ];
-
-  /* the twelve the menu shows here, and the three that start on */
-  var SHOWN = ['FPS', 'Viseur', 'Keystrokes', 'Zoom', 'Mode performance', 'Filtres d’écran',
-              'Coordonnées', 'FOV dynamique (Java)', 'Mode capture', 'Graphique FPS',
-              'Mode confidentialité', 'FreeLook'];
-  var ON = { 'FPS': 1, 'Viseur': 1, 'Keystrokes': 1 };
-
-  /* ── language ────────────────────────────────────────────────── */
 
   var META = {
     fr: {
@@ -126,6 +63,7 @@
   var lang = 'fr';
 
   function applyLang(next) {
+    if (next !== 'en' && next !== 'fr') next = 'fr';
     lang = next;
     document.documentElement.lang = next;
     document.title = META[next].title;
@@ -171,15 +109,11 @@
   var pick  = 'all';
 
   function menuList() {
-    var out = [];
-    for (var i = 0; i < MODULES.length; i++) {
-      if (SHOWN.indexOf(MODULES[i].fr) !== -1) out.push(MODULES[i]);
-    }
-    return out;
+    return advanced ? MODULES : MODULES.filter(function (m) { return SIMPLE.indexOf(m.id) !== -1; });
   }
 
-  function label(item) { return lang === 'en' ? item.en : item.fr; }
-  function desc(item)  { return lang === 'en' ? item.den : item.dfr; }
+  function label(item) { return escapeText(lang === 'en' ? item.en : item.fr); }
+  function desc(item)  { return escapeText(lang === 'en' ? item.den : item.dfr); }
 
   function fold(s) {
     return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -187,6 +121,7 @@
 
   function drawChips() {
     if (!chips) return;
+    if (!advanced) { chips.innerHTML = ''; return; }
     var used = {};
     var list = menuList();
     for (var i = 0; i < list.length; i++) used[list[i].cat] = 1;
@@ -213,15 +148,15 @@
       if (pick !== 'all' && it.cat !== pick) continue;
       if (q && fold(label(it) + ' ' + desc(it)).indexOf(q) === -1) continue;
 
-      var on = !!ON[it.fr];
+      var on = !!ON[it.id];
       html += '<button type="button" role="switch" aria-checked="' + (on ? 'true' : 'false') +
               '" class="mcard' + (on ? ' is-on' : '') + '"' +
-              ' data-id="' + it.fr.replace(/"/g, '&quot;') + '"' +
+              (it.unavailable ? ' disabled' : '') + ' data-id="' + escapeText(it.id) + '"' +
               ' aria-label="' + (on ? META[lang].swOn : META[lang].swOff) + ' — ' + label(it) + '">' +
                 '<span class="bar"></span>' +
                 '<span class="txt">' +
                   '<span class="nm">' + label(it) + '</span>' +
-                  '<span class="ds">' + desc(it) + '</span>' +
+                  '<span class="ds">' + (it.unavailable ? (lang === 'fr' ? 'Indisponible' : 'Unavailable') : desc(it)) + '</span>' +
                 '</span>' +
                 '<span class="sw"></span>' +
               '</button>';
@@ -235,7 +170,7 @@
   function drawCount() {
     if (!count) return;
     var n = 0, list = menuList();
-    for (var i = 0; i < list.length; i++) if (ON[list[i].fr]) n++;
+    for (var i = 0; i < list.length; i++) if (ON[list[i].id]) n++;
     count.textContent = n + ' ' + (n === 1 ? META[lang].on1 : META[lang].onN);
   }
 
@@ -253,6 +188,20 @@
       drawCount();
     });
   }
+
+  document.querySelectorAll('[data-mode]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      advanced = button.dataset.mode === 'advanced';
+      document.querySelectorAll('[data-mode]').forEach(function (item) {
+        item.setAttribute('aria-pressed', item === button ? 'true' : 'false');
+      });
+      pick = 'all';
+      find.value = '';
+      drawChips();
+      drawGrid();
+      grid.scrollTop = 0;
+    });
+  });
 
   if (chips) {
     chips.addEventListener('click', function (e) {
@@ -316,7 +265,7 @@
     });
   }
 
-  /* ── the seventeen HUD elements ──────────────────────────────── */
+  /* ── the HUD elements ──────────────────────────────── */
 
   function drawHudChips() {
     var host = document.getElementById('hud-chips');
