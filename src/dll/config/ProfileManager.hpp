@@ -1,5 +1,7 @@
 #pragma once
 
+#include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -75,13 +77,13 @@ public:
 private:
     ProfileManager() = default;
 
-    void createStarterProfiles();
-    [[nodiscard]] nlohmann::json serializeCurrent() const;
     bool applyDocument(const nlohmann::json& document);
     std::string defaults_;
-    [[nodiscard]] std::filesystem::path fileFor(const std::string& name) const;
     [[nodiscard]] Profile* findMutable(const std::string& name);
-    [[nodiscard]] std::string uniqueName(const std::string& wanted) const;
+    bool remember(const nlohmann::json& profile, std::string* name = nullptr);
+    mutable std::string historyOwner_;
+    mutable std::vector<ProfileVersion> history_;
+    mutable std::chrono::steady_clock::time_point nextHistoryCheck_{};
 
     void onWorldJoin(WorldJoinEvent& event);
 

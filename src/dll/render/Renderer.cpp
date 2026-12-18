@@ -23,20 +23,8 @@ float clampRadius(const Rect& rect, float radius) {
     return clamp(radius, 0.f, std::min(rect.width(), rect.height()) * 0.5f);
 }
 
-const Color kFormatColors[16] = {
-    Color::rgb8(0, 0, 0),       Color::rgb8(0, 0, 170),     Color::rgb8(0, 170, 0),
-    Color::rgb8(0, 170, 170),   Color::rgb8(170, 0, 0),     Color::rgb8(170, 0, 170),
-    Color::rgb8(255, 170, 0),   Color::rgb8(170, 170, 170), Color::rgb8(85, 85, 85),
-    Color::rgb8(85, 85, 255),   Color::rgb8(85, 255, 85),   Color::rgb8(85, 255, 255),
-    Color::rgb8(255, 85, 85),   Color::rgb8(255, 85, 255),  Color::rgb8(255, 255, 85),
-    Color::rgb8(255, 255, 255),
-};
-
-int formatCodeIndex(char code) {
-    if (code >= '0' && code <= '9') return code - '0';
-    if (code >= 'a' && code <= 'f') return code - 'a' + 10;
-    if (code >= 'A' && code <= 'F') return code - 'A' + 10;
-    return -1;
+gfx::Bounds boundsOf(const Rect& rect) {
+    return {rect.left, rect.top, rect.right, rect.bottom};
 }
 
 }
@@ -50,6 +38,7 @@ bool Renderer::begin(ID2D1DeviceContext* context, Vec2 screenSize, float deltaSe
     stats_ = {};
 
     if (!solidBrush_) {
+        solidColor_ = Color{};
         if (FAILED(context_->CreateSolidColorBrush(D2D1::ColorF(D2D1::ColorF::White),
                                                    solidBrush_.put()))) {
             Log::error(kLog, "CreateSolidColorBrush failed");
@@ -85,12 +74,15 @@ void Renderer::onDeviceLost() {
     // A device that could not make an effect is gone; the one replacing it gets asked
     // afresh rather than inheriting the verdict on its predecessor.
     effectsSupported_ = true;
+    roundStyle_.reset();
     solidBrush_.reset();
     gradientBrush_.reset();
     blurEffect_.reset();
+    cropEffect_.reset();
     matrixEffect_.reset();
     blurSnapshot_.reset();
-    images_.clear();
+    for (auto& image : images_) image.reset();
+    gfx::velyx_render_cache_clear(previewKeys_.get());
     context_ = nullptr;
 }
 
@@ -101,7 +93,11 @@ Color Renderer::applyOpacity(const Color& color) const {
 
 ID2D1SolidColorBrush* Renderer::solid(const Color& color) {
     if (!solidBrush_) return nullptr;
-    solidBrush_->SetColor(toD2D(applyOpacity(color)));
+    const Color applied = applyOpacity(color);
+    if (!(solidColor_ == applied)) {
+        solidBrush_->SetColor(toD2D(applied));
+        solidColor_ = applied;
+    }
     ++stats_.drawCalls;
     return solidBrush_.get();
 }
@@ -144,17 +140,14 @@ void Renderer::pushClipRounded(const Rect& rect, float radius) {
     ComPtr<ID2D1Factory> factory;
     context_->GetFactory(factory.put());
 
-    ComPtr<ID2D1Factory1> factory1;
-    if (FAILED(factory->QueryInterface(__uuidof(ID2D1Factory1),
-                                       reinterpret_cast<void**>(factory1.put())))) {
+    const float r = clampRadius(rect, radius);
+    if (r <= 0.f) {
         pushClip(rect);
         return;
     }
-
     ComPtr<ID2D1RoundedRectangleGeometry> geometry;
-    const D2D1_ROUNDED_RECT rounded{toD2D(rect), clampRadius(rect, radius),
-                                    clampRadius(rect, radius)};
-    if (FAILED(factory1->CreateRoundedRectangleGeometry(rounded, geometry.put()))) {
+    const D2D1_ROUNDED_RECT rounded{toD2D(rect), r, r};
+    if (FAILED(factory->CreateRoundedRectangleGeometry(rounded, geometry.put()))) {
         pushClip(rect);
         return;
     }
@@ -290,14 +283,10 @@ void Renderer::fillGradient(const Rect& rect, const Color& from, const Color& to
         return;
     }
 
-    const float radians = toRadians(angleDegrees);
-    const Vec2 center = rect.center();
-    const Vec2 half{rect.width() * 0.5f, rect.height() * 0.5f};
-    const Vec2 direction{std::cos(radians), std::sin(radians)};
-    const float extent = std::abs(direction.x) * half.x + std::abs(direction.y) * half.y;
-
-    brush->SetStartPoint(toD2D(center - direction * extent));
-    brush->SetEndPoint(toD2D(center + direction * extent));
+    gfx::Bounds line{};
+    gfx::velyx_gradient_line(boundsOf(rect), angleDegrees, &line);
+    brush->SetStartPoint({line.left, line.top});
+    brush->SetEndPoint({line.right, line.bottom});
 
     ++stats_.drawCalls;
 
@@ -319,9 +308,23 @@ void Renderer::strokeCircle(Vec2 center, float radius, const Color& color, float
     context_->DrawEllipse(D2D1::Ellipse(toD2D(center), radius, radius), solid(color), thickness);
 }
 
+ID2D1StrokeStyle* Renderer::roundStyle(ID2D1Factory* factory) {
+    if (!roundStyle_) {
+        factory->CreateStrokeStyle(
+            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+            nullptr, 0, roundStyle_.put());
+    }
+    return roundStyle_.get();
+}
+
 void Renderer::arc(Vec2 center, float radius, float thickness, float startDegrees,
                    float sweepDegrees, const Color& color) {
     if (!context_ || color.a <= 0.f || std::abs(sweepDegrees) < 0.01f) return;
+    if (std::abs(sweepDegrees) >= 360.f) {
+        strokeCircle(center, radius, color, thickness);
+        return;
+    }
 
     ComPtr<ID2D1Factory> factory;
     context_->GetFactory(factory.put());
@@ -332,11 +335,10 @@ void Renderer::arc(Vec2 center, float radius, float thickness, float startDegree
     ComPtr<ID2D1GeometrySink> sink;
     if (FAILED(path->Open(sink.put()))) return;
 
-    const float startRad = toRadians(startDegrees);
-    const float endRad = toRadians(startDegrees + sweepDegrees);
-
-    const Vec2 start{center.x + std::cos(startRad) * radius, center.y + std::sin(startRad) * radius};
-    const Vec2 end{center.x + std::cos(endRad) * radius, center.y + std::sin(endRad) * radius};
+    gfx::Bounds line{};
+    gfx::velyx_arc_line(center.x, center.y, radius, startDegrees, sweepDegrees, &line);
+    const Vec2 start{line.left, line.top};
+    const Vec2 end{line.right, line.bottom};
 
     sink->BeginFigure(toD2D(start), D2D1_FIGURE_BEGIN_HOLLOW);
     sink->AddArc(D2D1::ArcSegment(
@@ -347,17 +349,7 @@ void Renderer::arc(Vec2 center, float radius, float thickness, float startDegree
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
     sink->Close();
 
-    ComPtr<ID2D1StrokeStyle> style;
-    ComPtr<ID2D1Factory1> factory1;
-    if (SUCCEEDED(factory->QueryInterface(__uuidof(ID2D1Factory1),
-                                          reinterpret_cast<void**>(factory1.put())))) {
-        factory1->CreateStrokeStyle(
-            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-            nullptr, 0, style.put());
-    }
-
-    context_->DrawGeometry(path.get(), solid(color), thickness, style.get());
+    context_->DrawGeometry(path.get(), solid(color), thickness, roundStyle(factory.get()));
 }
 
 void Renderer::line(Vec2 from, Vec2 to, const Color& color, float thickness) {
@@ -383,17 +375,7 @@ void Renderer::polyline(const std::vector<Vec2>& points, const Color& color, flo
     sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
     sink->Close();
 
-    ComPtr<ID2D1Factory1> factory1;
-    ComPtr<ID2D1StrokeStyle> style;
-    if (SUCCEEDED(factory->QueryInterface(__uuidof(ID2D1Factory1),
-                                          reinterpret_cast<void**>(factory1.put())))) {
-        factory1->CreateStrokeStyle(
-            D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
-                                        D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
-            nullptr, 0, style.put());
-    }
-
-    context_->DrawGeometry(path.get(), solid(color), thickness, style.get());
+    context_->DrawGeometry(path.get(), solid(color), thickness, roundStyle(factory.get()));
 }
 
 void Renderer::fillPolygon(const std::vector<Vec2>& points, const Color& color) {
@@ -420,106 +402,57 @@ void Renderer::dropShadow(const Rect& rect, const Color& color, float radius, fl
                           Vec2 offset) {
     if (!context_ || !shadowsEnabled_ || color.a <= 0.f || spread <= 0.f) return;
 
-    const int steps = static_cast<int>(clamp(spread, 1.f, 24.f));
-    for (int i = steps; i >= 1; --i) {
-        const float t = static_cast<float>(i) / static_cast<float>(steps);
-        const float grow = spread * t;
-        const float alpha = color.a * (1.f - t) * (1.f - t) * 0.6f;
-
-        const Rect layer = rect.translated(offset).inflated(grow);
-        fillRounded(layer, color.withAlpha(alpha), radius + grow);
+    gfx::Shadow layers[24]{};
+    const auto count = gfx::velyx_shadow_layers(spread, color.a, layers);
+    const Rect base = rect.translated(offset);
+    for (size_t i = 0; i < count; ++i) {
+        const auto [grow, alpha] = layers[i];
+        fillRounded(base.inflated(grow), color.withAlpha(alpha), radius + grow);
     }
+}
+
+void Renderer::drawLayout(IDWriteTextLayout* layout, Vec2 origin, const Color& color) {
+    ++stats_.textDraws;
+    context_->DrawTextLayout(toD2D(origin), layout, solid(color), D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 
 void Renderer::text(std::string_view value, const Rect& bounds, const Color& color,
                     const FontSpec& spec) {
     if (!context_ || value.empty() || color.a <= 0.f) return;
-
-    IDWriteTextLayout* layout =
-        FontManager::get().layout(value, spec, {bounds.width(), bounds.height()});
-    if (!layout) return;
-
-    ++stats_.textDraws;
-    context_->DrawTextLayout(toD2D(bounds.topLeft()), layout, solid(color),
-                             D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    auto* layout = FontManager::get().layout(value, spec, bounds.size());
+    if (layout) drawLayout(layout, bounds.topLeft(), color);
 }
 
 void Renderer::textShadowed(std::string_view value, const Rect& bounds, const Color& color,
                             const FontSpec& spec, Vec2 offset) {
+    if (!context_ || value.empty() || color.a <= 0.f) return;
+    auto* layout = FontManager::get().layout(value, spec, bounds.size());
+    if (!layout) return;
+
     const Color shadow{color.r * 0.25f, color.g * 0.25f, color.b * 0.25f, color.a * 0.85f};
-    text(value, bounds.translated(offset), shadow, spec);
-    text(value, bounds, color, spec);
+    drawLayout(layout, bounds.topLeft() + offset, shadow);
+    drawLayout(layout, bounds.topLeft(), color);
 }
 
 void Renderer::formattedText(std::string_view value, const Rect& bounds, const Color& baseColor,
                              const FontSpec& spec, bool shadow) {
-    if (!context_ || value.empty()) return;
+    if (!context_ || value.empty() || baseColor.a <= 0.f) return;
 
-    struct Run {
-        std::string text;
-        Color color;
-        bool bold = false;
-        bool italic = false;
-    };
-
-    std::vector<Run> runs;
-    Run current{"", baseColor, spec.weight >= FontWeight::SemiBold, spec.italic};
-
-    for (size_t i = 0; i < value.size();) {
-        const auto byte = static_cast<unsigned char>(value[i]);
-        const bool isSection =
-            (byte == 0xA7 && i + 1 < value.size()) ||
-            (byte == 0xC2 && i + 2 < value.size() &&
-             static_cast<unsigned char>(value[i + 1]) == 0xA7);
-
-        if (isSection) {
-            const size_t codeIndex = byte == 0xA7 ? i + 1 : i + 2;
-            const char code = value[codeIndex];
-
-            if (!current.text.empty()) {
-                runs.push_back(current);
-                current.text.clear();
-            }
-
-            if (const int index = formatCodeIndex(code); index >= 0) {
-                current.color = kFormatColors[index].withAlpha(baseColor.a);
-            } else if (code == 'l' || code == 'L') {
-                current.bold = true;
-            } else if (code == 'o' || code == 'O') {
-                current.italic = true;
-            } else if (code == 'r' || code == 'R') {
-                current.color = baseColor;
-                current.bold = spec.weight >= FontWeight::SemiBold;
-                current.italic = spec.italic;
-            }
-
-            i = codeIndex + 1;
-            continue;
-        }
-
-        current.text.push_back(value[i]);
-        ++i;
-    }
-    if (!current.text.empty()) runs.push_back(current);
-
+    FontSpec runSpec = spec;
+    runSpec.align = TextAlign::Left;
+    gfx::TextRun run{};
     float x = bounds.left;
-    for (const Run& run : runs) {
-        FontSpec runSpec = spec;
+    while (x <= bounds.right && gfx::velyx_next_text_run(value.data(), value.size(), &run)) {
         runSpec.weight = run.bold ? FontWeight::Bold : spec.weight;
-        runSpec.italic = run.italic;
-        runSpec.align = TextAlign::Left;
-
-        const Vec2 size = measure(run.text, runSpec);
-        const Rect runBounds{x, bounds.top, x + size.x + 1.f, bounds.bottom};
-
-        if (shadow) {
-            textShadowed(run.text, runBounds, run.color, runSpec);
-        } else {
-            text(run.text, runBounds, run.color, runSpec);
-        }
-
-        x += size.x;
-        if (x > bounds.right) break;
+        runSpec.italic = run.italic || spec.italic;
+        const Color color = run.color == 0 ? baseColor : Color::rgb8(
+            (run.color >> 16) & 255, (run.color >> 8) & 255, run.color & 255).withAlpha(baseColor.a);
+        const auto part = value.substr(run.start, run.end - run.start);
+        const float width = measure(part, runSpec).x;
+        const Rect region{x, bounds.top, std::min(bounds.right, x + width + 1.f), bounds.bottom};
+        if (shadow) textShadowed(part, region, color, runSpec);
+        else text(part, region, color, runSpec);
+        x += width;
     }
 }
 
@@ -540,39 +473,49 @@ void Renderer::ensureWic() {
 ID2D1Bitmap1* Renderer::image(const std::filesystem::path& path) {
     if (!context_) return nullptr;
 
-    const std::string key = path.string();
-    if (const auto it = images_.find(key); it != images_.end()) return it->second.get();
+    const auto& key = path.native();
+    if (key.empty()) return nullptr;
+    const auto slot = gfx::velyx_preview_slot(previewKeys_.get(), key.data(), key.size() * sizeof(wchar_t));
+    auto& cached = images_[slot.index];
+    if (slot.hit) return cached.get();
+    cached.reset();
 
     ensureWic();
     if (!wic_) return nullptr;
 
     ComPtr<IWICBitmapDecoder> decoder;
-    if (FAILED(wic_->CreateDecoderFromFilename(path.wstring().c_str(), nullptr, GENERIC_READ,
-                                               WICDecodeMetadataCacheOnLoad, decoder.put()))) {
-        images_.emplace(key, ComPtr<ID2D1Bitmap1>{});
+    if (FAILED(wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                               WICDecodeMetadataCacheOnDemand, decoder.put()))) {
         return nullptr;
     }
 
     ComPtr<IWICBitmapFrameDecode> frame;
     if (FAILED(decoder->GetFrame(0, frame.put()))) return nullptr;
 
+    UINT width = 0, height = 0;
+    if (FAILED(frame->GetSize(&width, &height)) || !width || !height) return nullptr;
+
+    // Downscale screenshot previews before uploading them to the graphics device.
+    IWICBitmapSource* source = frame.get();
+    ComPtr<IWICBitmapScaler> scaler;
+    const auto preview = gfx::velyx_preview_size(width, height);
+    if (preview.width != width || preview.height != height) {
+        if (FAILED(wic_->CreateBitmapScaler(scaler.put())) ||
+            FAILED(scaler->Initialize(source, preview.width, preview.height,
+                                      WICBitmapInterpolationModeLinear))) return nullptr;
+        source = scaler.get();
+    }
+
     ComPtr<IWICFormatConverter> converter;
     if (FAILED(wic_->CreateFormatConverter(converter.put()))) return nullptr;
-
-    if (FAILED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppPBGRA,
+    if (FAILED(converter->Initialize(source, GUID_WICPixelFormat32bppPBGRA,
                                      WICBitmapDitherTypeNone, nullptr, 0.f,
-                                     WICBitmapPaletteTypeMedianCut))) {
+                                     WICBitmapPaletteTypeMedianCut))) return nullptr;
+
+    if (FAILED(context_->CreateBitmapFromWicBitmap(converter.get(), nullptr, cached.put()))) {
         return nullptr;
     }
-
-    ComPtr<ID2D1Bitmap1> bitmap;
-    if (FAILED(context_->CreateBitmapFromWicBitmap(converter.get(), nullptr, bitmap.put()))) {
-        return nullptr;
-    }
-
-    ID2D1Bitmap1* raw = bitmap.get();
-    images_.emplace(key, std::move(bitmap));
-    return raw;
+    return cached.get();
 }
 
 void Renderer::drawImage(ID2D1Bitmap1* bitmap, const Rect& destination, float alpha) {
@@ -593,35 +536,36 @@ void Renderer::drawImageRounded(ID2D1Bitmap1* bitmap, const Rect& destination, f
 }
 
 bool Renderer::snapshot(const Rect& rect) {
-    if (!context_ || rect.width() <= 1.f || rect.height() <= 1.f) return false;
+    if (!context_) return false;
+    gfx::Pixels pixels{};
+    if (!gfx::velyx_snapshot_region(boundsOf(rect), screenSize_.x, screenSize_.y, &pixels)) return false;
+    const D2D1_SIZE_U size{pixels.right - pixels.left, pixels.bottom - pixels.top};
 
-    const D2D1_SIZE_U size{static_cast<UINT32>(rect.width()), static_cast<UINT32>(rect.height())};
-
-    if (!blurSnapshot_ || blurSnapshotSize_.x < rect.width() ||
-        blurSnapshotSize_.y < rect.height()) {
+    // CopyFromRenderTarget requires a matching pixel format. Swap chains can
+    // use either BGRA or RGBA. A fixed BGRA bitmap silently loses effects on RGBA.
+    const auto format = context_->GetPixelFormat();
+    const bool sameFormat = snapshotFormat_.format == format.format &&
+                            snapshotFormat_.alphaMode == format.alphaMode;
+    if (!blurSnapshot_ || !sameFormat || blurSnapshotSize_.width < size.width ||
+        blurSnapshotSize_.height < size.height) {
+        if (blurEffect_) blurEffect_->SetInput(0, nullptr);
+        if (cropEffect_) cropEffect_->SetInput(0, nullptr);
+        if (matrixEffect_) matrixEffect_->SetInput(0, nullptr);
         blurSnapshot_.reset();
-
-        const D2D1_BITMAP_PROPERTIES1 properties = D2D1::BitmapProperties1(
-            D2D1_BITMAP_OPTIONS_NONE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-
+        const auto properties = D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, format);
         if (FAILED(context_->CreateBitmap(size, nullptr, 0, properties, blurSnapshot_.put()))) {
             effectsSupported_ = false;
             Log::warn(kLog, "effects disabled: snapshot bitmap allocation failed");
             return false;
         }
-        blurSnapshotSize_ = {rect.width(), rect.height()};
+        blurSnapshotSize_ = size;
+        snapshotFormat_ = format;
     }
 
     const D2D1_POINT_2U destination{0, 0};
-    const D2D1_RECT_U source{
-        static_cast<UINT32>(std::max(0.f, rect.left)),
-        static_cast<UINT32>(std::max(0.f, rect.top)),
-        static_cast<UINT32>(std::min(screenSize_.x, rect.right)),
-        static_cast<UINT32>(std::min(screenSize_.y, rect.bottom)),
-    };
-
-    if (source.right <= source.left || source.bottom <= source.top) return false;
+    const D2D1_RECT_U source{pixels.left, pixels.top, pixels.right, pixels.bottom};
+    effectOrigin_ = {static_cast<float>(pixels.left), static_cast<float>(pixels.top)};
+    effectSource_ = {0, 0, static_cast<float>(size.width), static_cast<float>(size.height)};
     return SUCCEEDED(blurSnapshot_->CopyFromRenderTarget(&destination, context_, &source));
 }
 
@@ -638,13 +582,26 @@ void Renderer::blurBehind(const Rect& rect, float sigma, float radius) {
         blurEffect_->SetValue(D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_BORDER_MODE_HARD);
     }
 
-    blurEffect_->SetInput(0, blurSnapshot_.get());
+    // When the previous capture was larger, hide its untouched pixels from
+    // the blur kernel as well as cropping the output to the current panel.
+    if (effectSource_.right < static_cast<float>(blurSnapshotSize_.width) ||
+        effectSource_.bottom < static_cast<float>(blurSnapshotSize_.height)) {
+        if (!cropEffect_ && FAILED(context_->CreateEffect(CLSID_D2D1Crop, cropEffect_.put()))) {
+            return;
+        }
+        cropEffect_->SetInput(0, blurSnapshot_.get());
+        const D2D1_VECTOR_4F region{0, 0, effectSource_.right, effectSource_.bottom};
+        if (FAILED(cropEffect_->SetValue(D2D1_CROP_PROP_RECT, region))) return;
+        blurEffect_->SetInputEffect(0, cropEffect_.get());
+    } else {
+        blurEffect_->SetInput(0, blurSnapshot_.get());
+    }
     blurEffect_->SetValue(D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, sigma);
 
     ++stats_.blurs;
 
     if (radius > 0.f) pushClipRounded(rect, radius);
-    context_->DrawImage(blurEffect_.get(), toD2D(rect.topLeft()));
+    context_->DrawImage(blurEffect_.get(), effectOrigin_, effectSource_);
     if (radius > 0.f) popClip();
 }
 
@@ -659,6 +616,8 @@ void Renderer::colorMatrix(const Rect& rect, const float matrix[20]) {
             Log::warn(kLog, "colour grading unavailable: CreateEffect failed");
             return;
         }
+        matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE,
+                                D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED);
     }
 
     D2D1_MATRIX_5X4_F value{};
@@ -666,9 +625,7 @@ void Renderer::colorMatrix(const Rect& rect, const float matrix[20]) {
 
     matrixEffect_->SetInput(0, blurSnapshot_.get());
     matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_COLOR_MATRIX, value);
-    matrixEffect_->SetValue(D2D1_COLORMATRIX_PROP_ALPHA_MODE, D2D1_COLORMATRIX_ALPHA_MODE_PREMULTIPLIED);
-
-    context_->DrawImage(matrixEffect_.get(), toD2D(rect.topLeft()));
+    context_->DrawImage(matrixEffect_.get(), effectOrigin_, effectSource_);
 }
 
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -10,6 +11,7 @@
 #include "dll/event/Events.hpp"
 #include "dll/module/Setting.hpp"
 #include "dll/render/Renderer.hpp"
+#include "dll/ui/InterfaceCore.hpp"
 
 namespace velyx {
 
@@ -145,22 +147,22 @@ private:
     UiId openDropdown_;
     UiId openPicker_;
 
-    bool focusedText_ = false;
-    std::string pendingChars_;
+    std::atomic<bool> focusedText_{false};
+    uint32_t surrogate_ = 0;
+    std::vector<uint32_t> pendingChars_;
     std::vector<int> pendingKeys_;
 
     // Filled by the window procedure, applied by the render thread in drainInput().
     mutable std::mutex inputMutex_;
     std::vector<MouseEvent> queuedMouse_;
-    std::vector<KeyEvent> queuedKeys_;
-    std::vector<unsigned int> queuedChars_;
+    std::vector<MouseEvent> mouseBuffer_;
+    std::vector<int> queuedKeys_;
+    std::vector<uint32_t> queuedChars_;
 
     std::vector<Rect> modalStack_;
 
     struct ScrollState {
-        float offset = 0.f;
-        float target = 0.f;
-        float contentHeight = 0.f;
+        interface_core::Scroll motion{};
         Rect view;
     };
     std::unordered_map<uint32_t, ScrollState> scrolls_;

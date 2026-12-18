@@ -36,14 +36,6 @@
 namespace velyx {
 namespace {
 
-constexpr float kWindowWidth = 1160.f;
-constexpr float kWindowHeight = 680.f;
-constexpr float kHeaderHeight = 52.f;
-constexpr float kFooterHeight = 34.f;
-constexpr float kSidebarWidth = 220.f;
-constexpr float kCardHeight = 64.f;
-constexpr float kCardGap = 12.f;
-
 struct FilterItem {
     const char* label;
     int filter;
@@ -96,19 +88,15 @@ const PageItem kPages[] = {
 };
 constexpr PageItem kSimplePages[] = {{"Modules", 0}, {"Themes", 1}, {"Diagnostics", 4}};
 
-ModuleCategory categoryForFilter(int filter) {
-    switch (filter) {
-        case 2: return ModuleCategory::Movement;
-        case 3: return ModuleCategory::Hud;
-        case 4: return ModuleCategory::Render;
-        case 5: return ModuleCategory::Utility;
-        case 6: return ModuleCategory::Misc;
-        case 7: return ModuleCategory::Script;
-        case 8: return ModuleCategory::Client;
-        case 9: return ModuleCategory::Combat;
-        default: return ModuleCategory::Client;
-    }
-}
+// ModuleCategory order is shared with the Rust filter table.
+static_assert(static_cast<int>(ModuleCategory::Movement) == 0 &&
+              static_cast<int>(ModuleCategory::Combat) == 1 &&
+              static_cast<int>(ModuleCategory::Hud) == 2 &&
+              static_cast<int>(ModuleCategory::Render) == 3 &&
+              static_cast<int>(ModuleCategory::Utility) == 4 &&
+              static_cast<int>(ModuleCategory::Misc) == 5 &&
+              static_cast<int>(ModuleCategory::Client) == 6 &&
+              static_cast<int>(ModuleCategory::Script) == 7);
 
 }
 
@@ -165,6 +153,7 @@ void ClickGui::onDisable() {
     // only given back once nothing is on screen any more.
     if (!modules().anyInterfaceOpen()) WindowHook::setCaptureInput(false);
 
+    ui().focusText({});
     profiles().saveCurrent();
     ProfileManager::saveInterfaceState();
 }
@@ -217,38 +206,59 @@ const std::vector<Module*>& ClickGui::visibleModules() {
         return visible_;
     }
 
-    lastQuery_.clear();
-    visible_.clear();
-    if (filter_ == Filter::Favourites) {
-        visible_ = modules().favourites();
-    } else if (config().simpleMode) {
-        for (const auto& item : kEssentials) {
-            if (Module* module = modules().find(item.id)) visible_.push_back(module);
+    const auto& all = modules().all();
+    const bool simple = config().simpleMode;
+    bool dirty = !lastQuery_.empty() || simple != lastSimple_ || nav_.filter != lastFilter_;
+    if (catalog_.size() != all.size()) {
+        // Registered modules own immutable names. Do this work once, then
+        // only check the flags that affect ordering on the current tab.
+        catalog_.clear();
+        catalog_.reserve(all.size());
+        for (const auto& module : all) {
+            const auto* quick = essentialFor(*module);
+            const auto rank = quick ? static_cast<uint32_t>(quick - kEssentials + 1) : 0u;
+            catalog_.push_back({module->name().c_str(), static_cast<uint32_t>(module->category()),
+                                rank, 0u, 0u});
         }
-    } else if (filter_ == Filter::All) {
-        for (const auto& module : modules().all()) {
-            if (module->category() == ModuleCategory::Client) continue;
-            visible_.push_back(module.get());
-        }
-        std::ranges::sort(visible_, [](const Module* a, const Module* b) {
-            if (a->enabled() != b->enabled()) return a->enabled();
-            return a->name() < b->name();
-        });
-    } else {
-        visible_ = modules().byCategory(categoryForFilter(static_cast<int>(filter_)));
+        indices_.resize(all.size());
+        dirty = true;
     }
+    if (nav_.filter == Filter::Favourites || (!simple && nav_.filter == Filter::All)) {
+        for (size_t i = 0; i < all.size(); ++i) {
+            auto& row = catalog_[i];
+            const uint32_t enabled = all[i]->enabled();
+            const uint32_t favourite = all[i]->favourite();
+            if (row.enabled != enabled || row.favourite != favourite) dirty = true;
+            row.enabled = enabled;
+            row.favourite = favourite;
+        }
+    }
+    if (!dirty) return visible_;
+    lastSimple_ = simple;
+    lastFilter_ = nav_.filter;
+    lastQuery_.clear();
+    const auto count = interface_core::velyx_visible_modules(
+        catalog_.data(), catalog_.size(), static_cast<uint32_t>(nav_.filter), simple, indices_.data());
+    visible_.clear();
+    for (size_t i = 0; i < count; ++i) visible_.push_back(all[indices_[i]].get());
     return visible_;
+}
+
+void ClickGui::navigate(Action action, uint32_t value) {
+    if (interface_core::velyx_navigate(&nav_, action, value, config().simpleMode)) search_.clear();
+    ui().focusText({});
+}
+
+void ClickGui::openSettings(Module& module) {
+    selected_ = &module;
+    navigate(Action::Details);
 }
 
 void ClickGui::setSimpleMode(bool simple) {
     if (simple == config().simpleMode) return;
     config().simpleMode = simple;
     config().save();
-    if (simple) {
-        if (page_ != Page::Themes && page_ != Page::Diagnostics) page_ = Page::Modules;
-        if (filter_ != Filter::Favourites) filter_ = Filter::All;
-        showAdvanced_ = false;
-    }
+    navigate(Action::SetMode);
 }
 
 void ClickGui::onRender(RenderTopEvent& event) {
@@ -257,9 +267,7 @@ void ClickGui::onRender(RenderTopEvent& event) {
     const auto& active = theme();
 
     if (searchRequested_.exchange(false, std::memory_order_acq_rel)) {
-        page_ = Page::Modules;
-        showSettings_ = false;
-        focusSearch_ = true;
+        navigate(Action::Search);
     }
 
     // The language is picked from this module's own settings. Swapping the table here
@@ -294,16 +302,9 @@ void ClickGui::onRender(RenderTopEvent& event) {
                           active.backgroundDeep.withAlpha(amount));
     }
 
-    // Pinned to the middle of the screen. It used to be draggable and remembered where
-    // it had been left, which is one more thing to lose off the edge of a game that has
-    // just been resized, and one more thing to get wrong in the dark.
-    const Vec2 centre{event.screenSize.x * 0.5f, event.screenSize.y * 0.5f};
-
-    const float width = std::min(kWindowWidth, event.screenSize.x - 40.f);
-    const float height = std::min(kWindowHeight, event.screenSize.y - 40.f);
-
-    window_ = Rect::fromSize(centre.x - width * 0.5f, centre.y - height * 0.5f + open_.rise,
-                             width, height);
+    interface_core::Layout layout{};
+    interface_core::velyx_menu_layout(event.screenSize.x, event.screenSize.y, open_.rise, &layout);
+    window_ = layout.window;
 
     if (open_.scale != 1.f) renderer.pushScale({open_.scale, open_.scale}, window_.center());
     renderer.pushOpacity(appear);
@@ -313,19 +314,11 @@ void ClickGui::onRender(RenderTopEvent& event) {
     }
     gui.panel(window_, active.panelRadius, false);
 
-    const Rect header{window_.left, window_.top, window_.right, window_.top + kHeaderHeight};
-    const Rect footer{window_.left, window_.bottom - kFooterHeight, window_.right, window_.bottom};
-    const Rect body{window_.left, header.bottom, window_.right, footer.top};
+    drawHeader(layout.header);
+    drawSidebar(layout.sidebar);
+    const Rect& content = layout.content;
 
-    drawHeader(header);
-
-    const float sidebarWidth = body.width() < 840.f ? 166.f : kSidebarWidth;
-    const Rect sidebar{body.left, body.top, body.left + sidebarWidth, body.bottom};
-    drawSidebar(sidebar);
-
-    const Rect content{sidebar.right, body.top, body.right, body.bottom};
-
-    switch (page_) {
+    switch (nav_.page) {
         case Page::Themes:
             drawThemesPage(content);
             break;
@@ -345,7 +338,7 @@ void ClickGui::onRender(RenderTopEvent& event) {
             drawCapturesPage(content);
             break;
         case Page::Modules:
-            if (showSettings_ && selected_) {
+            if (nav_.details && selected_) {
                 drawSettings(content);
             } else {
                 const float gridTop = drawCategoryBar(content);
@@ -354,7 +347,7 @@ void ClickGui::onRender(RenderTopEvent& event) {
             break;
     }
 
-    drawFooter(footer);
+    drawFooter(layout.footer);
 
     renderer.popOpacity();
     if (open_.scale != 1.f) renderer.popTransform();
@@ -460,7 +453,7 @@ void ClickGui::drawSidebar(const Rect& rect) {
 
         if (pressed && !current) choice = profile.name;
         if (simple) continue;
-        const std::string hint = !profile.description.empty() ? profile.description
+        const std::string_view hint = !profile.description.empty() ? std::string_view(profile.description)
                                  : profile.isDefault          ? "Default profile"
                                                               : "Manual profile";
         gui.text(hint, Rect{row.left + 26.f, row.top + 22.f, row.right - 10.f, row.bottom - 4.f},
@@ -477,7 +470,8 @@ void ClickGui::drawSidebar(const Rect& rect) {
         const Rect row{rect.left + 10.f, navY, rect.right - 10.f, navY + 28.f};
         navY += 30.f;
 
-        const bool current = static_cast<int>(page_) == item.page;
+        if (!row.intersects(nav)) continue;
+        const bool current = static_cast<int>(nav_.page) == item.page;
         const UiId id("page_row", item.page);
         const bool pressed = gui.hoverAndClick(id, row);
         const float hover = gui.animate(id, gui.hovered(id));
@@ -494,9 +488,7 @@ void ClickGui::drawSidebar(const Rect& rect) {
                  13.f, current ? FontWeight::SemiBold : FontWeight::Medium);
 
         if (pressed) {
-            page_ = static_cast<Page>(item.page);
-            showSettings_ = false;
-            search_.clear();
+            navigate(Action::Page, static_cast<uint32_t>(item.page));
         }
     }
 
@@ -533,8 +525,8 @@ float ClickGui::drawCategoryBar(const Rect& rect) {
     const float top = rect.top + 11.f;
     const Rect search{std::max(left, right - 248.f), top, right, top + 32.f};
     const UiId searchId("search");
-    if (focusSearch_) {
-        focusSearch_ = false;
+    if (nav_.focusSearch) {
+        nav_.focusSearch = false;
         gui.focusText(searchId);
     }
     gui.textField(searchId, search, search_,
@@ -559,9 +551,8 @@ float ClickGui::drawCategoryBar(const Rect& rect) {
         const Rect chip{x, y, x + width, y + 30.f};
         x += width + 4.f;
         if (gui.chip(UiId("filter", item.filter), chip, item.label,
-                     search_.empty() && static_cast<int>(filter_) == item.filter)) {
-            filter_ = static_cast<Filter>(item.filter);
-            search_.clear();
+                     search_.empty() && static_cast<int>(nav_.filter) == item.filter)) {
+            navigate(Action::Filter, static_cast<uint32_t>(item.filter));
         }
     }
     return y + 42.f;
@@ -576,7 +567,7 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
     const bool simple = config().simpleMode;
 
     if (list.empty()) {
-        const char* message = filter_ == Filter::Favourites
+        const char* message = nav_.filter == Filter::Favourites
                                  ? "Open a module and select the star to add it here."
                                  : "Nothing in this category.";
         gui.text(search_.empty() ? message : "No results.", rect, active.textDim, 13.f,
@@ -586,27 +577,21 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
 
     const Rect view{rect.left + 20.f, rect.top, rect.right - 12.f, rect.bottom - 8.f};
     if (view.height() <= 0.f) return;
-    const float minimum = 260.f * std::max(0.7f, active.fontScale);
-    const int columns = std::clamp(static_cast<int>(view.width() / minimum), 1, simple ? 2 : 3);
-    const float count = static_cast<float>(columns);
-    const float cardWidth = (view.width() - kCardGap * (count - 1.f) - 8.f) / count;
-    const float cardHeight = simple ? 74.f : kCardHeight;
-    const int rows = (static_cast<int>(list.size()) + columns - 1) / columns;
+    interface_core::Grid cells{};
+    const auto count = static_cast<uint32_t>(list.size());
+    interface_core::velyx_menu_grid(view.width(), active.fontScale, simple, count, &cells);
     const UiId grid(simple ? "simple_grid" : "module_grid",
-                    search_.empty() ? static_cast<int>(filter_) : -1);
-    const float offset = gui.beginScroll(grid, view,
-                                         static_cast<float>(rows) * (cardHeight + kCardGap));
+                    search_.empty() ? static_cast<int>(nav_.filter) : -1);
+    const float offset = gui.beginScroll(grid, view, cells.content);
     gui.pushModal(view);
 
-    for (size_t i = 0; i < list.size(); ++i) {
+    interface_core::Range range{};
+    interface_core::velyx_grid_range(&cells, offset, view.height(), count, &range);
+    for (uint32_t i = range.start; i < range.end; ++i) {
         Module* module = list[i];
-        const int column = static_cast<int>(i) % columns;
-        const int row = static_cast<int>(i) / columns;
-
-        const float x = view.left + static_cast<float>(column) * (cardWidth + kCardGap);
-        const float y = view.top + offset + static_cast<float>(row) * (cardHeight + kCardGap);
-
-        const Rect card{x, y, x + cardWidth, y + cardHeight};
+        const float x = view.left + static_cast<float>(i % cells.columns) * cells.pitchX;
+        const float y = view.top + offset + static_cast<float>(i / cells.columns) * cells.pitchY;
+        const Rect card = Rect::fromSize(x, y, cells.width, cells.height);
         if (!card.intersects(view)) continue;
 
         const int index = static_cast<int>(strings::hash32(module->id()));
@@ -650,8 +635,7 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
                         card.center().y + 14.f};
         if (gui.iconButton(UiId("gear", index), gear, "⚙",
                            active.textDim.fade(0.7f + hover * 0.3f)) || pressed) {
-            selected_ = module;
-            showSettings_ = true;
+            openSettings(*module);
         }
 
         bool enabled = module->enabled();
@@ -681,7 +665,7 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
 
     const float height = settingHeight(setting);
     const Rect row{rect.left, rect.top, rect.right, rect.top + height};
-    const UiId id("setting", index * 977 + static_cast<int>(strings::hash32(setting.id)));
+    const UiId id("setting", static_cast<int>(static_cast<uint32_t>(index) * 977u + strings::hash32(setting.id)));
 
     switch (setting.type) {
         case SettingType::Header:
@@ -793,7 +777,7 @@ void ClickGui::drawSettings(const Rect& rect) {
     const auto& active = theme();
 
     if (!selected_) {
-        showSettings_ = false;
+        navigate(Action::Back);
         return;
     }
 
@@ -806,7 +790,7 @@ void ClickGui::drawSettings(const Rect& rect) {
 
     const Rect back{header.left, header.top + 2.f, header.left + 30.f, header.top + 32.f};
     if (gui.iconButton(UiId("settings_back"), back, "‹", active.text)) {
-        showSettings_ = false;
+        navigate(Action::Back);
         return;
     }
 
@@ -886,7 +870,7 @@ void ClickGui::drawSettings(const Rect& rect) {
                        {view.left + 10.f, y + 8.f, view.left + 210.f, y + 40.f},
                        "All settings")) {
             setSimpleMode(false);
-            showAdvanced_ = true;
+            navigate(Action::Advanced, 1);
         }
         gui.popModal();
         gui.endScroll();
@@ -896,7 +880,7 @@ void ClickGui::drawSettings(const Rect& rect) {
     float contentHeight = 8.f;
     for (const Setting& setting : module.settings.list()) {
         if (!setting.visible()) continue;
-        if (setting.advanced && !showAdvanced_) continue;
+        if (setting.advanced && !nav_.advanced) continue;
         contentHeight += settingHeight(setting);
     }
     contentHeight += 46.f;
@@ -913,13 +897,20 @@ void ClickGui::drawSettings(const Rect& rect) {
             ++index;
             continue;
         }
-        if (setting.advanced && !showAdvanced_) {
+        if (setting.advanced && !nav_.advanced) {
             ++index;
             continue;
         }
 
-        const Rect row{view.left, y, view.right - 8.f, view.bottom};
-        y += drawSetting(row, module, setting, index++);
+        const float height = settingHeight(setting);
+        // Keep focused editors and floating controls responsive outside the viewport.
+        if ((y < view.bottom && y + height > view.top) || setting.type == SettingType::Text ||
+            setting.type == SettingType::Keybind || setting.type == SettingType::Color ||
+            setting.type == SettingType::Dropdown) {
+            drawSetting({view.left, y, view.right - 8.f, view.bottom}, module, setting, index);
+        }
+        y += height;
+        ++index;
     }
 
     const Rect actions{view.left + 8.f, y + 8.f, view.right - 16.f, y + 38.f};
@@ -930,9 +921,9 @@ void ClickGui::drawSettings(const Rect& rect) {
     if (hasAdvanced) {
         if (gui.button(UiId("advanced"),
                        Rect{actions.left, actions.top, actions.left + 190.f, actions.bottom},
-                       showAdvanced_ ? "Hide the advanced options"
+                       nav_.advanced ? "Hide the advanced options"
                                      : "Advanced options")) {
-            showAdvanced_ = !showAdvanced_;
+            navigate(Action::Advanced, !nav_.advanced);
         }
     }
 
@@ -1463,12 +1454,10 @@ void ClickGui::drawHistoryPage(const Rect& rect) {
     gui.text("History", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
              active.text, 17.f, FontWeight::Bold);
 
-    const long long live = SessionStats::get().secondsPlayed();
-
     const std::array<std::pair<const char*, long long>, 3> totals{{
-        {"Today", tracker.today() + live},
-        {"Last 7 days", tracker.thisWeek() + live},
-        {"Total", tracker.total() + live},
+        {"Today", tracker.today()},
+        {"Last 7 days", tracker.thisWeek()},
+        {"Total", tracker.total()},
     }};
 
     float cardX = rect.left + 20.f;

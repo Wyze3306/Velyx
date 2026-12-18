@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,6 +12,7 @@
 
 #include "dll/module/HudModule.hpp"
 #include "dll/module/Module.hpp"
+#include "dll/module/SettingsCore.hpp"
 
 namespace velyx {
 
@@ -90,7 +92,7 @@ private:
     ModuleManager() = default;
 
     std::vector<std::unique_ptr<Module>> modules_;
-    bool safeMode_ = false;
+    std::atomic<bool> safeMode_{false};
     bool initialised_ = false;
 
     struct Shortcut {
@@ -100,7 +102,8 @@ private:
     std::vector<Shortcut> shortcuts_;
 
     std::mutex pendingMutex_;
-    std::vector<std::pair<Module*, bool>> pendingToggles_;
+    using Pending = std::pair<Module*, rules::Command>;
+    std::vector<Pending> pendingToggles_;
 
     // A held module's key-up, kept until the frame has checked the key really is up.
     // Under Wine a key held down repeats as a release and a press, and a frame that

@@ -962,7 +962,8 @@
     {"id": "saturation", "label": "Saturation", "max": 2.0, "min": 0.0, "unit": "x", "value": 1.0},
     {"id": "contrast", "label": "Contrast", "max": 1.7999999523162842, "min": 0.5, "unit": "x", "value": 1.0},
     {"id": "colourBlind", "label": "Colour blindness aid", "options": ["None", "Protanopia", "Deuteranopia", "Tritanopia"], "value": "None"},
-    {"id": "skipMenus", "label": "Leave the client's own menus unfiltered", "value": true}
+    {"id": "skipMenus", "label": "Leave the client's own menus unfiltered", "value": true},
+    {"id": "javaShader", "label": "Java shader", "value": ""}
   ]
 },
 {

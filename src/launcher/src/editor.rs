@@ -300,7 +300,12 @@ const QUICK: [(&str, &str, &str); 6] = [
     ),
 ];
 
-fn patch_module(doc: &mut Value, id: &str, enabled: bool, settings: Value) -> Result<()> {
+pub(super) fn patch_module(
+    doc: &mut Value,
+    id: &str,
+    enabled: bool,
+    settings: Value,
+) -> Result<()> {
     let row = &mut doc["modules"][id];
     ensure!(
         row.is_object() || row.is_null(),
@@ -339,6 +344,13 @@ fn java_motion(doc: &mut Value) -> Result<String> {
     )?;
     *doc = next;
     Ok("Viseur et sprint Java prêts. Enregistre le profil pour les appliquer.".into())
+}
+
+pub(super) fn apply_setup(doc: &mut Value, index: usize) -> Result<()> {
+    SETUPS
+        .get(index)
+        .context("Profil de performances inconnu")?
+        .apply(doc)
 }
 
 impl Setup {
@@ -524,6 +536,11 @@ impl Editor {
         self.original
             .as_ref()
             .unwrap_or_else(|| &STARTERS[&self.profile])
+    }
+
+    pub fn shaders(&mut self, ui: &mut Ui) -> Option<Result<String>> {
+        crate::shaders::dropped(ui, &mut self.document)
+            .or_else(|| crate::shaders::menu(ui, &mut self.document))
     }
 
     pub fn dirty(&self) -> bool {
@@ -818,6 +835,10 @@ impl Editor {
                         }
                         ui.separator();
                         for s in &m.settings {
+                            if m.id=="screen_filters" && s.id=="javaShader" {
+                                ui.label(dim(ui,"Utilise Shaders Java en haut de la page pour modifier les couleurs importées.").small());
+                                continue;
+                            }
                             let mut v = row["settings"].get(&s.id).cloned().unwrap_or_else(|| s.value.clone());
                             if s.value.is_object() && !v.is_object() {
                                 v = s.value.clone();

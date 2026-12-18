@@ -4,7 +4,14 @@ Velyx utilise une installation de Minecraft Bedrock pour Windows x64 à laquelle
 
 ## Lancer ta première partie
 
-Ouvre `Velyx.exe` et garde le mode **Simple**. Clique sur **Créer une instance**. Velyx propose un nom et cherche Minecraft. Vérifie la version détectée puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête.
+1. Télécharge [Velyx.exe pour Windows x64](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe). Le client est inclus. Ouvre le lanceur et garde le mode **Simple**.
+2. Choisis **Aventure** pour te repérer dans le monde, **Duel** pour afficher le viseur, les touches et les clics, ou **Minimal** pour garder seulement le compteur de FPS à l’écran.
+3. Choisis **Fluidité** pour jouer sur une fenêtre, **Plusieurs fenêtres** pour limiter les parties en arrière-plan ou **Autonomie** pour économiser la batterie. Les plafonds de FPS sont détaillés [plus bas](#choisir-tes-réglages).
+4. Clique sur **Créer ma première instance**. Vérifie la version détectée puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête. Laisse **Charger Velyx en jeu** activé pour utiliser ton profil.
+
+![Les deux questions du premier lancement](images/welcome.png)
+
+Tu peux choisir **Passer** et créer une instance depuis **Instances**. Pour refaire tes choix, ouvre **Paramètres → Choisir mon profil**. Les prochaines instances en profiteront. Pour une instance existante, ferme la partie, ouvre **Gérer → Utiliser mon profil** puis clique sur **Enregistrer**. Si tu as personnalisé un profil du même nom, Velyx en crée un autre.
 
 Si Velyx ne trouve pas le jeu, colle le chemin du dossier qui contient `Minecraft.Windows.exe` puis clique sur **Utiliser ce dossier**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
 
@@ -63,6 +70,18 @@ Dans **Modules → Animations Java**, clique sur **Importer le pack**, ou ouvre 
 
 **Activer le viseur et le sprint** puis **Enregistrer** applique deux réglages du client. Le viseur donne un repère visuel après le clic gauche. Sa durée est réglable et indépendante du délai d’attaque réel. L’élargissement du champ de vision au sprint dépend de la compatibilité du jeu. En mode Avancé, ces raccourcis se trouvent dans **Modules → Profil**. Pour annuler les effets, décoche l’indicateur dans le viseur et désactive **FOV dynamique (Java)**.
 
+## Shaders Java
+
+1. Ferme la partie et sélectionne ton instance dans **Modules**. Clique sur **Shaders Java → Essayer Soleil** pour essayer le filtre chaud inclus.
+2. Ajuste **Intensité** en t’aidant de la palette. Clique en dehors du menu, puis sur **Enregistrer**. Relance le jeu avec le client Velyx activé.
+3. Pour revenir aux couleurs précédentes, choisis **Shaders Java → Retirer**, puis **Enregistrer**.
+
+![Réglage de l’intensité du filtre Soleil](images/shaders.png)
+
+Pour ton propre shader, utilise **Importer…** ou dépose un fichier sur la page **Modules**. Velyx accepte un fragment UTF-8 `.fsh` ou `.glsl` de 64 Kio maximum, ou un ZIP de 8 Mio maximum avec une seule passe `shaders/final.fsh`. [Le code de Soleil](../packs/soleil/shaders/final.fsh) montre un exemple compatible.
+
+Velyx traduit les transformations simples de couleur comme la teinte, le contraste et la saturation. Le profil conserve les coefficients et l’intensité. Le code importé n’est jamais exécuté. Les packs Iris ou OptiFine complets, les ombres, les reflets, l’éclairage dynamique et les effets qui lisent la profondeur ne sont pas pris en charge.
+
 ## Vérifier les modules dans le jeu
 
 Avec le client chargé, ouvre **Inser → Diagnostics → Tester les modules** dans un monde privé. Chaque module a une consigne. Sélectionne **Validé** ou **Échec** après avoir fait le test. **À tester** efface ton choix. Un module bloqué affiche sa raison. Clique sur **Exporter JSON** pour garder les résultats et les versions dans le dossier `logs` du client, sous le nom `modules-<jeu>-<client>-<session>.json`. Aucune observation n’est envoyée en ligne.
@@ -77,7 +96,7 @@ Le bouton **Profil** permet de dupliquer le profil affiché et de choisir les se
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
-Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans la compilation de test couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
+Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.3.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
 
 ## Si tu utilises Patcher
 

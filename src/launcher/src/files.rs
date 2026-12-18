@@ -323,6 +323,9 @@ pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> 
     }
     config["formatVersion"] = json!(1);
     config["simpleMode"] = json!(simple);
+    if i.guided && config["onboardingCompleted"].is_null() {
+        config["onboardingCompleted"] = json!(true);
+    }
     if !i.profile.is_empty() {
         config["activeProfile"] = json!(i.profile);
     }

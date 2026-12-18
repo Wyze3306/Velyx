@@ -7,6 +7,7 @@ use crate::{
     patcher::Patcher,
     platform,
     style::*,
+    welcome::{self, Preferences},
 };
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
@@ -66,6 +67,7 @@ pub struct Launcher {
     power: bool,
     archive: bool,
     confirm: Option<String>,
+    welcome: Option<Preferences>,
 }
 
 impl Launcher {
@@ -80,6 +82,11 @@ impl Launcher {
             tuning_cache: BTreeMap::new(),
             session_users: library.session_users.clone(),
             session_instance: library.session_instance.clone(),
+            welcome: if library.instances.is_empty() && !library.welcome_done {
+                Some(Preferences::suggest(&library))
+            } else {
+                None
+            },
             library,
             page: Page::Home,
             mark: texture(ctx),
@@ -91,7 +98,6 @@ impl Launcher {
             manual: String::new(),
             name: String::new(),
             account: String::new(),
-
             alias: String::new(),
             selected: BTreeSet::new(),
             current: String::new(),
@@ -311,6 +317,46 @@ impl Launcher {
         match Editor::open(&self.root, i, name) {
             Ok(e) => self.editor = Some(e),
             Err(e) => self.set_status(Err(e)),
+        }
+    }
+
+    fn setup(&mut self, ctx: &Context, mut choices: Preferences) {
+        let first = self.library.instances.is_empty() && !self.library.welcome_done;
+        let action = CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(palette(self.library.dark).bg)
+                    .inner_margin(28),
+            )
+            .show(ctx, |ui| {
+                if self.error {
+                    ui.colored_label(colors(ui).warn, &self.status);
+                }
+                welcome::show(ui, &self.scene, &mut choices, first)
+            })
+            .inner;
+        self.welcome = Some(choices);
+        let Some(action) = action else {
+            return;
+        };
+        let accepted = matches!(action, welcome::Action::Save);
+        if (accepted || first)
+            && !self.commit(
+                |lib| {
+                    lib.welcome_done = true;
+                    if accepted {
+                        lib.preferences = Some(choices);
+                    }
+                    Ok(())
+                },
+                "",
+            )
+        {
+            return;
+        }
+        self.welcome = None;
+        if first && accepted {
+            self.navigate(Page::Create);
         }
     }
 
@@ -814,6 +860,9 @@ impl Launcher {
                 ui.separator();
                 self.choose_source(ui);
                 ui.separator();
+                if let Some(p) = self.library.preferences {
+                    ui.label(dim(ui, format!("Profil de démarrage   ·   {}", p.label())));
+                }
                 let can = !self.name.trim().is_empty() && self.source < self.sources.len();
                 ui.add_enabled_ui(can, |ui| {
                     if primary(ui, "Créer l’instance").clicked() {
@@ -863,11 +912,23 @@ impl Launcher {
                     });
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut item.inject_velyx, "Charger Velyx en jeu");
-                        if self.library.advanced {
+                    });
+                    if item.inject_velyx {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("Profil au lancement");
                             profile_combo(ui, &mut item.profile, &self.profiles);
-                        }
-                    });
+                            if let Some(p)=self.library.preferences
+                                && ui.button("Utiliser mon profil").on_hover_text(p.label()).clicked(){
+                                let result=(||{
+                                    ensure!(platform::pid(&self.root, &item, &platform::processes()?).is_none(),"Ferme cette instance avant de changer le profil.");
+                                    item.profile=p.install(&self.root,&item)?;
+                                    item.guided=true;
+                                    self.profiles=editor::profiles(&self.root,&item);
+                                    Ok("Profil prêt. Enregistre pour l’utiliser au prochain lancement.".into())
+                                })(); self.set_status(result);
+                            }
+                        });
+                    }
                     if item.kind == Kind::Gdk {
                         ui.label(dim(ui, "Les données Xbox et Bedrock peuvent être communes aux instances GDK. Utilise Comptes pour ouvrir une session Windows distincte."));
                     }
@@ -883,6 +944,7 @@ impl Launcher {
                                     ensure!(!lib.instances.iter().any(|i| i.id != item.id && i.name.to_lowercase() == item.name.to_lowercase()), "Nom déjà utilisé");
                                     let target = find_mut(lib, &item.id)?;
                                     target.profile.clone_from(&item.profile);
+                                    target.guided=item.guided;
                                     target.name.clone_from(&item.name);
                                     target.inject_velyx = item.inject_velyx;
                                     lib.bind(&item.id, &account)
@@ -1179,6 +1241,12 @@ impl Launcher {
             if self.library.advanced {
                 profile_combo(ui, &mut profile, &self.profiles);
             }
+            if !self.active.contains_key(&i.id)
+                && let Some(editor) = self.editor.as_mut()
+                && let Some(result) = editor.shaders(ui)
+            {
+                self.set_status(result);
+            }
             if let Some(editor) = self.editor.as_mut().filter(|e| e.dirty()) {
                 if ui.button("Annuler les changements").clicked() {
                     editor.discard();
@@ -1278,6 +1346,21 @@ impl Launcher {
     fn settings(&mut self, ui: &mut Ui) {
         ui.heading("Paramètres");
         ScrollArea::vertical().id_salt("settings-main").show(ui, |ui| {
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading("Profil des nouvelles instances");
+                ui.horizontal_wrapped(|ui|{
+                    ui.strong(self.library.preferences.map(Preferences::label).unwrap_or_else(||"Global".to_owned()));
+                    if ui.button("Choisir mon profil").clicked(){
+                        self.error=false;
+                        self.welcome=Some(Preferences::suggest(&self.library));
+                    }
+                    if self.library.preferences.is_some() && ui.button("Revenir à Global").clicked(){
+                        self.commit(|lib|{lib.preferences=None;Ok(())},"Profil Global sélectionné pour les prochaines instances.");
+                    }
+                });
+                ui.label(dim(ui,"Pour une instance existante, choisis Gérer puis Utiliser mon profil."));
+            });
             if self.library.advanced {
                 card(ui).show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -1366,6 +1449,10 @@ impl eframe::App for Launcher {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
         }
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { interval }));
+        if let Some(choices) = self.welcome {
+            self.setup(ctx, choices);
+            return;
+        }
         SidePanel::left("sidebar")
             .exact_width(197.)
             .resizable(false)

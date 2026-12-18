@@ -18,7 +18,7 @@ pub extern "C" fn velyx_ui_step(current: f32, target: f32, dt: f32, rate: f32, s
 }
 
 // Same order as the native Easing enum. Preserve custom themes in classic mode.
-fn ease(curve: u32, t: f32) -> f32 {
+pub(crate) fn ease(curve: u32, t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     let r = 1. - t;
     match curve {

@@ -6,13 +6,14 @@
 
 #include <filesystem>
 #include <string>
-#include <unordered_map>
+#include <array>
 #include <vector>
 
 #include "core/Color.hpp"
 #include "core/Math.hpp"
 #include "dll/render/ComPtr.hpp"
 #include "dll/render/Font.hpp"
+#include "GraphicsCore.hpp"
 
 namespace velyx {
 
@@ -111,23 +112,33 @@ private:
     ID2D1LinearGradientBrush* gradient(const Color& from, const Color& to);
     [[nodiscard]] Color applyOpacity(const Color& color) const;
     void ensureWic();
+    ID2D1StrokeStyle* roundStyle(ID2D1Factory* factory);
+    void drawLayout(IDWriteTextLayout* layout, Vec2 origin, const Color& color);
 
     ID2D1DeviceContext* context_ = nullptr;
     Vec2 screenSize_;
     float delta_ = 0.f;
 
+    ComPtr<ID2D1StrokeStyle> roundStyle_;
     ComPtr<ID2D1SolidColorBrush> solidBrush_;
+    Color solidColor_;
     ComPtr<ID2D1LinearGradientBrush> gradientBrush_;
     Color gradientFrom_;
     Color gradientTo_;
 
     ComPtr<IWICImagingFactory> wic_;
-    std::unordered_map<std::string, ComPtr<ID2D1Bitmap1>> images_;
+    static constexpr size_t kMaxPreviews = 48;
+    gfx::Cache previewKeys_{gfx::velyx_render_cache_new(kMaxPreviews), gfx::velyx_render_cache_drop};
+    std::array<ComPtr<ID2D1Bitmap1>, kMaxPreviews> images_;
 
     ComPtr<ID2D1Effect> blurEffect_;
+    ComPtr<ID2D1Effect> cropEffect_;
     ComPtr<ID2D1Effect> matrixEffect_;
     ComPtr<ID2D1Bitmap1> blurSnapshot_;
-    Vec2 blurSnapshotSize_;
+    D2D1_SIZE_U blurSnapshotSize_{};
+    D2D1_PIXEL_FORMAT snapshotFormat_{};
+    D2D1_POINT_2F effectOrigin_{};
+    D2D1_RECT_F effectSource_{};
 
     bool snapshot(const Rect& rect);
 

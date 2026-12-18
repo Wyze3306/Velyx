@@ -43,22 +43,21 @@ public:
         settings.slider("fade", "Ease in over", 0.35f, 0.f, 2.f, "", " s");
 
         // Ahead of every HUD element: this brightens the game, not the client.
-        on(&Fullbright::onRender, EventPriority::First);
+        on(&Fullbright::onRender, EventPriority::High);
         addKeywords({"fullbright", "brightness", "gamma", "night", "cave", "light"});
     }
 
     void onDisable() override { strength_ = 0.f; }
 
 private:
-    void onRender(RenderEvent& event) {
+    void onRender(ColourPassEvent& event) {
         const auto grade = utility::velyx_brightness(
             strength_, event.deltaSeconds, settings.value<float>("fade", 0.35f),
             settings.value<float>("lift", 0.35f), settings.value<float>("gain", 1.05f),
             settings.value<float>("saturation", 1.12f));
         strength_ = grade.strength;
         if (!grade.active || (event.guiOpen && settings.value<bool>("skipMenus", true))) return;
-        event.renderer->colorMatrix(
-            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), grade.matrix);
+        event.append(grade.matrix);
     }
 
     float strength_ = 0.f;

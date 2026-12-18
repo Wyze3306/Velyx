@@ -1,10 +1,8 @@
 #include "Clips.hpp"
+#include "FeatureCore.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <fstream>
-
-#include <json/json.hpp>
+#include <mutex>
 
 #include "core/Log.hpp"
 #include "core/Paths.hpp"
@@ -13,99 +11,62 @@
 
 namespace velyx {
 namespace {
-
-constexpr const char* kLog = "Clips";
-constexpr size_t kMaxMarkers = 500;
-
 std::filesystem::path clipsFile() { return Paths::stats() / "clips.json"; }
-
-long long wallClockMs() {
-    using namespace std::chrono;
-    return duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
 }
-
-} // namespace
 
 Clips& Clips::get() {
     static Clips instance;
     return instance;
 }
 
+Clips::Clips() { load(); }
+
 void Clips::load() {
-    if (loaded_) return;
-    loaded_ = true;
-
-    std::ifstream stream(clipsFile());
-    if (!stream) return;
-
-    nlohmann::json document;
-    try {
-        stream >> document;
-    } catch (const std::exception& e) {
-        Log::warn(kLog, "clips.json unreadable: {}", e.what());
+    const std::lock_guard lock(mutex_);
+    const auto journal = feature::journal(clipsFile(), true);
+    if (!journal) {
+        Log::warn("Clips", "Cannot read clips.json");
         return;
     }
-    if (!document.is_array()) return;
-
-    for (const auto& entry : document) {
-        ClipMarker marker;
-        marker.atMs = entry.value("at", 0LL);
-        marker.sessionSeconds = entry.value("session", 0LL);
-        marker.server = entry.value("server", std::string{});
-        marker.note = entry.value("note", std::string{});
-        markers_.push_back(std::move(marker));
+    markers_.clear();
+    feature::Entry row{};
+    while (feature::velyx_journal_entry(journal.get(), markers_.size(), &row)) {
+        markers_.push_back({row.timestamp, row.seconds, row.server, row.note});
     }
-}
-
-void Clips::save() const {
-    nlohmann::json document = nlohmann::json::array();
-
-    for (const ClipMarker& marker : markers_) {
-        nlohmann::json entry;
-        entry["at"] = marker.atMs;
-        entry["session"] = marker.sessionSeconds;
-        entry["server"] = marker.server;
-        entry["note"] = marker.note;
-        document.push_back(entry);
-    }
-
-    std::error_code ec;
-    std::filesystem::create_directories(Paths::stats(), ec);
-
-    std::ofstream stream(clipsFile());
-    if (stream) stream << document.dump(1, '\t');
 }
 
 ClipMarker Clips::mark(std::string note) {
-    load();
-
     const auto& world = sdk::game().world();
-
-    ClipMarker marker;
-    marker.atMs = wallClockMs();
-    marker.sessionSeconds = SessionStats::get().secondsPlayed();
-    marker.server = world.serverAddress.empty() ? world.worldName : world.serverAddress;
-    marker.note = std::move(note);
-
+    const auto server = Privacy::get().maskAddress(
+        world.serverAddress.empty() ? world.worldName : world.serverAddress);
+    feature::Entry row{0, SessionStats::get().secondsPlayed(), server.c_str(), note.c_str()};
+    const std::lock_guard lock(mutex_);
+    const bool saved = feature::velyx_journal_append(
+        strings::toUtf8(clipsFile().native()).c_str(), true, &row);
+    ClipMarker marker{row.timestamp, row.seconds, server, std::move(note)};
+    if (!saved) Log::warn("Clips", "Cannot update clips.json. Marker kept for this session.");
+    if (markers_.size() == 500) markers_.erase(markers_.begin());
     markers_.push_back(marker);
-    while (markers_.size() > kMaxMarkers) markers_.erase(markers_.begin());
-
-    save();
-    Log::info(kLog, "clip marker at {}s on {}", marker.sessionSeconds,
-              marker.server.empty() ? "solo" : marker.server);
-
     return marker;
 }
 
+std::vector<ClipMarker> Clips::all() const {
+    const std::lock_guard lock(mutex_);
+    return markers_;
+}
+
 std::vector<ClipMarker> Clips::recent(size_t limit) const {
-    std::vector<ClipMarker> result(markers_.rbegin(), markers_.rend());
-    if (result.size() > limit) result.resize(limit);
-    return result;
+    const std::lock_guard lock(mutex_);
+    const auto count = static_cast<ptrdiff_t>(std::min(limit, markers_.size()));
+    return {markers_.rbegin(), markers_.rbegin() + count};
 }
 
 void Clips::clear() {
-    markers_.clear();
-    save();
+    const std::lock_guard lock(mutex_);
+    if (feature::velyx_clips_clear(strings::toUtf8(clipsFile().native()).c_str())) {
+        markers_.clear();
+    } else {
+        Log::warn("Clips", "Cannot clear clips.json");
+    }
 }
-
 } // namespace velyx

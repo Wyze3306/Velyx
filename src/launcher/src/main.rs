@@ -3,6 +3,7 @@ mod app;
 mod editor;
 mod engine;
 mod files;
+mod glsl;
 #[cfg(windows)]
 mod identity;
 mod java;
@@ -11,8 +12,10 @@ mod options;
 mod patcher;
 mod platform;
 mod sessions;
+mod shaders;
 mod style;
 mod tuning;
+mod welcome;
 
 #[cfg(not(windows))]
 use anyhow::Context;

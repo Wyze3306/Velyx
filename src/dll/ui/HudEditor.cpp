@@ -13,16 +13,12 @@
 #include "dll/hook/hooks/WindowHook.hpp"
 #include "dll/module/ModuleManager.hpp"
 #include "dll/ui/AnimationCore.hpp"
+#include "dll/ui/InterfaceCore.hpp"
+#include "dll/ui/ClickGui.hpp"
 #include "dll/ui/Theme.hpp"
 #include "dll/ui/Ui.hpp"
 
 namespace velyx {
-namespace {
-
-constexpr float kSnapDistance = 8.f;
-constexpr float kToolbarHeight = 52.f;
-
-}
 
 HudEditor::HudEditor()
     : Module("hud_editor", "HUD editor", ModuleCategory::Client,
@@ -56,108 +52,118 @@ void HudEditor::onEnable() {
 
 void HudEditor::onDisable() {
     if (!modules().anyInterfaceOpen()) WindowHook::setCaptureInput(false);
-    dragged_ = nullptr;
-
+    release(Velyx::get().screenSize());
+    {
+        const std::lock_guard<std::mutex> guard(inputMutex_);
+        queued_.clear();
+    }
     profiles().saveCurrent();
     ProfileManager::saveInterfaceState();
 }
 
-std::vector<HudModule*> HudEditor::movingGroup() const {
-    std::vector<HudModule*> result;
-    if (!dragged_) return result;
-
-    result.push_back(dragged_);
-
-    const std::string group = dragged_->group();
-    if (group.empty()) return result;
-
-    for (HudModule* element : modules().huds()) {
-        if (element == dragged_ || !element->enabled()) continue;
-        if (element->group() == group) result.push_back(element);
-    }
-
-    return result;
-}
-
 void HudEditor::onMouse(MouseEvent& event) {
     ui().feedMouse(event);
-
-    if (event.action == MouseAction::Press || event.action == MouseAction::Release) {
+    if (event.button == MouseButton::Left &&
+        (event.action == MouseAction::Press || event.action == MouseAction::Release)) {
         const std::lock_guard<std::mutex> guard(inputMutex_);
-        if (queuedMouse_.size() < kMaxQueuedInput) queuedMouse_.push_back(event);
-    }
-
-    event.cancel();
-}
-
-void HudEditor::processInput() {
-    std::vector<MouseEvent> mouse;
-    {
-        const std::lock_guard<std::mutex> guard(inputMutex_);
-        if (queuedMouse_.empty()) return;
-        mouse.swap(queuedMouse_);
-    }
-
-    for (const MouseEvent& event : mouse) {
-        if (event.button != MouseButton::Left) continue;
-
-        if (event.action == MouseAction::Press) {
-            auto huds = modules().huds();
-            for (auto it = huds.rbegin(); it != huds.rend(); ++it) {
-                HudModule* element = *it;
-                if (!element->enabled()) continue;
-                if (!element->bounds().contains(event.position)) continue;
-
-                selected_ = element;
-                dragged_ = element;
-                dragOffset_ = event.position - element->bounds().topLeft();
-                break;
-            }
-        } else if (event.action == MouseAction::Release && dragged_) {
-            for (HudModule* element : movingGroup()) {
-                element->reanchorToNearestEdge(Velyx::get().screenSize());
-            }
-            dragged_ = nullptr;
-            guides_.clear();
+        if (queued_.size() < kMaxQueuedInput) {
+            queued_.push_back({event.action == MouseAction::Press ? Input::Action::Press
+                                                                 : Input::Action::Release,
+                               event.position});
+        } else if (event.action == MouseAction::Release) {
+            queued_.back() = {Input::Action::Release, event.position};
         }
     }
+    event.cancel();
 }
 
 void HudEditor::onKey(KeyEvent& event) {
     if (event.key == keybind().key) return;
-
     if (event.down && event.key == VK_ESCAPE) {
         modules().requestEnabled(this, false);
-        event.cancel();
-        return;
-    }
-
-    HudModule* target = dragged_ ? dragged_ : (hovered_ ? hovered_ : selected_);
-    if (event.down && target) {
-        const float step = event.shift
-                               ? static_cast<float>(settings.value<int>("gridSize", 8))
-                               : 1.f;
-
-        Vec2 delta;
-        switch (event.key) {
-            case VK_LEFT:  delta.x = -step; break;
-            case VK_RIGHT: delta.x = step;  break;
-            case VK_UP:    delta.y = -step; break;
-            case VK_DOWN:  delta.y = step;  break;
-            default: break;
+    } else if (event.down && event.key >= VK_LEFT && event.key <= VK_DOWN) {
+        const Vec2 axis{event.key == VK_LEFT ? -1.f : (event.key == VK_RIGHT ? 1.f : 0.f),
+                        event.key == VK_UP ? -1.f : (event.key == VK_DOWN ? 1.f : 0.f)};
+        const std::lock_guard<std::mutex> guard(inputMutex_);
+        if (queued_.size() < kMaxQueuedInput) {
+            queued_.push_back({Input::Action::Nudge, axis, event.shift});
         }
-
-        if (delta.x != 0.f || delta.y != 0.f) {
-            const Vec2 screen = Velyx::get().screenSize();
-            target->moveTo(target->bounds().topLeft() + delta + Vec2{0.f, 0.f}, screen);
-            target->reanchorToNearestEdge(screen);
-            event.cancel();
-            return;
-        }
+    } else {
+        ui().feedKey(event);
     }
-
-    ui().feedKey(event);
     event.cancel();
+}
+
+void HudEditor::processInput(Vec2 screen) {
+    pending_.clear();
+    {
+        const std::lock_guard<std::mutex> guard(inputMutex_);
+        pending_.swap(queued_);
+    }
+    for (const Input& input : pending_) {
+        if (input.action == Input::Action::Press) {
+            for (auto it = huds_.rbegin(); it != huds_.rend(); ++it) {
+                HudModule* element = *it;
+                if (!element->enabled() || !element->bounds().contains(input.point)) continue;
+                selected_ = element;
+                if (!locked_.contains(element->id())) {
+                    dragged_ = element;
+                    dragOffset_ = input.point - element->bounds().topLeft();
+                }
+                break;
+            }
+        } else if (input.action == Input::Action::Release && dragged_) {
+            move(*dragged_, input.point - dragOffset_, screen, false);
+            release(screen);
+        } else if (input.action == Input::Action::Nudge) {
+            HudModule* target = dragged_ ? dragged_ : (hovered_ ? hovered_ : selected_);
+            if (!target || !target->enabled() || locked_.contains(target->id())) continue;
+            const float step = input.shift ? static_cast<float>(settings.value<int>("gridSize", 8))
+                                           : 1.f;
+            const Vec2 delta = input.point * step;
+            move(*target, target->bounds().topLeft() + delta, screen, true);
+            for (auto* member : group_) member->reanchorToNearestEdge(screen);
+        }
+    }
+}
+
+void HudEditor::release(Vec2 screen) {
+    if (!dragged_) return;
+    for (auto* member : group_) member->reanchorToNearestEdge(screen);
+    dragged_ = nullptr;
+    group_.clear();
+}
+
+void HudEditor::move(HudModule& target, Vec2 desired, Vec2 screen, bool nudge) {
+    group_.clear();
+    others_.clear();
+    const Rect bounds = target.bounds();
+    if (!target.enabled() || bounds.width() <= 0.f || locked_.contains(target.id())) return;
+    const bool edges = !nudge && settings.value<bool>("snapToEdges", true);
+    const float grid = !nudge && settings.value<bool>("snapToGrid", true)
+                           ? static_cast<float>(settings.value<int>("gridSize", 8)) : 0.f;
+    const std::string group = target.group();
+    Rect area = bounds;
+    for (auto* item : huds_) {
+        if (!item->enabled()) continue;
+        const Rect rect = item->bounds();
+        if (item == &target || (!group.empty() && item->group() == group &&
+                                !locked_.contains(item->id()))) {
+            group_.push_back(item);
+            area.left = std::min(area.left, rect.left);
+            area.top = std::min(area.top, rect.top);
+            area.right = std::max(area.right, rect.right);
+            area.bottom = std::max(area.bottom, rect.bottom);
+        } else if (edges && rect.width() > 0.f && rect.height() > 0.f) {
+            others_.push_back(rect);
+        }
+    }
+    if (desired == bounds.topLeft()) return;
+    Vec2 delta;
+    const interface_core::Movement movement{bounds, area, desired, screen, grid, edges ? 1u : 0u};
+    interface_core::velyx_hud_move(&movement, others_.data(), others_.size(), &delta);
+    if (delta == Vec2{}) return;
+    for (auto* item : group_) item->moveTo(item->bounds().topLeft() + delta, screen);
 }
 
 void HudEditor::drawGrid(Renderer& renderer, Vec2 screenSize) {
@@ -186,80 +192,13 @@ void HudEditor::drawGrid(Renderer& renderer, Vec2 screenSize) {
                   active.liveAccent().fade(0.25f), 1.f);
 }
 
-Vec2 HudEditor::snap(Vec2 position, const Rect& bounds, const std::vector<Rect>& others,
-                     Vec2 screenSize) const {
-    Vec2 result = position;
-
-    if (settings.value<bool>("snapToGrid", true)) {
-        const float step = static_cast<float>(settings.value<int>("gridSize", 8));
-        if (step >= 2.f) {
-            result.x = std::round(result.x / step) * step;
-            result.y = std::round(result.y / step) * step;
-        }
-    }
-
-    if (!settings.value<bool>("snapToEdges", true)) return result;
-
-    const float width = bounds.width();
-    const float height = bounds.height();
-
-    std::vector<float> verticals{0.f, screenSize.x * 0.5f - width * 0.5f, screenSize.x - width};
-    std::vector<float> horizontals{0.f, screenSize.y * 0.5f - height * 0.5f, screenSize.y - height};
-
-    for (const Rect& other : others) {
-        verticals.push_back(other.left);
-        verticals.push_back(other.right);
-        verticals.push_back(other.right - width);
-        verticals.push_back(other.left - width);
-        verticals.push_back(other.center().x - width * 0.5f);
-
-        horizontals.push_back(other.top);
-        horizontals.push_back(other.bottom);
-        horizontals.push_back(other.bottom - height);
-        horizontals.push_back(other.top - height);
-        horizontals.push_back(other.center().y - height * 0.5f);
-    }
-
-    for (const float candidate : verticals) {
-        if (std::abs(result.x - candidate) <= kSnapDistance) {
-            result.x = candidate;
-            break;
-        }
-    }
-    for (const float candidate : horizontals) {
-        if (std::abs(result.y - candidate) <= kSnapDistance) {
-            result.y = candidate;
-            break;
-        }
-    }
-
-    return result;
-}
-
-// Guides are drawn only for edges that actually line up.
 void HudEditor::drawGuides(Renderer& renderer, const Rect& moving, const std::vector<Rect>& others) {
-    const auto& active = theme();
-    const Color guide = active.liveAccent().fade(0.7f);
-
+    const Color guide = theme().liveAccent().fade(0.7f);
+    Rect lines[2];
     for (const Rect& other : others) {
-        const auto nearly = [](float a, float b) { return std::abs(a - b) < 0.75f; };
-
-        if (nearly(moving.left, other.left) || nearly(moving.right, other.right) ||
-            nearly(moving.center().x, other.center().x)) {
-            const float x = nearly(moving.left, other.left)     ? moving.left
-                            : nearly(moving.right, other.right) ? moving.right
-                                                                : moving.center().x;
-            renderer.line({x, std::min(moving.top, other.top) - 20.f},
-                          {x, std::max(moving.bottom, other.bottom) + 20.f}, guide, 1.f);
-        }
-
-        if (nearly(moving.top, other.top) || nearly(moving.bottom, other.bottom) ||
-            nearly(moving.center().y, other.center().y)) {
-            const float y = nearly(moving.top, other.top)         ? moving.top
-                            : nearly(moving.bottom, other.bottom) ? moving.bottom
-                                                                  : moving.center().y;
-            renderer.line({std::min(moving.left, other.left) - 20.f, y},
-                          {std::max(moving.right, other.right) + 20.f, y}, guide, 1.f);
+        const auto count = interface_core::velyx_hud_guides(&moving, &other, lines);
+        for (uint32_t i = 0; i < count; ++i) {
+            renderer.line(lines[i].topLeft(), {lines[i].right, lines[i].bottom}, guide, 1.f);
         }
     }
 }
@@ -287,15 +226,16 @@ void HudEditor::drawSelection(Renderer& renderer, HudModule& element) {
     label.weight = FontWeight::Medium;
     label.valign = TextVAlign::Middle;
 
-    const std::string name = element.group().empty()
-                                 ? element.name()
-                                 : element.name() + "  ·  " + element.group();
-    const float nameWidth = renderer.measure(name, label).x;
-    const float barWidth = 30.f + nameWidth + 12.f + 3 * 28.f + 10.f;
-
-    Rect bar{ring.left, ring.top - 44.f, ring.left + barWidth, ring.top - 8.f};
-    if (bar.top < 6.f) bar = Rect{ring.left, ring.bottom + 8.f, ring.left + barWidth,
-                                  ring.bottom + 44.f};
+    std::string name;
+    if (settings.value<bool>("showNames", true)) {
+        name = tr(element.name());
+        if (const auto group = element.group(); !group.empty()) name += "  ·  " + group;
+    }
+    const auto screen = Velyx::get().screenSize();
+    const float maxText = std::max(0.f, screen.x - 148.f);
+    const float nameWidth = name.empty() ? 0.f : std::min(renderer.measure(name, label).x, maxText);
+    Rect bar;
+    interface_core::velyx_hud_toolbar(&ring, &screen, 136.f + nameWidth, &bar);
 
     renderer.dropShadow(bar, active.shadowColor, active.radius + 2.f, 10.f, {0.f, 4.f});
     renderer.fillRounded(bar, active.background.withAlpha(0.97f), active.radius + 2.f);
@@ -309,9 +249,10 @@ void HudEditor::drawSelection(Renderer& renderer, HudModule& element) {
         }
     }
 
-    renderer.text(tr(name), Rect{bar.left + 30.f, bar.top, bar.left + 30.f + nameWidth + 4.f,
-                             bar.bottom},
-                  active.text, label);
+    if (!name.empty()) {
+        renderer.text(name, Rect{bar.left + 30.f, bar.top, bar.left + 34.f + nameWidth, bar.bottom},
+                      active.text, label);
+    }
 
     float x = bar.left + 30.f + nameWidth + 8.f;
     renderer.line({x, bar.top + 9.f}, {x, bar.bottom - 9.f}, active.border, 1.f);
@@ -321,7 +262,10 @@ void HudEditor::drawSelection(Renderer& renderer, HudModule& element) {
 
     if (gui.iconButton(UiId("hud_gear"), Rect{x, bar.top + 4.f, x + 28.f, bar.bottom - 4.f}, "⚙",
                        active.textMuted)) {
-        if (Module* menu = modules().find("clickgui")) menu->setEnabled(true);
+        if (auto* menu = dynamic_cast<ClickGui*>(modules().find("clickgui"))) {
+            menu->openSettings(element);
+            menu->setEnabled(true);
+        }
         setEnabled(false);
         return;
     }
@@ -415,7 +359,13 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
 
 void HudEditor::onRender(RenderTopEvent& event) {
     if (Velyx::get().hideClientUi()) return;
-    processInput();
+    if (registrySize_ != modules().all().size()) {
+        registrySize_ = modules().all().size();
+        huds_ = modules().huds();
+        group_.reserve(huds_.size());
+        others_.reserve(huds_.size());
+    }
+    processInput(event.screenSize);
 
     Renderer& renderer = *event.renderer;
     const auto& active = theme();
@@ -434,49 +384,20 @@ void HudEditor::onRender(RenderTopEvent& event) {
 
     drawGrid(renderer, event.screenSize);
 
-    const auto huds = modules().huds();
-    const auto group = movingGroup();
-
-    if (!selected_) {
-        for (HudModule* element : huds) {
-            if (element->enabled()) {
-                selected_ = element;
-                break;
-            }
-        }
-    }
-
-    std::vector<Rect> others;
-    for (HudModule* element : huds) {
-        if (!element->enabled()) continue;
-        if (std::ranges::find(group, element) != group.end()) continue;
-        others.push_back(element->bounds());
-    }
-
+    if (selected_ && !selected_->enabled()) selected_ = nullptr;
     hovered_ = nullptr;
-    for (HudModule* element : huds) {
-        if (element->enabled() && element->bounds().contains(gui.mouse())) hovered_ = element;
+    for (auto* element : huds_) {
+        if (!element->enabled()) continue;
+        if (!selected_) selected_ = element;
+        if (element->bounds().contains(gui.mouse())) hovered_ = element;
     }
-
-    if (dragged_ && gui.mouseDown() && locked_.count(dragged_->id()) == 0) {
-        const Rect bounds = dragged_->bounds();
-        const Vec2 wanted = gui.mouse() - dragOffset_;
-        const Vec2 snapped = snap(wanted, bounds, others, event.screenSize);
-        const Vec2 delta = snapped - bounds.topLeft();
-
-        for (HudModule* element : group) {
-            element->moveTo(element->bounds().topLeft() + delta, event.screenSize);
-        }
-
-        if (settings.value<bool>("snapToEdges", true)) {
-            drawGuides(renderer,
-                       Rect::fromSize(snapped.x, snapped.y, bounds.width(), bounds.height()),
-                       others);
-        }
+    if (dragged_ && gui.mouseDown()) {
+        move(*dragged_, gui.mouse() - dragOffset_, event.screenSize, false);
+        if (!others_.empty()) drawGuides(renderer, dragged_->bounds(), others_);
     }
 
     if (settings.value<bool>("showBounds", true)) {
-        for (HudModule* element : huds) {
+        for (HudModule* element : huds_) {
             if (!element->enabled() || element == selected_) continue;
 
             const Rect bounds = element->bounds();

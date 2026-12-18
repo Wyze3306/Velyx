@@ -1,0 +1,813 @@
+//! Translate a single Java fragment colour pass to Direct2D. No shader code,
+//! macros or includes are run. Each expression is evaluated symbolically as
+//! coefficients of (r, g, b, a, 1), so non-affine operations fail at import.
+use anyhow::{Context, Result, bail, ensure};
+use std::collections::HashMap;
+
+type Channel = [f32; 5];
+type Value = Vec<Channel>; // 1–4 components, or 9 for a column-major mat3
+const ZERO: Channel = [0.; 5];
+const ONE: Channel = [0., 0., 0., 0., 1.];
+const PIXEL: [Channel; 4] = [
+    [1., 0., 0., 0., 0.],
+    [0., 1., 0., 0., 0.],
+    [0., 0., 1., 0., 0.],
+    [0., 0., 0., 1., 0.],
+];
+
+pub fn translate(source: &str) -> Result<[f32; 20]> {
+    ensure!(source.len() <= 65536, "Le fragment dépasse 64 Kio.");
+    let words = tokenize(source.trim_start_matches('\u{feff}'))?;
+    let mut parser = Parser {
+        words: &words,
+        ..Default::default()
+    };
+    let pixel = parser.fragment()?;
+    ensure!(
+        pixel[3] == PIXEL[3] || pixel[3] == ONE,
+        "La modification de la transparence est incompatible."
+    );
+    // The effect runs on the game surface. Preserve its opacity even when the
+    // Java fragment explicitly writes an opaque alpha.
+    let mut matrix = [0.; 20];
+    matrix[15] = 1.;
+    for (col, value) in pixel[..3].iter().enumerate() {
+        for (row, &coefficient) in value.iter().enumerate() {
+            ensure!(
+                coefficient.abs() <= 16.,
+                "Correction des couleurs trop forte."
+            );
+            matrix[row * 4 + col] = coefficient;
+        }
+    }
+    Ok(matrix)
+}
+
+fn tokenize(mut src: &str) -> Result<Vec<&str>> {
+    let mut tokens = Vec::new();
+    let mut version = false;
+    while !src.is_empty() {
+        if let Some(comment) = src.strip_prefix("//") {
+            src = comment.trim_start_matches(|c| c != '\n' && c != '\r');
+            continue;
+        }
+        if let Some(comment) = src.strip_prefix("/*") {
+            let (body, rest) = comment.split_once("*/").context("Commentaire non fermé.")?;
+            if let Some((key, buffers)) = body.trim().split_once(':')
+                && matches!(key.trim(), "DRAWBUFFERS" | "RENDERTARGETS")
+            {
+                ensure!(
+                    buffers.trim() == "0",
+                    "Seule la sortie couleur 0 est prise en charge."
+                );
+            }
+            src = rest;
+            continue;
+        }
+        if let Some(directive) = src.strip_prefix('#') {
+            let end = directive.find(['\r', '\n']).unwrap_or(directive.len());
+            let line = directive[..end].split("//").next().unwrap_or_default();
+            let mut fields = line.split_whitespace();
+            ensure!(
+                !version && tokens.is_empty() && fields.next() == Some("version"),
+                "Les inclusions, macros et directives conditionnelles sont incompatibles."
+            );
+            ensure!(
+                fields
+                    .next()
+                    .is_some_and(|s| s.len() == 3 && s.bytes().all(|c| c.is_ascii_digit()))
+                    && matches!(fields.next(), None | Some("core" | "compatibility"))
+                    && fields.next().is_none(),
+                "Version GLSL non reconnue."
+            );
+            src = &directive[end..];
+            version = true;
+            continue;
+        }
+        let bytes = src.as_bytes();
+        let first = bytes[0];
+        let mut len = 1;
+        if first.is_ascii_whitespace() {
+            src = src.trim_ascii_start();
+            continue;
+        } else if first.is_ascii_alphabetic() || first == b'_' {
+            while bytes
+                .get(len)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                len += 1;
+            }
+        } else if first.is_ascii_digit()
+            || (first == b'.' && bytes.get(1).is_some_and(u8::is_ascii_digit))
+        {
+            while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+                len += 1;
+            }
+            if first != b'.' && bytes.get(len) == Some(&b'.') {
+                len += 1;
+                while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+                    len += 1;
+                }
+            }
+            if matches!(bytes.get(len), Some(b'e' | b'E')) {
+                len += 1;
+                if matches!(bytes.get(len), Some(b'-' | b'+')) {
+                    len += 1;
+                }
+                while bytes.get(len).is_some_and(u8::is_ascii_digit) {
+                    len += 1;
+                }
+            }
+            if matches!(bytes.get(len), Some(b'f' | b'F')) {
+                len += 1;
+            }
+        } else if b"+-*/".contains(&first) && bytes.get(1) == Some(&b'=') {
+            len = 2;
+        } else {
+            ensure!(
+                !src.starts_with("++")
+                    && !src.starts_with("--")
+                    && b"+-*/=;()[]{},.".contains(&first),
+                "Opérateur ou syntaxe GLSL incompatible."
+            );
+        }
+        ensure!(len <= 128 && tokens.len() < 8192, "Fragment trop complexe.");
+        tokens.push(&src[..len]);
+        src = &src[len..];
+    }
+    Ok(tokens)
+}
+
+fn constant(x: &Channel) -> bool {
+    x[..4] == ZERO[..4]
+}
+
+fn plus(x: Channel, y: Channel) -> Channel {
+    std::array::from_fn(|i| x[i] + y[i])
+}
+
+fn times(x: Channel, y: Channel) -> Result<Channel> {
+    if constant(&x) {
+        Ok(y.map(|c| c * x[4]))
+    } else if constant(&y) {
+        Ok(x.map(|c| c * y[4]))
+    } else {
+        bail!("Le produit de deux couleurs nécessite un effet non linéaire.")
+    }
+}
+
+fn dot(x: &[Channel], y: &[Channel]) -> Result<Channel> {
+    ensure!(
+        x.len() == y.len() && x.len() <= 4,
+        "Vecteurs de dimensions incompatibles."
+    );
+    let mut sum = ZERO;
+    for (&a, &b) in x.iter().zip(y) {
+        sum = plus(sum, times(a, b)?);
+    }
+    Ok(sum)
+}
+
+fn binary(op: &str, x: Value, y: Value) -> Result<Value> {
+    if op == "*" && (x.len() == 9 || y.len() == 9) && x.len() != 1 && y.len() != 1 {
+        // GLSL constructors supply columns. A vector on the left is a row.
+        ensure!(
+            matches!(x.len(), 3 | 9) && matches!(y.len(), 3 | 9),
+            "Produit de matrice incompatible."
+        );
+        let mut result = Vec::new();
+        for column in y.as_chunks::<3>().0 {
+            for row in 0..x.len() / 3 {
+                let v = [x[row], x[row + x.len() / 3], x[row + 2 * x.len() / 3]];
+                result.push(dot(&v, column)?);
+            }
+        }
+        return Ok(result);
+    }
+    ensure!(
+        x.len() == y.len() || x.len() == 1 || y.len() == 1,
+        "Dimensions incompatibles."
+    );
+    let mut out = Vec::new();
+    for i in 0..x.len().max(y.len()) {
+        let (a, b) = (x[i % x.len()], y[i % y.len()]);
+        out.push(match op {
+            "+" => plus(a, b),
+            "-" => plus(a, b.map(|c| -c)),
+            "*" => times(a, b)?,
+            "/" => {
+                ensure!(
+                    constant(&b) && b[4] != 0.,
+                    "Division uniquement par une constante non nulle."
+                );
+                a.map(|c| c / b[4])
+            }
+            _ => bail!("Opération non prise en charge."),
+        });
+    }
+    Ok(out)
+}
+
+fn width(ty: &str) -> Option<usize> {
+    Some(match ty {
+        "float" => 1,
+        "vec2" => 2,
+        "vec3" => 3,
+        "vec4" => 4,
+        "mat3" => 9,
+        _ => return None,
+    })
+}
+
+fn construct(n: usize, args: Vec<Value>) -> Result<Value> {
+    if args.len() == 1 {
+        if args[0].len() == 1 {
+            let v = args[0][0];
+            return Ok(if n == 9 {
+                vec![v, ZERO, ZERO, ZERO, v, ZERO, ZERO, ZERO, v]
+            } else {
+                vec![v; n]
+            });
+        }
+        if args[0].len() <= 4 && args[0].len() >= n {
+            return Ok(args[0][..n].to_vec());
+        }
+    }
+    let result: Value = args.into_iter().flatten().collect();
+    ensure!(result.len() == n, "Nombre de composantes incorrect.");
+    Ok(result)
+}
+
+fn channels(pattern: &str, len: usize) -> Result<Vec<usize>> {
+    ensure!(
+        len <= 4 && (1..=4).contains(&pattern.len()),
+        "Sélection de canaux incorrecte."
+    );
+    let alphabet = ["rgba", "xyzw", "stpq"]
+        .into_iter()
+        .find(|a| pattern.chars().all(|c| a[..len].contains(c)))
+        .context("Canal de couleur inconnu.")?;
+    Ok(pattern.chars().filter_map(|c| alphabet.find(c)).collect())
+}
+
+struct Binding {
+    data: Value,
+    written: u16,
+    immutable: bool,
+}
+
+impl Binding {
+    fn new(n: usize) -> Self {
+        Self {
+            data: vec![ZERO; n],
+            written: 0,
+            immutable: false,
+        }
+    }
+
+    fn read(&self) -> Result<Value> {
+        ensure!(
+            self.written == (1 << self.data.len()) - 1,
+            "Couleur ou variable incomplète."
+        );
+        Ok(self.data.clone())
+    }
+}
+
+#[derive(Default)]
+struct Parser<'s> {
+    words: &'s [&'s str],
+    vars: HashMap<&'s str, Binding>,
+    sampler: Option<&'s str>,
+    coord: Option<&'s str>,
+    output: Option<&'s str>,
+    sampled: bool,
+}
+
+impl<'s> Parser<'s> {
+    fn peek(&self) -> &'s str {
+        self.words.first().copied().unwrap_or("")
+    }
+
+    fn take(&mut self) -> Result<&'s str> {
+        let (&head, tail) = self
+            .words
+            .split_first()
+            .context("Fragment GLSL incomplet.")?;
+        self.words = tail;
+        Ok(head)
+    }
+
+    fn eat(&mut self, word: &str) -> bool {
+        if self.peek() != word {
+            return false;
+        }
+        self.words = &self.words[1..];
+        true
+    }
+
+    fn expect(&mut self, word: &str) -> Result<()> {
+        ensure!(
+            self.eat(word),
+            "Syntaxe incompatible. Élément attendu « {word} »."
+        );
+        Ok(())
+    }
+
+    fn identifier(&mut self) -> Result<&'s str> {
+        let name = self.take()?;
+        ensure!(
+            (name.as_bytes()[0].is_ascii_alphabetic() || name.starts_with('_'))
+                && !name.starts_with("gl_")
+                && width(name).is_none()
+                && !matches!(
+                    name,
+                    "if" | "for"
+                        | "while"
+                        | "do"
+                        | "discard"
+                        | "return"
+                        | "main"
+                        | "void"
+                        | "out"
+                        | "in"
+                        | "uniform"
+                        | "const"
+                )
+                && !self.vars.contains_key(name)
+                && self.sampler != Some(name)
+                && self.coord != Some(name),
+            "Nom de variable incorrect ou déjà déclaré."
+        );
+        ensure!(self.vars.len() < 256, "Trop de variables.");
+        Ok(name)
+    }
+
+    fn fragment(&mut self) -> Result<Value> {
+        while !self.eat("void") {
+            if self.eat("layout") {
+                self.expect("(")?;
+                self.expect("location")?;
+                self.expect("=")?;
+                self.expect("0")?;
+                self.expect(")")?;
+                ensure!(
+                    self.peek() == "out",
+                    "Seule la sortie couleur 0 est prise en charge."
+                );
+            }
+            match self.take()? {
+                "uniform" => {
+                    ensure!(
+                        self.eat("sampler2D") && self.sampler.is_none(),
+                        "Un seul sampler2D de couleur est accepté. Profondeur et uniformes dynamiques incompatibles."
+                    );
+                    let name = self.identifier()?;
+                    ensure!(
+                        matches!(
+                            name,
+                            "colortex0"
+                                | "gcolor"
+                                | "DiffuseSampler"
+                                | "InSampler"
+                                | "MainSampler"
+                                | "Sampler0"
+                        ),
+                        "La texture « {name} » ne correspond pas à la couleur principale."
+                    );
+                    self.sampler = Some(name);
+                }
+                "varying" | "in" => {
+                    self.expect("vec2")?;
+                    let name = self.identifier()?;
+                    ensure!(
+                        self.coord.is_none() && matches!(name, "texcoord" | "texCoord"),
+                        "Seules les coordonnées principales texcoord ou texCoord sont acceptées."
+                    );
+                    self.coord = Some(name);
+                }
+                "out" => {
+                    self.expect("vec4")?;
+                    ensure!(
+                        self.output.is_none(),
+                        "Plusieurs sorties de couleur incompatibles."
+                    );
+                    let name = self.identifier()?;
+                    self.output = Some(name);
+                    self.vars.insert(name, Binding::new(4));
+                }
+                "const" => self.declare(true)?,
+                name => bail!(
+                    "Déclaration GLSL « {name} » incompatible. Choisis une seule passe de couleur finale."
+                ),
+            }
+            self.expect(";")?;
+        }
+        self.expect("main")?;
+        self.expect("(")?;
+        self.eat("void");
+        self.expect(")")?;
+        self.expect("{")?;
+        while !self.eat("}") {
+            if self.eat("return") {
+                self.expect(";")?;
+                self.expect("}")?;
+                break;
+            }
+            if self.eat("const") {
+                self.declare(true)?;
+            } else if width(self.peek()).is_some() {
+                self.declare(false)?;
+            } else {
+                self.assign()?;
+            }
+            self.expect(";")?;
+        }
+        ensure!(
+            self.words.is_empty(),
+            "Plusieurs fonctions ou passes incompatibles."
+        );
+        ensure!(self.sampled, "Aucune lecture de la couleur du jeu.");
+        let output = self.output.context("Sortie couleur manquante.")?;
+        self.vars[output].read()
+    }
+
+    fn declare(&mut self, immutable: bool) -> Result<()> {
+        let n = width(self.take()?).context("Type de variable incompatible.")?;
+        let name = self.identifier()?;
+        let mut var = Binding::new(n);
+        if self.eat("=") {
+            var.data = self.expression(0, 0)?;
+            ensure!(var.data.len() == n, "Dimension incorrecte pour « {name} ».");
+            var.written = (1 << n) - 1;
+        }
+        if immutable {
+            ensure!(
+                var.written != 0 && var.data.iter().all(constant),
+                "Constante GLSL incorrecte."
+            );
+            var.immutable = true;
+        }
+        self.vars.insert(name, var);
+        Ok(())
+    }
+
+    fn assign(&mut self) -> Result<()> {
+        let name = self.take()?;
+        ensure!(
+            !matches!(
+                name,
+                "if" | "else" | "switch" | "while" | "for" | "do" | "discard"
+            ),
+            "Les conditions, boucles et suppressions de pixels sont incompatibles."
+        );
+        if matches!(name, "gl_FragData" | "gl_FragColor") {
+            if name == "gl_FragData" {
+                self.index_zero()?;
+            }
+            ensure!(
+                *self.output.get_or_insert(name) == name,
+                "Plusieurs sorties de couleur incompatibles."
+            );
+            self.vars.entry(name).or_insert_with(|| Binding::new(4));
+        }
+        let n = self
+            .vars
+            .get(name)
+            .with_context(|| format!("Variable « {name} » inconnue."))?
+            .data
+            .len();
+        let indices = if self.eat(".") {
+            channels(self.take()?, n)?
+        } else {
+            (0..n).collect()
+        };
+        let op = self.take()?;
+        ensure!(
+            matches!(op, "=" | "+=" | "-=" | "*=" | "/="),
+            "Affectation incompatible."
+        );
+        let mut value = self.expression(0, 0)?;
+        let var = self.vars.get_mut(name).context("Variable inconnue.")?;
+        ensure!(!var.immutable, "Impossible de modifier une constante.");
+        let mut mask = 0u16;
+        for &i in &indices {
+            ensure!(mask & (1 << i) == 0, "Même canal modifié plusieurs fois.");
+            mask |= 1 << i;
+        }
+        if op != "=" {
+            ensure!(var.written & mask == mask, "Variable non initialisée.");
+            let old = indices.iter().map(|&i| var.data[i]).collect();
+            value = binary(&op[..1], old, value)?;
+            finite(&value)?;
+        }
+        ensure!(
+            value.len() == indices.len(),
+            "Dimensions incompatibles pour « {name} »."
+        );
+        var.written |= mask;
+        for (i, c) in indices.into_iter().zip(value) {
+            var.data[i] = c;
+        }
+        Ok(())
+    }
+
+    fn index_zero(&mut self) -> Result<()> {
+        self.expect("[")?;
+        ensure!(
+            self.eat("0"),
+            "Seule la première couleur est prise en charge."
+        );
+        self.expect("]")
+    }
+
+    fn sample(&mut self) -> Result<Value> {
+        ensure!(
+            Some(self.take()?) == self.sampler,
+            "Texture différente de la couleur principale."
+        );
+        self.expect(",")?;
+        let coord = self.take()?;
+        if coord == "gl_TexCoord" {
+            self.index_zero()?;
+            self.expect(".")?;
+            self.xy()?;
+        } else {
+            ensure!(
+                Some(coord) == self.coord,
+                "Coordonnées de texture incompatibles."
+            );
+            if self.eat(".") {
+                self.xy()?;
+            }
+        }
+        ensure!(
+            self.eat(")"),
+            "Échantillonnage décalé, flou et niveaux de détail incompatibles."
+        );
+        self.sampled = true;
+        Ok(PIXEL.to_vec())
+    }
+
+    fn xy(&mut self) -> Result<()> {
+        ensure!(
+            matches!(self.take()?, "xy" | "st"),
+            "Coordonnées de texture modifiées."
+        );
+        Ok(())
+    }
+
+    fn call(&mut self, name: &str, depth: u8) -> Result<Value> {
+        if matches!(name, "texture2D" | "texture") {
+            return self.sample();
+        }
+        let mut args = Vec::new();
+        loop {
+            ensure!(args.len() < 9, "Trop d’arguments.");
+            args.push(self.expression(0, depth)?);
+            if self.eat(")") {
+                break;
+            }
+            self.expect(",")?;
+        }
+        if let Some(n) = width(name) {
+            return construct(n, args);
+        }
+        match (name, args.as_slice()) {
+            ("dot", [x, y]) => Ok(vec![dot(x, y)?]),
+            ("mix", [a, b, t]) => {
+                ensure!(
+                    a.len() == b.len() && a.len() <= 4 && (t.len() == 1 || t.len() == a.len()),
+                    "Dimensions incompatibles pour mix."
+                );
+                let diff = binary("-", b.clone(), a.clone())?;
+                binary("+", a.clone(), binary("*", diff, t.clone())?)
+            }
+            _ => bail!(
+                "Fonction « {name} » ou arguments incompatibles. Seuls les effets de couleur affines sont pris en charge."
+            ),
+        }
+    }
+
+    fn expression(&mut self, min: u8, depth: u8) -> Result<Value> {
+        ensure!(depth < 24, "Expression GLSL trop imbriquée.");
+        let mut out = match self.take()? {
+            "(" => {
+                let v = self.expression(0, depth + 1)?;
+                self.expect(")")?;
+                v
+            }
+            "+" => self.expression(3, depth + 1)?,
+            "-" => self
+                .expression(3, depth + 1)?
+                .into_iter()
+                .map(|v| v.map(|c| -c))
+                .collect(),
+            s if s.as_bytes()[0].is_ascii_digit() || s.starts_with('.') => {
+                let n = s
+                    .trim_end_matches(['f', 'F'])
+                    .parse::<f32>()
+                    .context("Nombre GLSL incorrect.")?;
+                vec![[0., 0., 0., 0., n]]
+            }
+            name if self.eat("(") => self.call(name, depth + 1)?,
+            name => self
+                .vars
+                .get(name)
+                .with_context(|| format!("Variable « {name} » inconnue."))?
+                .read()?,
+        };
+        finite(&out)?;
+        while self.eat(".") {
+            out = channels(self.take()?, out.len())?
+                .into_iter()
+                .map(|i| out[i])
+                .collect();
+        }
+        loop {
+            let priority = match self.peek() {
+                "+" | "-" => 1,
+                "*" | "/" => 2,
+                _ => break,
+            };
+            if priority < min {
+                break;
+            }
+            let op = self.take()?;
+            let right = self.expression(priority + 1, depth + 1)?;
+            out = binary(op, out, right)?;
+            finite(&out)?;
+        }
+        Ok(out)
+    }
+}
+
+fn finite(value: &Value) -> Result<()> {
+    ensure!(
+        value.iter().flatten().all(|n| n.is_finite()),
+        "Correction de couleur non finie."
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(matrix: [f32; 20], input: [f32; 4]) -> [f32; 4] {
+        std::array::from_fn(|c| {
+            (0..4).fold(matrix[16 + c], |s, i| s + input[i] * matrix[i * 4 + c])
+        })
+    }
+
+    fn program(body: &str) -> String {
+        format!(
+            "uniform sampler2D colortex0; in vec2 texcoord; out vec4 result;
+        void main(){{ vec4 c=texture(colortex0, texcoord); {body} }}"
+        )
+    }
+
+    #[test]
+    fn legacy_fragment_preserves_target_alpha() -> Result<()> {
+        let m = translate(
+            "\u{feff}#version 120\r\n // Éclairage
+            uniform sampler2D gcolor;
+            varying vec2 texcoord;
+            void main(void) {
+                vec4 c = texture2D(gcolor, texcoord);
+                gl_FragColor = vec4(1.0 - c.rgb, c.a);
+            }",
+        )?;
+        assert_eq!(render(m, [1., 0.25, 0., 0.5]), [0., 0.75, 1., 0.5]);
+        let old = translate(
+            "/* DRAWBUFFERS:0 */
+            uniform sampler2D DiffuseSampler;
+            void main() {
+                gl_FragData[0].rgb = texture2D(DiffuseSampler, gl_TexCoord[0].st).zyx;
+                gl_FragData[0].a = 1.;
+            }",
+        )?;
+        assert_eq!(render(old, [1., 0.25, 0., 0.5]), [0., 0.25, 1., 0.5]);
+        Ok(())
+    }
+
+    #[test]
+    fn java_colour_pass_matches_dot_and_mix() -> Result<()> {
+        let m = translate(
+            "#version 330 core
+            uniform sampler2D colortex0;
+            in vec2 texCoord;
+            layout(location = 0) out vec4 fragColor;
+            const vec3 luma = vec3(0.2126,0.7152,0.0722);
+            void main() {
+                vec3 c = texture(colortex0, texCoord).rgb;
+                float l = dot(c, luma);
+                c = mix(vec3(l), c, .75);
+                fragColor = vec4(c * vec3(1.04, 1.0, 0.92), 1.0);
+            }",
+        )?;
+        for i in 0..=100 {
+            let r = i as f32 * 0.01;
+            let col = [r, 1. - r, 0.5, 1.];
+            let l = col[0] * 0.2126 + col[1] * 0.7152 + col[2] * 0.0722;
+            let out = render(m, col);
+            for (k, factor) in [1.04, 1.0, 0.92].into_iter().enumerate() {
+                assert!((out[k] - (l * 0.25 + col[k] * 0.75) * factor).abs() < 1e-6);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn column_major_mat3_and_vector_products() -> Result<()> {
+        for (expr, expected) in [
+            ("m*c.rgb", [2., 3., 1., 1.]),
+            ("c.rgb*m", [3., 1., 2., 1.]),
+            ("m*m*c.rgb", [3., 1., 2., 1.]),
+            ("mat3(1.)*c.rgb", [1., 2., 3., 1.]),
+        ] {
+            let m = translate(&program(&format!(
+                "const mat3 m = mat3(0.,0.,1.,1.,0.,0.,0.,1.,0.);
+                result = vec4({expr},1.);"
+            )))?;
+            assert_eq!(render(m, [1., 2., 3., 1.]), expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compound_swizzles_precedence_and_offsets() -> Result<()> {
+        let m = translate(&program(
+            "c.rg = c.gr; c.b -= 1e-1 * (3.0 - 0.5);
+            c.rgb /= vec3(2.,1.,4.);
+            c.r += -0.5f + 2. * .5;
+            result = c; return;",
+        ))?;
+        assert_eq!(render(m, [0.25, 0.5, 0.75, 1.]), [0.75, 0.25, 0.125, 1.]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_non_affine_expressions_and_malformed_sources() {
+        for code in [
+            "result = c*c;",
+            "result = c/c;",
+            "result = pow(c,vec4(0.2));",
+            "result = mix(c,vec4(1.),c.r);",
+            "result = vec4(c.rgb,0.5);",
+            "result = c / 0.0;",
+            "result = vec4(c.rgb*1e40,1.0);",
+            "result = vec4(c.rgb*17.0,1.0);",
+            "result = texture(colortex0, texcoord + vec2(0.1));",
+            "result = texture(colortex0, texcoord.yx);",
+            "result = texture(depthtex0,texcoord);",
+            "result = texture(colortex1,texcoord);",
+            "result = c; discard;",
+            "if(c.r>0.) result = c;",
+            "result = c; gl_FragData[0] = c;",
+            "result = c; } void other(){",
+            "result.rgb = c.rgb;",
+            "result = c; result.rr = c.rg;",
+            "result = c.ryba;",
+            "float x; result = c+x;",
+            "result = vec3(c);",
+            "result = c; /*",
+            "result = c; #include \"file\"",
+        ] {
+            assert!(translate(&program(code)).is_err(), "{code}");
+        }
+        for prefix in [
+            "#define X 3\n",
+            "#extension GL_ARB : require\n",
+            "uniform float t;",
+            "/* RENDERTARGETS: 0,1 */",
+            "uniform sampler2D depthtex0;",
+            "⚠",
+        ] {
+            assert!(translate(&format!("{prefix}{}", program("result=c;"))).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_and_deeply_nested_input_without_recursing_unboundedly() {
+        for code in [
+            " ".repeat(65537),
+            "+ ".repeat(9000),
+            "a".repeat(129),
+            program(&format!(
+                "result = {}c{};",
+                "(".repeat(3000),
+                ")".repeat(3000)
+            )),
+            program(&format!("result = {}c;", "- ".repeat(3000))),
+            program(&format!(
+                "{} result = c;",
+                (0..300)
+                    .map(|i| format!("float f{i}=0.;"))
+                    .collect::<String>()
+            )),
+        ] {
+            assert!(translate(&code).is_err());
+        }
+    }
+}

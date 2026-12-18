@@ -99,6 +99,40 @@ void checkEveryModule(ModuleManager& registry) {
     std::cout << registry.all().size() << " module lifecycles, " << hudCount << " HUD layouts\n";
 }
 
+void checkColourPass(ModuleManager& registry) {
+    auto* filters = registry.find("screen_filters");
+    auto* bright = registry.find("fullbright");
+    const auto before = filters->save();
+    const auto initial = bright->save();
+    const auto config = nlohmann::json{
+        {"name", "Blue"}, {"intensity", 50},
+        {"matrix", {1,0,0,0, 0,1,0,0, 0,0,0.5,0, 0,0,0,1, 0,0,0,0}}
+    };
+    filters->settings.set("javaShader", config.dump());
+    filters->setEnabled(true);
+    ColourPassEvent effect;
+    events().emit(effect);
+    require(effect.matrix[10] == 0.75f && effect.matrix[15] == 1.f, "Java pass intensity");
+    ColourPassEvent menu;
+    menu.guiOpen = true;
+    events().emit(menu);
+    require(menu.matrix == kIdentityMatrix, "menu should be unfiltered");
+    bright->settings.set("fade", 0.f);
+    bright->setEnabled(true);
+    ColourPassEvent combined;
+    combined.deltaSeconds = 1.f;
+    events().emit(combined);
+    require(combined.matrix[16] > 0.f && combined.matrix[10] < combined.matrix[5], "effects must compose");
+    bright->setEnabled(false);
+    filters->settings.set("javaShader", std::string("malformed"));
+    ColourPassEvent broken;
+    events().emit(broken);
+    require(broken.matrix == kIdentityMatrix, "invalid shader retained");
+    filters->setEnabled(false);
+    filters->load(before);
+    bright->load(initial);
+}
+
 void checkVerification(ModuleManager& registry) {
     ModuleVerification checklist;
     const auto& fps = *registry.find("fps");
@@ -335,6 +369,7 @@ int main(int argc, char** argv) try {
             "safe mode overwrote the profile");
     checkCameraEvents(registry);
     checkEveryModule(registry);
+    checkColourPass(registry);
     checkVerification(registry);
     registry.shutdown();
     events().clear();

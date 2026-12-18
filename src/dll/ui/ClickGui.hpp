@@ -5,6 +5,7 @@
 
 #include "dll/module/Module.hpp"
 #include "dll/ui/AnimationCore.hpp"
+#include "dll/ui/InterfaceCore.hpp"
 
 namespace velyx {
 
@@ -22,10 +23,12 @@ public:
     void openOnSearch();
 
 private:
-    enum class Page { Modules, Themes, Profiles, Keybinds, Diagnostics, History, Captures };
-
-    enum class Filter { All, Favourites, Movement, Hud, Render, Utility, Misc, Scripts,
-                        Client, Combat };
+    friend class HudEditor;
+    using Page = interface_core::Page;
+    using Filter = interface_core::Filter;
+    using Action = interface_core::Action;
+    void navigate(Action action, uint32_t value = 0);
+    void openSettings(Module& module);
 
     void onRender(RenderTopEvent& event);
     void onMouse(MouseEvent& event);
@@ -53,25 +56,25 @@ private:
     [[nodiscard]] const std::vector<Module*>& visibleModules();
 
     Rect window_;
-    Page page_ = Page::Modules;
-    Filter filter_ = Filter::All;
-    bool showSettings_ = false;
+    interface_core::Navigation nav_;
     Module* selected_ = nullptr;
 
     std::string search_;
     std::string lastQuery_;
     std::string lastLanguage_;
     std::vector<Module*> visible_;
+    std::vector<interface_core::Entry> catalog_;
+    std::vector<uint32_t> indices_;
+    Filter lastFilter_ = Filter::All;
+    bool lastSimple_ = false;
 
     // Set from the message thread by the search key, read and cleared by the frame:
-    // page_ and the rest of the interface state belong to the render thread.
+    // nav_ and the rest of the interface state belong to the render thread.
     std::atomic<bool> searchRequested_{false};
-    bool focusSearch_ = false;
     std::string profileCode_;
     std::string newProfileName_;
 
     animation::MenuPose open_{};
-    bool showAdvanced_ = false;
 };
 
 }

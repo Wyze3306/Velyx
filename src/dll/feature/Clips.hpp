@@ -1,5 +1,6 @@
 #pragma once
 
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -20,18 +21,16 @@ public:
 
     ClipMarker mark(std::string note = {});
 
-    [[nodiscard]] const std::vector<ClipMarker>& all() const { return markers_; }
+    [[nodiscard]] std::vector<ClipMarker> all() const;
     [[nodiscard]] std::vector<ClipMarker> recent(size_t limit = 50) const;
 
     void clear();
 
 private:
-    Clips() = default;
+    Clips();
 
-    void save() const;
-
+    mutable std::mutex mutex_;
     std::vector<ClipMarker> markers_;
-    bool loaded_ = false;
 };
 
 } // namespace velyx

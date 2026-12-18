@@ -4,7 +4,7 @@
 #include <atomic>
 #include <span>
 #include "dll/modules/hud/HudCore.hpp"
-#include <deque>
+#include "FeatureCore.hpp"
 #include <string>
 #include <vector>
 
@@ -18,13 +18,13 @@ public:
 
     void bind();
 
-    [[nodiscard]] int left() const { return left_; }
-    [[nodiscard]] int right() const { return right_; }
+    [[nodiscard]] int left() const { return summary_.count[0]; }
+    [[nodiscard]] int right() const { return summary_.count[1]; }
 
-    [[nodiscard]] int leftPeak() const { return leftPeak_; }
-    [[nodiscard]] int rightPeak() const { return rightPeak_; }
+    [[nodiscard]] int leftPeak() const { return summary_.peak[0]; }
+    [[nodiscard]] int rightPeak() const { return summary_.peak[1]; }
 
-    [[nodiscard]] long long totalClicks() const { return total_; }
+    [[nodiscard]] long long totalClicks() const { return summary_.total; }
 
     void reset();
 
@@ -34,13 +34,7 @@ private:
     void onKey(KeyEvent& event);
     void onFrame(FrameEvent& event);
 
-    std::deque<long long> leftTimes_;
-    std::deque<long long> rightTimes_;
-    int left_ = 0;
-    int right_ = 0;
-    int leftPeak_ = 0;
-    int rightPeak_ = 0;
-    long long total_ = 0;
+    feature::ClickSummary summary_{};
 };
 
 class FrameStats {

@@ -1,10 +1,16 @@
 //! Profile data shared by the Windows client and the launcher.
 mod animation;
+mod features;
 mod feedback;
+mod graphics;
 mod hud;
+mod interface;
 mod modules;
 mod movement;
 mod pacing;
+mod profile_store;
+mod settings;
+pub mod shader;
 mod theme;
 mod utility;
 mod verification;

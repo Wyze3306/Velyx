@@ -33,6 +33,7 @@
 enum class ChatAction : unsigned char { Show, MaskAddress, Hide };
 extern "C" ChatAction velyx_filter_chat(const char* text, size_t length, const char* words,
                                        size_t size, bool addresses);
+extern "C" bool velyx_shader_load(const char*, size_t, float*);
 extern "C" bool velyx_performance_active(bool engaged, bool always, float fps, int start, int stop);
 
 namespace velyx {
@@ -267,22 +268,30 @@ public:
                           {"None", "Protanopia", "Deuteranopia", "Tritanopia"});
         settings.toggle("skipMenus", "Leave the client's own menus unfiltered", true);
 
-        // First and not Low: at this point the target still holds the game's frame
-        // and nothing of ours. Later, and the HUD gets filtered with it.
+        auto& shader = settings.text("javaShader", "Java shader", "");
+        // The launcher provides a file picker instead of exposing matrix data.
+        shader.visibleWhen = [] { return false; };
+        shader.onChange = [this] {
+            const auto& encoded = settings.get<std::string>("javaShader");
+            hasShader_ = velyx_shader_load(encoded.data(), encoded.size(), shader_.data());
+        };
+
         on(&ScreenFilters::onRender, EventPriority::First);
         addKeywords({"filter", "night", "saturation", "contrast", "colour blind", "gamma"});
     }
 
 private:
-    void onRender(RenderEvent& event) {
+    ColorMatrix shader_ = kIdentityMatrix;
+    bool hasShader_ = false;
+
+    void onRender(ColourPassEvent& event) {
         if (event.guiOpen && settings.value<bool>("skipMenus", true)) return;
         const auto grade = utility::velyx_screen_grade(
             settings.value<float>("nightShift", 0.f), settings.value<float>("saturation", 1.f),
             settings.value<float>("contrast", 1.f),
             settings.value<std::string>("colourBlind", "None").c_str());
-        if (!grade.active) return;
-        event.renderer->colorMatrix(
-            Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y), grade.matrix);
+        if (hasShader_) event.append(shader_.data());
+        if (grade.active) event.append(grade.matrix);
     }
 };
 

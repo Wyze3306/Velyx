@@ -51,18 +51,8 @@ public:
 private:
     Playtime() = default;
 
-    [[nodiscard]] static std::string todayKey();
-
     void onFrame(struct FrameEvent& event);
     void onGameClosing(struct GameClosingEvent& event);
-    void commit();
-    void addOn(const std::string& day, long long seconds);
-
-    std::vector<PlaytimeDay> days_;
-
-    float pendingSeconds_ = 0.f;
-    float sinceCommit_ = 0.f;
-    std::string pendingDay_;
 };
 
 } // namespace velyx

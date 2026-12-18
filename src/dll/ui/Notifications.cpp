@@ -8,14 +8,13 @@
 #include "core/Log.hpp"
 #include "dll/render/Renderer.hpp"
 #include "dll/ui/Theme.hpp"
+#include "dll/ui/InterfaceCore.hpp"
 
 namespace velyx {
 namespace {
 
 constexpr size_t kMaxVisible = 5;
 constexpr size_t kMaxHistory = 200;
-constexpr float kWidth = 320.f;
-constexpr float kGap = 8.f;
 
 long long nowMs() {
     using namespace std::chrono;
@@ -91,7 +90,7 @@ void Notifications::push(NotificationKind kind, std::string title, std::string b
     notification.slide.to(1.f);
 
     self->active_.push_back(notification);
-    self->history_.push_back(notification);
+    self->history_.push_back(std::move(notification));
 
     while (self->active_.size() > kMaxVisible) self->active_.pop_front();
     while (self->history_.size() > kMaxHistory) self->history_.pop_front();
@@ -141,50 +140,42 @@ void Notifications::onRender(RenderTopEvent& event) {
     const bool right = corner.find("right") != std::string::npos;
     const bool bottom = corner.find("Bottom") != std::string::npos;
 
-    const float width = kWidth * scale;
-    const float margin = 16.f;
+    FontSpec titleSpec;
+    titleSpec.family = active.fontFamily;
+    titleSpec.size = 13.5f * scale * active.fontScale;
+    titleSpec.weight = FontWeight::SemiBold;
+    titleSpec.valign = TextVAlign::Middle;
 
+    FontSpec bodySpec = titleSpec;
+    bodySpec.size = 11.5f * scale * active.fontScale;
+    bodySpec.weight = FontWeight::Regular;
+    bodySpec.wrap = true;
+
+    FontSpec badgeSpec = titleSpec;
+    badgeSpec.align = TextAlign::Center;
     const long long now = nowMs();
     float offset = 0.f;
 
     for (auto it = active_.begin(); it != active_.end();) {
         Notification& notification = *it;
-
         const float age = static_cast<float>(now - notification.createdAtMs) / 1000.f;
-        const bool expired = age > notification.lifetimeSeconds;
-
-        notification.slide.speed = active.motion(16.f);
-        notification.slide.to(expired ? 0.f : 1.f);
-        notification.slide.update(event.deltaSeconds);
-
-        if (expired && notification.slide.value < 0.01f) {
+        const bool hasBody = !notification.body.empty();
+        interface_core::Notice pose{};
+        pose.slide = notification.slide.value;
+        if (!interface_core::velyx_notice_step(
+                &pose, &event.screenSize, offset, age, notification.lifetimeSeconds,
+                event.deltaSeconds, active.animationSpeed, static_cast<uint32_t>(active.easing),
+                scale, hasBody, right, bottom)) {
             it = active_.erase(it);
             continue;
         }
-
-        const float appear = ease(active.easing, notification.slide.value);
-
-        FontSpec titleSpec;
-        titleSpec.family = active.fontFamily;
-        titleSpec.size = 13.5f * scale * active.fontScale;
-        titleSpec.weight = FontWeight::SemiBold;
-        titleSpec.valign = TextVAlign::Middle;
-
-        FontSpec bodySpec = titleSpec;
-        bodySpec.size = 11.5f * scale * active.fontScale;
-        bodySpec.weight = FontWeight::Regular;
-        bodySpec.wrap = true;
-
-        const bool hasBody = !notification.body.empty();
-        const float height = (hasBody ? 58.f : 42.f) * scale;
-
-        const float x = right ? event.screenSize.x - margin - width : margin;
-        const float y = bottom ? event.screenSize.y - margin - offset - height : margin + offset;
-
-        const float slideDistance = (width + margin) * (1.f - appear);
-        const Rect card = Rect::fromSize(x + (right ? slideDistance : -slideDistance), y, width,
-                                         height);
-
+        ++it;
+        notification.slide.value = pose.slide;
+        offset = pose.next;
+        const Rect& card = pose.card;
+        if (pose.opacity <= 0.001f || card.top >= event.screenSize.y || card.bottom <= 0.f ||
+            card.width() < 60.f) continue;
+        const float appear = pose.opacity;
         renderer.pushOpacity(appear);
 
         if (active.shadows) {
@@ -199,22 +190,15 @@ void Notifications::onRender(RenderTopEvent& event) {
         renderer.fillRounded(Rect{card.left, card.top + 6.f, card.left + 3.f, card.bottom - 6.f},
                              accent, 1.5f);
 
-        const float remaining =
-            clamp(1.f - age / std::max(0.1f, notification.lifetimeSeconds), 0.f, 1.f);
         renderer.fillRounded(Rect{card.left + 10.f, card.bottom - 4.f,
-                                  card.left + 10.f + (card.width() - 20.f) * remaining,
+                                  card.left + 10.f + (card.width() - 20.f) * pose.remaining,
                                   card.bottom - 2.5f},
                              accent.fade(0.5f), 1.f);
 
         const Rect badge{card.left + 14.f, card.center().y - 11.f, card.left + 36.f,
                          card.center().y + 11.f};
         renderer.fillRounded(badge, accent.fade(0.18f), active.radius * 0.7f);
-        renderer.text(glyphFor(notification.kind), badge, accent,
-                      [&] {
-                          FontSpec spec = titleSpec;
-                          spec.align = TextAlign::Center;
-                          return spec;
-                      }());
+        renderer.text(glyphFor(notification.kind), badge, accent, badgeSpec);
 
         const Rect textArea{card.left + 46.f, card.top + 8.f, card.right - 12.f, card.bottom - 8.f};
 
@@ -232,9 +216,6 @@ void Notifications::onRender(RenderTopEvent& event) {
         }
 
         renderer.popOpacity();
-
-        offset += height + kGap;
-        ++it;
     }
 }
 

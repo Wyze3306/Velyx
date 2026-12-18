@@ -35,35 +35,15 @@ DWRITE_PARAGRAPH_ALIGNMENT toDWrite(TextVAlign align) {
     return DWRITE_PARAGRAPH_ALIGNMENT_NEAR;
 }
 
-template <typename T>
-void hashCombine(size_t& seed, const T& value) {
-    seed ^= std::hash<T>{}(value) + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2);
+gfx::FontRequest request(const FontSpec& spec, std::string_view text = {}, Vec2 size = {}) {
+    const auto flags = (static_cast<std::uint32_t>(spec.align) << 4)
+                     | (static_cast<std::uint32_t>(spec.valign) << 2)
+                     | (spec.italic ? 2u : 0u) | (spec.wrap ? 1u : 0u);
+    return {text.data(), text.size(), spec.family.data(), spec.family.size(),
+            spec.size, size.x, size.y, spec.letterSpacing,
+            static_cast<std::uint32_t>(spec.weight), flags};
 }
 
-}
-
-size_t FontManager::FormatKeyHash::operator()(const FormatKey& key) const {
-    size_t seed = 0;
-    hashCombine(seed, key.family);
-    hashCombine(seed, key.size);
-    hashCombine(seed, static_cast<int>(key.weight));
-    hashCombine(seed, key.italic);
-    hashCombine(seed, static_cast<int>(key.align));
-    hashCombine(seed, static_cast<int>(key.valign));
-    hashCombine(seed, key.wrap);
-    hashCombine(seed, key.letterSpacing);
-    return seed;
-}
-
-size_t FontManager::LayoutKeyHash::operator()(const LayoutKey& key) const {
-    size_t seed = 0;
-    hashCombine(seed, key.text);
-    hashCombine(seed, key.maxWidth);
-    hashCombine(seed, key.maxHeight);
-    seed ^= FormatKeyHash{}(FormatKey{key.spec.family, key.spec.size, key.spec.weight,
-                                      key.spec.italic, key.spec.align, key.spec.valign,
-                                      key.spec.wrap, key.spec.letterSpacing});
-    return seed;
 }
 
 FontManager& FontManager::get() {
@@ -74,12 +54,10 @@ FontManager& FontManager::get() {
 bool FontManager::initialize(IDWriteFactory5* factory) {
     if (!factory) return false;
 
-    factory_ = ComPtr<IDWriteFactory5>(factory);
-    formats_.clear();
-    layouts_.clear();
-    layoutOrder_.clear();
-    resolved_.clear();
-    systemCollection_.reset();
+    // Keep an incoming reference even when reinitializing the current factory.
+    ComPtr<IDWriteFactory5> next(factory);
+    shutdown();
+    factory_ = std::move(next);
 
     if (FAILED(factory_->CreateFontSetBuilder(setBuilder_.put()))) {
         Log::warn(kLog, "bundled fonts unavailable");
@@ -90,9 +68,8 @@ bool FontManager::initialize(IDWriteFactory5* factory) {
 }
 
 void FontManager::shutdown() {
-    layouts_.clear();
-    layoutOrder_.clear();
-    formats_.clear();
+    invalidate();
+    clearFormats();
     resolved_.clear();
     systemCollection_.reset();
     collection_.reset();
@@ -102,8 +79,13 @@ void FontManager::shutdown() {
 }
 
 void FontManager::invalidate() {
-    layouts_.clear();
-    layoutOrder_.clear();
+    for (auto& entry : layouts_) entry = {};
+    gfx::velyx_render_cache_clear(layoutKeys_.get());
+}
+
+void FontManager::clearFormats() {
+    for (auto& format : formats_) format.reset();
+    gfx::velyx_render_cache_clear(formatKeys_.get());
 }
 
 bool FontManager::loadFile(const std::filesystem::path& file) {
@@ -153,12 +135,13 @@ void FontManager::rebuildCollection() {
     ComPtr<IDWriteFontSet> fontSet;
     if (FAILED(setBuilder_->CreateFontSet(fontSet.put()))) return;
 
-    collection_.reset();
-    if (FAILED(factory_->CreateFontCollectionFromFontSet(fontSet.get(), collection_.put()))) {
+    ComPtr<IDWriteFontCollection1> replacement;
+    if (FAILED(factory_->CreateFontCollectionFromFontSet(fontSet.get(), replacement.put()))) {
         Log::warn(kLog, "could not create the font collection");
         return;
     }
 
+    collection_ = std::move(replacement);
     bundledFamilies_.clear();
     const UINT32 count = collection_->GetFontFamilyCount();
     for (UINT32 i = 0; i < count; ++i) {
@@ -178,7 +161,7 @@ void FontManager::rebuildCollection() {
         bundledFamilies_.push_back(strings::toUtf8(name));
     }
 
-    formats_.clear();
+    clearFormats();
     resolved_.clear();
     invalidate();
 
@@ -278,10 +261,11 @@ const FontManager::ResolvedFamily& FontManager::resolve(const std::string& famil
 IDWriteTextFormat* FontManager::format(const FontSpec& spec) {
     if (!factory_) return nullptr;
 
-    const FormatKey key{spec.family, spec.size, spec.weight, spec.italic,
-                        spec.align,  spec.valign, spec.wrap, spec.letterSpacing};
-
-    if (const auto it = formats_.find(key); it != formats_.end()) return it->second.get();
+    const auto key = request(spec);
+    const auto slot = gfx::velyx_render_cache_slot(formatKeys_.get(), &key);
+    auto& cached = formats_[slot.index];
+    if (slot.hit && cached) return cached.get();
+    cached.reset();
 
     const ResolvedFamily& resolved = resolve(spec.family);
 
@@ -308,20 +292,25 @@ IDWriteTextFormat* FontManager::format(const FontSpec& spec) {
         }
     }
 
-    IDWriteTextFormat* raw = format.get();
-    formats_.emplace(key, std::move(format));
-    return raw;
+    cached = std::move(format);
+    return cached.get();
 }
 
 IDWriteTextLayout* FontManager::layout(std::string_view text, const FontSpec& spec, Vec2 maxSize) {
+    auto* entry = cachedLayout(text, spec, maxSize);
+    return entry ? entry->object.get() : nullptr;
+}
+
+FontManager::Layout* FontManager::cachedLayout(std::string_view text, const FontSpec& spec,
+                                                Vec2 maxSize) {
     if (!factory_) return nullptr;
 
-    LayoutKey key{std::string(text), spec, maxSize.x, maxSize.y};
-
-    if (const auto it = layouts_.find(key); it != layouts_.end()) {
-        layoutOrder_.splice(layoutOrder_.begin(), layoutOrder_, it->second.second);
-        return it->second.first.get();
-    }
+    const auto key = request(spec, text, maxSize);
+    const auto slot = gfx::velyx_render_cache_slot(layoutKeys_.get(), &key);
+    auto& cached = layouts_[slot.index];
+    if (slot.hit && cached.object) return &cached;
+    // A failed DirectWrite call must leave the new key empty for the next attempt.
+    cached = {};
 
     IDWriteTextFormat* textFormat = format(spec);
     if (!textFormat) return nullptr;
@@ -343,25 +332,19 @@ IDWriteTextLayout* FontManager::layout(std::string_view text, const FontSpec& sp
         }
     }
 
-    while (layoutOrder_.size() >= kMaxLayouts) {
-        layouts_.erase(layoutOrder_.back());
-        layoutOrder_.pop_back();
-    }
-
-    layoutOrder_.push_front(key);
-    IDWriteTextLayout* raw = created.get();
-    layouts_.emplace(std::move(key), std::pair{std::move(created), layoutOrder_.begin()});
-    return raw;
+    cached.object = std::move(created);
+    return &cached;
 }
 
 Vec2 FontManager::measure(std::string_view text, const FontSpec& spec, float maxWidth) {
-    IDWriteTextLayout* textLayout = layout(text, spec, {maxWidth, 4096.f});
-    if (!textLayout) return {};
-
-    DWRITE_TEXT_METRICS metrics{};
-    if (FAILED(textLayout->GetMetrics(&metrics))) return {};
-
-    return {metrics.widthIncludingTrailingWhitespace, metrics.height};
+    auto* entry = cachedLayout(text, spec, {maxWidth, 4096.f});
+    if (!entry) return {};
+    if (!entry->metrics) {
+        DWRITE_TEXT_METRICS metrics{};
+        if (FAILED(entry->object->GetMetrics(&metrics))) return {};
+        entry->metrics = Vec2{metrics.widthIncludingTrailingWhitespace, metrics.height};
+    }
+    return *entry->metrics;
 }
 
 }

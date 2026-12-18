@@ -40,13 +40,11 @@ node --check site/catalog.js
 On Windows, run the following after building with `VELYX_TESTS=ON`.
 
 ```powershell
-rustc --edition 2024 tests/game_fixture.rs -o build/fixture.exe
-$env:VELYX_TEST_GAME = (Resolve-Path build/fixture.exe).Path
-$env:VELYX_EXPORT_JAVA_PACK = Join-Path (Resolve-Path build).Path "Velyx-Java.mcpack"
-cargo test --workspace --locked -- --include-ignored
-build/bin/Release/velyx_modules_test.exe build/modules.json
-python tests/check_catalog.py build/modules.json
+./tools/test-windows.ps1
+python tools/package_release.py build/bin/Release build dist
 ```
+
+The script compiles the game fixture, runs the Windows tests including the process benchmark, exports both packs and checks the native registry. Set `VELYX_EXPORT_JAVA_PACK` and `VELYX_EXPORT_SHADER` to file paths to export the samples when running Cargo tests separately. The packager needs an empty destination. It checks both PE headers, matches the embedded client to the DLL, verifies each pack against its source, and writes license notices and SHA-256 sums.
 
 The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. Two start together and a third goes through the secondary launcher protocol using the test user. The fixture checks rejected identities, concurrent process lifetimes and version-independent selection. No secondary logon or Xbox authentication occurs in CI. The resource pack test writes the standalone import next to the fixture when the export variable is set. The registry test loads real modules into a separate test process. It covers 64 module lifecycles, 24 HUD layouts, manual test reports, profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
 

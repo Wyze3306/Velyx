@@ -374,12 +374,12 @@ pub extern "C" fn velyx_marker_edge(screen: XY, inset: f32, direction: XY) -> XY
 // directly. The alpha channel is never changed.
 #[repr(C)]
 pub struct Grade {
-    matrix: [f32; 20],
+    pub(crate) matrix: [f32; 20],
     strength: f32,
     active: bool,
 }
 
-fn grade(scale: f32, offset: f32, saturation: f32, night: f32, kind: &str) -> Grade {
+pub(crate) fn grade(scale: f32, offset: f32, saturation: f32, night: f32, kind: &str) -> Grade {
     let simulation = match kind {
         "Protanopia" => Some([[0.567, 0.558, 0.], [0.433, 0.442, 0.242], [0., 0., 0.758]]),
         "Deuteranopia" => Some([[0.625, 0.70, 0.], [0.375, 0.30, 0.30], [0., 0., 0.70]]),

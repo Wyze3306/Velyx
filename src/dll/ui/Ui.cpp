@@ -72,13 +72,25 @@ void Ui::endFrame() { renderer_ = nullptr; }
 // mid-frame used to be wiped by endFrame() before any widget saw it.
 void Ui::feedMouse(const MouseEvent& event) {
     const std::lock_guard<std::mutex> guard(inputMutex_);
-    if (queuedMouse_.size() < kMaxQueuedInput) queuedMouse_.push_back(event);
+    // Coalesce consecutive moves, keeping clicks and wheel events in order.
+    if (!queuedMouse_.empty() && event.action == MouseAction::Move &&
+        queuedMouse_.back().action == MouseAction::Move) {
+        queuedMouse_.back() = event;
+    } else if (queuedMouse_.size() < kMaxQueuedInput) {
+        queuedMouse_.push_back(event);
+    } else if (event.action == MouseAction::Release && event.button == MouseButton::Left) {
+        queuedMouse_.back() = event;
+    }
 }
 
 void Ui::feedKey(const KeyEvent& event) {
     if (!event.down) return;
     const std::lock_guard<std::mutex> guard(inputMutex_);
-    if (queuedKeys_.size() < kMaxQueuedInput) queuedKeys_.push_back(event);
+    if (queuedKeys_.size() < kMaxQueuedInput) queuedKeys_.push_back(event.key);
+    if ((event.key == VK_BACK || event.key == VK_RETURN || event.key == VK_ESCAPE) &&
+        queuedChars_.size() < kMaxQueuedInput) {
+        queuedChars_.push_back(static_cast<uint32_t>(event.key));
+    }
 }
 
 void Ui::feedChar(const CharEvent& event) {
@@ -88,22 +100,25 @@ void Ui::feedChar(const CharEvent& event) {
 }
 
 void Ui::drainInput() {
-    std::vector<MouseEvent> mouse;
-    std::vector<KeyEvent> keys;
-    std::vector<unsigned int> characters;
-
+    // Swap retained buffers so mouse motion and typing do not allocate a
+    // fresh queue every frame.
+    mouseBuffer_.clear();
+    pendingKeys_.clear();
+    pendingChars_.clear();
     {
         const std::lock_guard<std::mutex> guard(inputMutex_);
-        mouse.swap(queuedMouse_);
-        keys.swap(queuedKeys_);
-        characters.swap(queuedChars_);
+        mouseBuffer_.swap(queuedMouse_);
+        pendingKeys_.swap(queuedKeys_);
+        pendingChars_.swap(queuedChars_);
     }
 
-    for (const MouseEvent& event : mouse) {
+    for (const MouseEvent& event : mouseBuffer_) {
+        if (event.action != MouseAction::Wheel) {
+            mouseDelta_ += event.position - mouse_;
+            mouse_ = event.position;
+        }
         switch (event.action) {
             case MouseAction::Move:
-                mouseDelta_ = mouseDelta_ + (event.position - mouse_);
-                mouse_ = event.position;
                 break;
             case MouseAction::Press:
                 if (event.button == MouseButton::Left) {
@@ -120,16 +135,6 @@ void Ui::drainInput() {
             case MouseAction::Wheel:
                 wheel_ += event.wheelDelta;
                 break;
-        }
-    }
-
-    for (const KeyEvent& event : keys) pendingKeys_.push_back(event.key);
-
-    for (const unsigned int codepoint : characters) {
-        if (codepoint < 0x80) {
-            pendingChars_.push_back(static_cast<char>(codepoint));
-        } else {
-            pendingChars_ += strings::toUtf8(std::wstring(1, static_cast<wchar_t>(codepoint)));
         }
     }
 }
@@ -351,10 +356,8 @@ bool Ui::slider(const UiId& id, const Rect& rect, float& value, float minimum, f
 
     bool changed = false;
     if (active_ == id && mouseDown_) {
-        const float t = clamp((mouse_.x - track.left) / std::max(1.f, track.width()), 0.f, 1.f);
-        float next = lerp(minimum, maximum, t);
-
-        if (step > 0.f) next = std::round(next / step) * step;
+        const float next = interface_core::velyx_slider_value(
+            mouse_.x - track.left, track.width(), minimum, maximum, step);
         if (next != value) {
             value = next;
             changed = true;
@@ -486,52 +489,44 @@ bool Ui::dropdown(const UiId& id, const Rect& rect, std::string& value,
 }
 
 void Ui::focusText(const UiId& id) {
+    if (focused_ != id) surrogate_ = 0;
     focused_ = id;
-    focusedText_ = true;
+    focusedText_ = static_cast<bool>(id);
 }
 
 bool Ui::textField(const UiId& id, const Rect& rect, std::string& value,
                    std::string_view placeholder, size_t maxLength) {
     const auto& active = theme();
-    const bool focused = focused_ == id;
-
     const bool inside = rect.contains(mouse_) && interactable(rect);
     if (inside) hot_ = id;
-
     if (clicked_) {
         if (inside) {
-            focused_ = id;
-            focusedText_ = true;
-        } else if (focused) {
+            focusText(id);
+        } else if (focused_ == id) {
             focused_ = UiId{};
             focusedText_ = false;
         }
     }
 
     bool changed = false;
-
-    if (focused) {
-        for (const char c : pendingChars_) {
-            if (value.size() < maxLength) {
-                value.push_back(c);
-                changed = true;
-            }
-        }
-        for (const int key : pendingKeys_) {
-            if (key == VK_BACK && !value.empty()) {
-
-                do {
-                    value.pop_back();
-                } while (!value.empty() &&
-                         (static_cast<unsigned char>(value.back()) & 0xC0) == 0x80);
-                changed = true;
-            } else if (key == VK_ESCAPE || key == VK_RETURN) {
-                focused_ = UiId{};
-                focusedText_ = false;
-            }
+    if (focused_ == id && !pendingChars_.empty()) {
+        interface_core::Edit edit{value.size(), surrogate_, 0u, 0u};
+        const auto capacity = std::max(value.size(), std::min(maxLength,
+            value.size() + pendingChars_.size() * 4));
+        value.resize(capacity);
+        interface_core::velyx_ui_edit(&edit, value.data(), value.size(), pendingChars_.data(),
+                                      pendingChars_.size());
+        value.resize(edit.length);
+        surrogate_ = edit.surrogate;
+        changed = edit.changed != 0;
+        pendingChars_.clear();
+        if (edit.blur) {
+            focused_ = UiId{};
+            focusedText_ = false;
         }
     }
 
+    const bool focused = focused_ == id;
     const float glow = animate(id, focused || hovered(id));
     renderer_->fillRounded(rect, active.surface, active.radius);
     renderer_->strokeRounded(rect, focused ? active.liveAccent() : active.border.fade(0.5f + glow * 0.4f),
@@ -817,23 +812,16 @@ bool Ui::resetButton(const UiId& id, const Rect& rect, bool visible) {
 
 float Ui::beginScroll(const UiId& id, const Rect& rect, float contentHeight) {
     ScrollState& state = scrolls_[id.value];
-    state.contentHeight = contentHeight;
     state.view = rect;
-
-    const float maximum = std::max(0.f, contentHeight - rect.height());
-
-    if (rect.contains(mouse_) && interactable(rect) && wheel_ != 0.f) {
-        state.target = clamp(state.target - wheel_ * 60.f, 0.f, maximum);
-        wheel_ = 0.f;
-    }
-    state.target = clamp(state.target, 0.f, maximum);
-    state.offset = animation::velyx_ui_step(state.offset, state.target, delta_, 18.f,
-                                           theme().animationSpeed);
+    const bool consume = wheel_ != 0.f && rect.contains(mouse_) && interactable(rect);
+    interface_core::velyx_scroll_step(&state.motion, consume ? wheel_ : 0.f,
+                                      contentHeight, rect.height(), delta_, theme().animationSpeed);
+    if (consume) wheel_ = 0.f;
 
     renderer_->pushClip(rect);
     scrollStack_.push_back(id);
 
-    return -state.offset;
+    return -state.motion.offset;
 }
 
 void Ui::endScroll() {
@@ -844,19 +832,11 @@ void Ui::endScroll() {
     renderer_->popClip();
 
     const ScrollState& state = scrolls_[id.value];
-    const float viewHeight = state.view.height();
-    if (state.contentHeight <= viewHeight || viewHeight <= 0.f) return;
-
+    if (state.motion.height <= 0.f) return;
     const auto& active = theme();
-    const float ratio = viewHeight / state.contentHeight;
-    const float barHeight = std::max(32.f, viewHeight * ratio);
-    const float maximum = state.contentHeight - viewHeight;
-    const float t = maximum > 0.f ? state.offset / maximum : 0.f;
-
     const float x = state.view.right - 5.f;
-    const float top = lerp(state.view.top + 2.f, state.view.bottom - barHeight - 2.f, t);
-
-    const Rect bar{x - 2.f, top, x + 2.f, top + barHeight};
+    const float top = state.view.top + state.motion.thumb;
+    const Rect bar{x - 2.f, top, x + 2.f, top + state.motion.height};
     renderer_->fillRounded(bar, active.textMuted.fade(0.35f), 2.f);
 }
 

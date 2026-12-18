@@ -399,12 +399,17 @@ The static library in `src/client-core` exposes narrow C interfaces for the nati
 | `animation.rs`, `movement.rs`, `feedback.rs` | Menu, crosshair, hit feedback, health warnings and camera transitions |
 | `hud.rs`, `pacing.rs` | Fixed-size frame history, time and session measurements, CPU sampling and frame deadlines |
 | `theme.rs`, `utility.rs` | Built-in themes, import validation, effect limits, waypoints, coordinates and capture sequence |
+| `profile_store.rs`, `settings.rs` | Profile persistence and selection, setting metadata, validation and HUD anchors |
+| `features.rs`, `interface.rs` | Session records, gallery and update logic, notifications, menu and HUD geometry |
+| `graphics.rs`, `shader.rs` | Colour matrices, cached profile decoding and compositing parameters |
 | `verification.rs` | Manual test prompts and versioned reports. The native UI collects observations. |
 
 ## The launcher
 
 The Rust workspace separates shared profile data in `src/client-core` from the desktop application in `src/launcher`.
 
+- `welcome.rs` turns play style and power preferences into a normal editable profile. A staging directory and unique name preserve local edits.
+- `shaders.rs` reads a bounded ZIP or fragment. `glsl.rs` translates the supported final colour expressions to a constant affine transform. Profiles store a validated matrix, display name and intensity. The client composes this transform with other colour filters before drawing its HUD. The Direct2D pass is skipped for an identity transform.
 - `model.rs` validates identifiers, imports legacy stores and atomically saves a single library per Windows user. A file lock excludes a second writer.
 - `files.rs` prepares a staging directory beside the destination, copies executable and configuration files, optionally hard-links assets and edits only the staged UWP manifest. The old directory stays in place until the copy is ready. A failed commit restores it.
 - `engine.rs` runs slow operations off the UI thread. Launch workers own disjoint instance records. Each worker verifies the full image path and, when available for UWP, the package family. A process must survive two seconds. A batch produces per-instance outcomes and one library save.

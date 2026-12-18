@@ -3,7 +3,9 @@
 #include <dwrite_3.h>
 
 #include <filesystem>
-#include <list>
+#include <array>
+#include <memory>
+#include <string_view>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -11,6 +13,7 @@
 
 #include "core/Math.hpp"
 #include "dll/render/ComPtr.hpp"
+#include "GraphicsCore.hpp"
 
 namespace velyx {
 
@@ -66,7 +69,7 @@ public:
 
     void invalidate();
 
-    [[nodiscard]] size_t layoutCacheSize() const { return layoutOrder_.size(); }
+    [[nodiscard]] size_t layoutCacheSize() const { return gfx::velyx_render_cache_size(layoutKeys_.get()); }
 
 private:
     FontManager() = default;
@@ -83,43 +86,15 @@ private:
     const ResolvedFamily& resolve(const std::string& family);
     IDWriteFontCollection* systemCollection();
 
-    struct LayoutKey {
-        std::string text;
-        FontSpec spec;
-        float maxWidth = 0.f;
-        float maxHeight = 0.f;
-
-        bool operator==(const LayoutKey& o) const {
-            return text == o.text && spec == o.spec && maxWidth == o.maxWidth &&
-                   maxHeight == o.maxHeight;
-        }
+    struct Layout {
+        ComPtr<IDWriteTextLayout> object;
+        std::optional<Vec2> metrics;
     };
 
-    struct LayoutKeyHash {
-        size_t operator()(const LayoutKey& key) const;
-    };
+    Layout* cachedLayout(std::string_view text, const FontSpec& spec, Vec2 maxSize);
+    void clearFormats();
 
-    struct FormatKey {
-        std::string family;
-        float size = 0.f;
-        FontWeight weight = FontWeight::Regular;
-        bool italic = false;
-        TextAlign align = TextAlign::Left;
-        TextVAlign valign = TextVAlign::Middle;
-        bool wrap = false;
-        float letterSpacing = 0.f;
-
-        bool operator==(const FormatKey& o) const {
-            return family == o.family && size == o.size && weight == o.weight &&
-                   italic == o.italic && align == o.align && valign == o.valign &&
-                   wrap == o.wrap && letterSpacing == o.letterSpacing;
-        }
-    };
-
-    struct FormatKeyHash {
-        size_t operator()(const FormatKey& key) const;
-    };
-
+    static constexpr size_t kMaxFormats = 128;
     static constexpr size_t kMaxLayouts = 512;
 
     ComPtr<IDWriteFactory5> factory_;
@@ -129,11 +104,10 @@ private:
     std::vector<std::string> bundledFamilies_;
     std::unordered_map<std::string, ResolvedFamily> resolved_;
 
-    std::unordered_map<FormatKey, ComPtr<IDWriteTextFormat>, FormatKeyHash> formats_;
-
-    std::unordered_map<LayoutKey, std::pair<ComPtr<IDWriteTextLayout>,
-                                            std::list<LayoutKey>::iterator>, LayoutKeyHash> layouts_;
-    std::list<LayoutKey> layoutOrder_;
+    gfx::Cache formatKeys_{gfx::velyx_render_cache_new(kMaxFormats), gfx::velyx_render_cache_drop};
+    gfx::Cache layoutKeys_{gfx::velyx_render_cache_new(kMaxLayouts), gfx::velyx_render_cache_drop};
+    std::array<ComPtr<IDWriteTextFormat>, kMaxFormats> formats_;
+    std::array<Layout, kMaxLayouts> layouts_;
 };
 
 }

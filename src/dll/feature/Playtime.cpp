@@ -1,10 +1,8 @@
 #include "Playtime.hpp"
+#include "FeatureCore.hpp"
 
 #include <algorithm>
-#include <chrono>
-#include <fstream>
-
-#include <json/json.hpp>
+#include <array>
 
 #include "core/Log.hpp"
 #include "core/Paths.hpp"
@@ -12,210 +10,69 @@
 
 namespace velyx {
 namespace {
-
-constexpr const char* kLog = "Playtime";
-constexpr int kMaxDays = 400;
-
-std::filesystem::path playtimeFile() { return Paths::stats() / "playtime.json"; }
-std::filesystem::path matchesFile() { return Paths::stats() / "matches.json"; }
-
-std::string dateKey(std::chrono::system_clock::time_point point) {
-    const auto time = std::chrono::system_clock::to_time_t(point);
-
-    std::tm tm{};
-    localtime_s(&tm, &time);
-
-    char buffer[16]{};
-    std::snprintf(buffer, sizeof(buffer), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1,
-                  tm.tm_mday);
-    return buffer;
+feature::Timer* timer() {
+    static const std::unique_ptr<feature::Timer, decltype(&feature::velyx_play_close)> state(
+        feature::velyx_play_open(strings::toUtf8((Paths::stats() / "playtime.json").native()).c_str()),
+        feature::velyx_play_close);
+    return state.get();
 }
 
-} // namespace
+void checkSave(bool ok) {
+    if (!ok) Log::warn("Playtime", "Unable to update playtime.json. Check the original file.");
+}
+}
 
 Playtime& Playtime::get() {
     static Playtime instance;
     return instance;
 }
 
-std::string Playtime::todayKey() { return dateKey(std::chrono::system_clock::now()); }
-
-void Playtime::load() {
-    days_.clear();
-
-    std::ifstream stream(playtimeFile());
-    if (!stream) return;
-
-    nlohmann::json document;
-    try {
-        stream >> document;
-    } catch (const std::exception& e) {
-        Log::warn(kLog, "playtime.json unreadable: {}", e.what());
-        return;
-    }
-    if (!document.is_object()) return;
-
-    for (const auto& [date, seconds] : document.items()) {
-        if (!seconds.is_number_integer()) continue;
-        days_.push_back(PlaytimeDay{date, seconds.get<long long>()});
-    }
-
-    std::ranges::sort(days_, [](const PlaytimeDay& a, const PlaytimeDay& b) {
-        return a.date < b.date;
-    });
-
-    if (days_.size() > kMaxDays) {
-        days_.erase(days_.begin(),
-                    days_.begin() + static_cast<std::ptrdiff_t>(days_.size() - kMaxDays));
-    }
-}
-
-void Playtime::save() const {
-    nlohmann::json document = nlohmann::json::object();
-    for (const PlaytimeDay& day : days_) document[day.date] = day.seconds;
-
-    std::error_code ec;
-    std::filesystem::create_directories(Paths::stats(), ec);
-
-    std::ofstream stream(playtimeFile());
-    if (stream) stream << document.dump(1, '\t');
-}
+void Playtime::load() { (void)timer(); }
+void Playtime::save() const { checkSave(feature::velyx_play_save(timer(), 0)); }
+void Playtime::add(long long seconds) { checkSave(feature::velyx_play_save(timer(), seconds)); }
 
 void Playtime::bind() {
-    pendingDay_ = todayKey();
-
     events().on<FrameEvent>(this, &Playtime::onFrame, EventPriority::Last);
     events().on<GameClosingEvent>(this, &Playtime::onGameClosing, EventPriority::First);
 }
 
 void Playtime::onFrame(FrameEvent& event) {
-    // A frame that took a quarter of a second is the overlay being rebuilt, not a
-    // quarter second of play; the delta is already clamped there, and this is the
-    // second place it would be believed.
-    if (event.deltaSeconds <= 0.f || event.deltaSeconds > 1.f) return;
-
-    // Midnight: what has been counted so far belongs to the day it was played on.
-    if (const std::string key = todayKey(); key != pendingDay_) {
-        commit();
-        pendingDay_ = key;
-    }
-
-    pendingSeconds_ += event.deltaSeconds;
-    sinceCommit_ += event.deltaSeconds;
-
-    // Often enough that a crash costs a minute, rarely enough that the file is not
-    // written on the render thread every second.
-    if (sinceCommit_ >= 60.f) commit();
+    checkSave(feature::velyx_play_frame(timer(), event.deltaSeconds));
 }
 
-void Playtime::onGameClosing(GameClosingEvent&) { commit(); }
-
-void Playtime::commit() {
-    sinceCommit_ = 0.f;
-
-    const auto whole = static_cast<long long>(pendingSeconds_);
-    if (whole <= 0) return;
-
-    pendingSeconds_ -= static_cast<float>(whole);
-    addOn(pendingDay_, whole);
-}
-
-long long Playtime::uncommitted() const { return static_cast<long long>(pendingSeconds_); }
-
-void Playtime::add(long long seconds) { addOn(todayKey(), seconds); }
-
-void Playtime::addOn(const std::string& key, long long seconds) {
-    if (seconds <= 0) return;
-
-    const auto it = std::ranges::find_if(days_, [&](const PlaytimeDay& d) { return d.date == key; });
-
-    if (it == days_.end()) {
-        days_.push_back(PlaytimeDay{key, seconds});
-        std::ranges::sort(days_, [](const PlaytimeDay& a, const PlaytimeDay& b) {
-            return a.date < b.date;
-        });
-    } else {
-        it->seconds += seconds;
-    }
-
-    save();
-}
-
-long long Playtime::today() const {
-    const std::string key = todayKey();
-    const auto it = std::ranges::find_if(days_, [&](const PlaytimeDay& d) { return d.date == key; });
-    return (it == days_.end() ? 0 : it->seconds) + uncommitted();
-}
-
-long long Playtime::thisWeek() const {
-    long long sum = uncommitted();
-    for (const PlaytimeDay& day : lastDays(7)) sum += day.seconds;
-    return sum;
-}
-
-long long Playtime::total() const {
-    long long sum = uncommitted();
-    for (const PlaytimeDay& day : days_) sum += day.seconds;
-    return sum;
-}
+void Playtime::onGameClosing(GameClosingEvent&) { save(); }
+long long Playtime::uncommitted() const { return feature::velyx_play_totals(timer()).uncommitted; }
+long long Playtime::today() const { return feature::velyx_play_totals(timer()).today; }
+long long Playtime::thisWeek() const { return feature::velyx_play_totals(timer()).week; }
+long long Playtime::total() const { return feature::velyx_play_totals(timer()).total; }
+long long Playtime::busiestDaySeconds() const { return feature::velyx_play_totals(timer()).peak; }
 
 std::vector<PlaytimeDay> Playtime::lastDays(int count) const {
-    std::vector<PlaytimeDay> result;
-    if (count <= 0) return result;
-
-    const auto now = std::chrono::system_clock::now();
-
-    for (int offset = count - 1; offset >= 0; --offset) {
-        const auto point = now - std::chrono::hours(24 * offset);
-        const std::string key = dateKey(point);
-
-        const auto it =
-            std::ranges::find_if(days_, [&](const PlaytimeDay& d) { return d.date == key; });
-        result.push_back(PlaytimeDay{key, it == days_.end() ? 0 : it->seconds});
-    }
-
-    return result;
-}
-
-long long Playtime::busiestDaySeconds() const {
-    long long best = 0;
-    for (const PlaytimeDay& day : days_) best = std::max(best, day.seconds);
-    return best;
+    const auto size = static_cast<size_t>(std::clamp(count, 0, 400));
+    static thread_local std::array<feature::Day, 400> rows{};
+    feature::velyx_play_days(timer(), rows.data(), size);
+    std::vector<PlaytimeDay> days;
+    days.reserve(size);
+    for (size_t i = 0; i < size; ++i) days.push_back({rows[i].date, rows[i].seconds});
+    return days;
 }
 
 std::vector<MatchRecord> Playtime::matches(size_t limit) {
-    std::vector<MatchRecord> records;
-
-    std::ifstream stream(matchesFile());
-    if (!stream) return records;
-
-    nlohmann::json document;
-    try {
-        stream >> document;
-    } catch (const std::exception&) {
-        return records;
+    // The History page is rendered every frame. Re-read only after a recorded match.
+    static thread_local uint64_t revision = 0;
+    static thread_local std::vector<MatchRecord> cache;
+    const auto current = feature::matchRevision.load();
+    if (revision != current) {
+        cache.clear();
+        if (const auto journal = feature::journal(Paths::stats() / "matches.json", false)) {
+            feature::Entry row{};
+            while (feature::velyx_journal_entry(journal.get(), cache.size(), &row)) {
+                cache.push_back({row.server, row.timestamp, row.seconds, row.kills,
+                                 row.deaths, row.blocks, row.average, row.low});
+            }
+        }
+        revision = current;
     }
-    if (!document.is_array()) return records;
-
-    for (const auto& entry : document) {
-        MatchRecord record;
-        record.server = entry.value("server", std::string{});
-        record.endedAtMs = entry.value("endedAt", 0LL);
-        record.seconds = entry.value("seconds", 0LL);
-        record.kills = entry.value("kills", 0);
-        record.deaths = entry.value("deaths", 0);
-        record.blocks = entry.value("blocks", 0.f);
-        record.averageFps = entry.value("averageFps", 0.f);
-        record.onePercentLow = entry.value("onePercentLow", 0.f);
-        records.push_back(std::move(record));
-    }
-
-    std::ranges::sort(records, [](const MatchRecord& a, const MatchRecord& b) {
-        return a.endedAtMs > b.endedAtMs;
-    });
-
-    if (records.size() > limit) records.resize(limit);
-    return records;
+    return {cache.begin(), cache.begin() + static_cast<ptrdiff_t>(std::min(limit, cache.size()))};
 }
-
 } // namespace velyx

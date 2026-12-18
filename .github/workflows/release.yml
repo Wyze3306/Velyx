@@ -1,6 +1,5 @@
 name: release
 
-# Cut a release by pushing a tag:  git tag v0.0.1 && git push origin v0.0.1
 on:
   push:
     tags: ['v*']
@@ -10,10 +9,20 @@ permissions:
 
 jobs:
   release:
-    name: Build and publish Velyx.exe and Velyx.dll
+    name: Verify and publish Windows x64
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check release version
+        shell: pwsh
+        run: |
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([^"]+)"').Groups[1].Value
+          if (!$version) { throw "Missing version" }
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag differs from Cargo.toml" }
+          if (!(Test-Path "docs/releases/$env:GITHUB_REF_NAME.md")) { throw "Missing release notes" }
 
       - name: Install Rust
         run: |
@@ -21,22 +30,23 @@ jobs:
           rustup default stable
 
       - name: Configure
-        run: cmake -B build -A x64 -DVELYX_CHANNEL=stable -DVELYX_PACK_126=ON
+        run: cmake -B build -A x64 -DVELYX_CHANNEL=stable -DVELYX_TESTS=ON -DVELYX_PACK_126=ON
 
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      # The launcher carries the client inside it, so Velyx.exe is all most
-      # people need. The DLL ships beside it for anyone injecting it themselves.
-      - name: Collect
+      - name: Test release binaries, shader import and profile catalog
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Path dist | Out-Null
-          Copy-Item build/bin/Release/Velyx.exe dist/
-          Copy-Item build/bin/Release/Velyx.dll dist/
+        run: ./tools/test-windows.ps1
+
+      - name: Check assets and generate checksums
+        run: python tools/package_release.py build/bin/Release build dist
 
       - name: Publish
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$env:GITHUB_REF_NAME" dist/Velyx.exe dist/Velyx.dll --generate-notes --title "$env:GITHUB_REF_NAME"
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $files = (Get-ChildItem -File dist).FullName
+          gh release create $tag @files --verify-tag --title "Velyx $tag" --notes-file "docs/releases/$tag.md"

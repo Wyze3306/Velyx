@@ -1,25 +1,28 @@
 #pragma once
 
 #include <filesystem>
-#include <fstream>
+#include <memory>
 #include <json/json.hpp>
+
+#include "core/Strings.hpp"
+
+extern "C" char* velyx_profile_store(const char* root, const char* request);
+extern "C" void velyx_free_profile(char* data);
 
 namespace velyx {
 
-// Replace only after the complete document has reached the temporary file.
+// Rust owns the documents and the temporary files. The C++ layer only keeps
+// the live client state and translates between it and the store's messages.
+inline nlohmann::json storeRequest(const std::filesystem::path& path,
+                                   const nlohmann::json& request) {
+    std::unique_ptr<char, decltype(&velyx_free_profile)> result(
+        velyx_profile_store(strings::toUtf8(path.native()).c_str(), request.dump().c_str()),
+        velyx_free_profile);
+    return result ? nlohmann::json::parse(result.get()) : nlohmann::json(nullptr);
+}
+
 inline bool saveJson(const std::filesystem::path& path, const nlohmann::json& json) {
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    if (ec) return false;
-    auto staging = path;
-    staging += ".new";
-    std::ofstream out(staging, std::ios::binary | std::ios::trunc);
-    if (!out) return false;
-    out << json.dump(2);
-    out.close();
-    if (!out) return false;
-    std::filesystem::rename(staging, path, ec);
-    return !ec;
+    return storeRequest(path, {{"op","writeJson"}, {"document",json}}) == true;
 }
 
 }

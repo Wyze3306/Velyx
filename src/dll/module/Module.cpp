@@ -1,4 +1,5 @@
 #include "Module.hpp"
+#include "SettingsCore.hpp"
 
 #include "core/Log.hpp"
 #include "dll/module/ModuleManager.hpp"
@@ -60,39 +61,32 @@ Module::~Module() {
     events().offOwner(this);
 }
 
+const char* Module::blockedBy() const {
+    // Ask only for the capabilities the module uses. Static reasons avoid an
+    // allocation in input handlers that only need the readiness flag.
+    rules::Availability state{};
+    state.safeMode = modules().safeMode();
+    state.essential = essential_;
+    if (rules::velyx_allow_module(state.safeMode, essential_)) {
+        state.waiting = !waitingFor_.empty() && !(waitingReady_ && waitingReady_());
+        state.needsGame = needsGame_;
+        state.needsEntities = needsEntities_;
+        if (needsGame_ && !state.waiting) {
+            state.reachable = sdk::Game::reachable();
+            state.active = state.reachable && sdk::game().available();
+            state.player = state.active && sdk::Game::packSeesPlayer();
+            state.actors = needsEntities_ && state.player && sdk::Entities::packSeesActors();
+            state.entitiesActive = state.actors && sdk::entities().available();
+        }
+    }
+    return rules::velyx_module_reason(state);
+}
+
 std::string Module::inertReason() const {
-    // Safe mode comes first because it is the thing actually in the way: it swallows
-    // every enable that is not an interface, and from the switch that is
-    // indistinguishable from a module that simply does not work.
-    if (modules().safeMode() && !essential_) {
-        return "Safe mode, after the client crashed twice";
-    }
-
-    // Then order matters: a module waiting on a hook stays quiet whatever the pack
-    // knows, so that is the honest answer even when the game is perfectly reachable.
-    if (!waitingFor_.empty() && !(waitingReady_ && waitingReady_())) {
-        return "Waiting for " + waitingFor_;
-    }
-
-    if (needsGame_ && !sdk::Game::reachable()) {
-        return "Needs a signature pack for this build of the game";
-    }
-    if (needsGame_ && !sdk::game().available()) {
-        return "Waiting for the game";
-    }
-    // Reaching the client instance and reaching the player are two different things,
-    // and the gap between them is invisible from the outside: every reading comes back
-    // empty and the element draws a row of zeroes as though that were the answer.
-    if (needsGame_ && !sdk::Game::packSeesPlayer()) {
-        return "The pack finds the game but not the player: no localPlayer offset yet";
-    }
-    if (needsEntities_ && !sdk::Entities::packSeesActors()) {
-        return "The pack finds the game but nothing in it: no entity offsets yet";
-    }
-    if (needsEntities_ && !sdk::entities().available()) {
-        return "Waiting for the game";
-    }
-    return {};
+    const auto* reason = blockedBy();
+    if (!reason) return {};
+    if (std::string_view(reason) == "Waiting for ") return reason + waitingFor_;
+    return reason;
 }
 
 void Module::addKeywords(std::vector<std::string> keywords) {
@@ -107,7 +101,8 @@ void Module::subscribe() {
 void Module::unsubscribe() { events().offOwner(this); }
 
 void Module::setEnabled(bool enabled, bool byUser) {
-    if (enabled_ == enabled || (enabled && !essential_ && modules().safeMode())) return;
+    if (enabled_ == enabled ||
+        (enabled && !rules::velyx_allow_module(modules().safeMode(), essential_))) return;
     enabled_ = enabled;
 
     if (enabled_) {
@@ -129,7 +124,8 @@ void Module::setEnabled(bool enabled, bool byUser) {
 
 nlohmann::json Module::save() const {
     nlohmann::json json;
-    if (!interfaceModule_) json["enabled"] = enabled_ && keybind_.mode == Keybind::Mode::Toggle;
+    const int state = rules::velyx_profile_enabled(interfaceModule_, static_cast<int>(keybind_.mode), enabled_);
+    if (state >= 0) json["enabled"] = state != 0;
     json["favourite"] = favourite_;
     json["keybind"] = toJson(SettingValue{keybind_});
     json["settings"] = settings.save();
@@ -152,8 +148,10 @@ void Module::load(const nlohmann::json& json) {
 
     // A profile written by an older build still carries the interfaces' own state.
     // Applying it would close the menu the moment it is used to switch profile.
-    if (!interfaceModule_ && json.contains("enabled") && json["enabled"].is_boolean()) {
-        setEnabled(json["enabled"].get<bool>(), false);
+    if (const auto it = json.find("enabled"); it != json.end() && it->is_boolean()) {
+        const int state = rules::velyx_profile_enabled(interfaceModule_, static_cast<int>(keybind_.mode),
+                                                       it->get<bool>());
+        if (state >= 0) setEnabled(state != 0, false);
     }
 }
 

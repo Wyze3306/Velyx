@@ -22,3 +22,5 @@ assets/signatures/*.json
 tools/__pycache__/
 
 /target/
+
+/dist/

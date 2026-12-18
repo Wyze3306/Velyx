@@ -93,7 +93,7 @@ public:
     // — one that cancels an event rather than merely reading it — has to ask this
     // itself: the menu saying it is waiting does not stop its subscriptions running,
     // and half a feature is often worse than none.
-    [[nodiscard]] bool inert() const { return !inertReason().empty(); }
+    [[nodiscard]] bool inert() const { return blockedBy() != nullptr; }
 
     [[nodiscard]] const ModulePermissions& permissions() const { return permissions_; }
 
@@ -161,6 +161,7 @@ protected:
     ModulePermissions& mutablePermissions() { return permissions_; }
 
 private:
+    [[nodiscard]] const char* blockedBy() const;
     void subscribe();
     void unsubscribe();
 

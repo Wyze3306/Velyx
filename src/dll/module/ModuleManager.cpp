@@ -5,7 +5,6 @@
 
 #include "core/Lang.hpp"
 #include "core/Log.hpp"
-#include "core/Strings.hpp"
 #include "dll/config/ClientConfig.hpp"
 #include "dll/hook/hooks/UserInputHook.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
@@ -16,60 +15,25 @@ namespace {
 
 constexpr const char* kLog = "Modules";
 
-// Whether the game has a line of text open in front of the player — its chat, most of
-// the time. A module bound to a plain letter has no business firing while a message is
-// being written, and the letter has every business reaching the game.
-//
-// The game's own screen name is the answer whenever the pack carries the offset that
-// reads it. Without it the chat is followed from the keys that open and close it,
-// which is not proof but covers the way it actually happens.
 std::atomic<bool> g_chatOpen{false};
 
-bool typesACharacter(int key) {
-    if (key >= '0' && key <= '9') return true;
-    if (key >= 'A' && key <= 'Z') return true;
-    if (key == VK_SPACE) return true;
-    if (key >= VK_NUMPAD0 && key <= VK_DIVIDE) return true;
-    if (key >= VK_OEM_1 && key <= VK_OEM_3) return true;
-    if (key >= VK_OEM_4 && key <= VK_OEM_8) return true;
-    return key == VK_OEM_102 || key == VK_OEM_PLUS || key == VK_OEM_COMMA ||
-           key == VK_OEM_MINUS || key == VK_OEM_PERIOD;
+rules::Stroke strokeFor(const KeyEvent& event) {
+    rules::Stroke stroke{event.key, event.ctrl, event.shift, event.alt, event.down, event.repeat, false};
+    if (!event.down || WindowHook::captureInput()) return stroke;
+
+    // Prefer a known screen. Otherwise track chat through its configured
+    // shortcut and the slash character observed by the message adapter.
+    const auto& game = sdk::game();
+    stroke.typing = game.screenKnown()
+        ? game.chatOnScreen()
+        : rules::velyx_chat_state(g_chatOpen.load(std::memory_order_relaxed),
+                                  rules::binding(config().gameChatKey), stroke);
+    g_chatOpen.store(stroke.typing, std::memory_order_relaxed);
+    return stroke;
 }
 
-// Ctrl and Alt are what tell a shortcut apart from a keystroke, so a bind carrying
-// either still answers while the chat is open — as does anything that writes nothing
-// at all, Insert and the function keys included.
-bool wouldType(const Keybind& bind) {
-    return !bind.ctrl && !bind.alt && typesACharacter(bind.key);
-}
-
-bool gameIsTyping() {
-    // With an interface open the keyboard is the client's, and the game is not
-    // reading a thing.
-    if (WindowHook::captureInput()) return false;
-
-    if (const sdk::Game& game = sdk::game(); game.screenKnown()) {
-        // The game's own answer, and it puts the guess below back on its feet too.
-        const bool chat = game.chatOnScreen();
-        g_chatOpen.store(chat, std::memory_order_relaxed);
-        return chat;
-    }
-
-    return g_chatOpen.load(std::memory_order_relaxed);
-}
-
-void followGameChat(const KeyEvent& event) {
-    if (!event.down || event.repeat || WindowHook::captureInput()) return;
-
-    if (event.key == VK_RETURN || event.key == VK_ESCAPE) {
-        g_chatOpen.store(false, std::memory_order_relaxed);
-        return;
-    }
-
-    const Keybind& chat = config().gameChatKey;
-    if (chat.bound() && event.key == chat.key && !event.ctrl && !event.alt) {
-        g_chatOpen.store(true, std::memory_order_relaxed);
-    }
+bool inScope(const Module& module, ModuleManager::Interfaces which) {
+    return rules::velyx_module_scope(module.isInterfaceModule(), static_cast<int>(which));
 }
 
 }
@@ -115,6 +79,7 @@ void ModuleManager::shutdown() {
     disableAll(Interfaces::Include);
     events().offOwner(this);
     shortcuts_.clear();
+    g_chatOpen.store(false, std::memory_order_relaxed);
     {
         const std::lock_guard<std::mutex> guard(pendingMutex_);
         pendingToggles_.clear();
@@ -168,60 +133,39 @@ std::vector<Module*> ModuleManager::enabled() const {
 std::vector<ModuleManager::SearchHit> ModuleManager::search(std::string_view query,
                                                             size_t limit) const {
     std::vector<SearchHit> hits;
-    if (query.empty()) return hits;
+    if (query.empty() || !limit) return hits;
+    const auto needle = rules::label(query);
+    const auto score = [needle](std::string_view text, int weight = 0) {
+        return rules::velyx_match_score(needle, rules::label(text), weight);
+    };
+    const auto bilingual = [&](std::string_view text, int weight = 0) {
+        const auto translated = tr(text);
+        const int base = score(text, weight);
+        return translated == text ? base : std::max(base, score(translated, weight));
+    };
 
     for (const auto& module : modules_) {
-        int best = -1;
-
-        // Both languages are searched: the names live in the source in English, but
-        // what the reader has in front of them is whatever the table says.
-        for (const std::string_view name : {std::string_view(module->name()), tr(module->name())}) {
-            if (const auto score = strings::fuzzyScore(query, name)) {
-                best = std::max(best, *score + 40);
-            }
-        }
-        for (const std::string_view text :
-             {std::string_view(module->description()), tr(module->description())}) {
-            if (const auto score = strings::fuzzyScore(query, text)) {
-                best = std::max(best, *score - 10);
-            }
-        }
-        for (const std::string& keyword : module->keywords()) {
-            if (const auto score = strings::fuzzyScore(query, keyword)) {
-                best = std::max(best, *score + 15);
-            }
-        }
-
+        int best = std::max(bilingual(module->name(), 40), bilingual(module->description(), -10));
+        for (const auto& keyword : module->keywords()) best = std::max(best, score(keyword, 15));
         if (best >= 0) hits.push_back(SearchHit{module.get(), nullptr, best});
 
         for (const Setting& setting : module->settings.list()) {
             if (!setting.hasValue() || setting.label.empty()) continue;
-
-            int settingScore = -1;
-            for (const std::string_view label :
-                 {std::string_view(setting.label), tr(setting.label)}) {
-                if (const auto score = strings::fuzzyScore(query, label)) {
-                    settingScore = std::max(settingScore, *score);
-                }
-            }
-            for (const std::string& keyword : setting.keywords) {
-                if (const auto score = strings::fuzzyScore(query, keyword)) {
-                    settingScore = std::max(settingScore, *score);
-                }
-            }
-
-            if (settingScore >= 0) {
-                hits.push_back(SearchHit{module.get(), &setting, settingScore});
-            }
+            int rank = bilingual(setting.label);
+            for (const auto& keyword : setting.keywords) rank = std::max(rank, score(keyword));
+            if (rank >= 0) hits.push_back(SearchHit{module.get(), &setting, rank});
         }
     }
 
-    std::ranges::sort(hits, [](const SearchHit& a, const SearchHit& b) {
-        if (a.score != b.score) return a.score > b.score;
-        return a.module->name() < b.module->name();
-    });
-
-    if (hits.size() > limit) hits.resize(limit);
+    const auto count = std::min(hits.size(), limit);
+    std::ranges::partial_sort(hits, hits.begin() + static_cast<std::ptrdiff_t>(count),
+        [](const SearchHit& a, const SearchHit& b) {
+            if (a.score != b.score) return a.score > b.score;
+            if (a.module != b.module) return a.module->name() < b.module->name();
+            if (!a.setting || !b.setting) return b.setting && !a.setting;
+            return a.setting->id < b.setting->id;
+        });
+    hits.resize(count);
     return hits;
 }
 
@@ -231,87 +175,41 @@ bool ModuleManager::anyInterfaceOpen() const {
     });
 }
 
-namespace {
-
-// Whether the modifiers held match the ones the bind asks for. A bind on a modifier
-// itself — FreeLook on Alt — is pressed with that modifier down by definition, so that
-// one is not compared: asked to be Alt without Alt, it could never fire.
-bool modifiersMatch(const Keybind& bind, const KeyEvent& event) {
-    const bool onCtrl = bind.key == VK_CONTROL || bind.key == VK_LCONTROL || bind.key == VK_RCONTROL;
-    const bool onShift = bind.key == VK_SHIFT || bind.key == VK_LSHIFT || bind.key == VK_RSHIFT;
-    const bool onAlt = bind.key == VK_MENU || bind.key == VK_LMENU || bind.key == VK_RMENU;
-
-    return (onCtrl || bind.ctrl == event.ctrl) && (onShift || bind.shift == event.shift) &&
-           (onAlt || bind.alt == event.alt);
-}
-
-}
-
 void ModuleManager::handleKey(KeyEvent& event) {
-    followGameChat(event);
-
-    // Only what is being pressed is held back. A release always goes through, or a
-    // module held down when the chat opened would have no way of letting go.
-    const bool typing = event.down && gameIsTyping();
-
-    // A key the client answers to is the client's. Left uncancelled it also reaches
-    // the game, which is how Ctrl+K opened the menu and made the game act on the
-    // keystroke behind it.
+    using rules::Command;
+    const auto stroke = strokeFor(event);
     bool consumed = false;
 
     if (event.down && !event.repeat) {
-        for (const Shortcut& shortcut : shortcuts_) {
-            const Keybind& bind = *shortcut.bind;
-            if (!bind.bound() || bind.key != event.key) continue;
-            if (typing && wouldType(bind)) continue;
-            if (!modifiersMatch(bind, event)) continue;
-
-            Log::debug(kLog, "shortcut fired for key {}{}", event.ctrl ? "ctrl+" : "", event.key);
+        for (const auto& shortcut : shortcuts_) {
+            if (shortcut.bind->key != event.key ||
+                rules::velyx_key_command(rules::binding(*shortcut.bind), stroke, true) != Command::Once)
+                continue;
             shortcut.action();
             consumed = true;
         }
     }
 
     for (const auto& module : modules_) {
-        const Keybind& bind = module->keybind();
-        if (!bind.bound() || bind.key != event.key) continue;
-
-        // Release a hold even if Ctrl/Alt was released first.
-        if ((event.down || bind.mode != Keybind::Mode::Hold) && !modifiersMatch(bind, event)) continue;
-
-        if (typing && wouldType(bind)) continue;
-
-        if (safeMode_ && !module->essential()) continue;
-
+        const auto& bind = module->keybind();
+        if (bind.key != event.key || !rules::velyx_allow_module(safeMode(), module->essential()))
+            continue;
+        const auto command = rules::velyx_key_command(rules::binding(bind), stroke, false);
+        if (command == Command::Pass) continue;
         consumed = true;
+        if (command == Command::Consume) continue;
 
-        switch (bind.mode) {
-            case Keybind::Mode::Toggle:
-                if (event.down && !event.repeat) {
-                    requestEnabled(module.get(), !module->enabled());
-                }
-                break;
-            case Keybind::Mode::Hold:
-                if (event.down) {
-                    requestEnabled(module.get(), true);
-                    const std::lock_guard<std::mutex> guard(pendingMutex_);
-                    std::erase_if(pendingReleases_, [&](const auto& release) {
-                        return release.first == module.get();
-                    });
-                } else {
-                    const std::lock_guard<std::mutex> guard(pendingMutex_);
-                    pendingReleases_.emplace_back(module.get(), event.key);
-                }
-                break;
-            case Keybind::Mode::Once:
-                if (event.down && !event.repeat) {
-                    requestEnabled(module.get(), true);
-                    requestEnabled(module.get(), false);
-                }
-                break;
+        // A hold's new press and cancellation of an intermediate Wine auto-
+        // repeat release must be observed atomically by the rendering thread.
+        const std::lock_guard<std::mutex> guard(pendingMutex_);
+        if (command == Command::Enable || command == Command::Disable) {
+            std::erase_if(pendingReleases_, [&](const auto& release) {
+                return release.first == module.get();
+            });
         }
+        if (command == Command::Disable) pendingReleases_.emplace_back(module.get(), event.key);
+        else pendingToggles_.emplace_back(module.get(), command);
     }
-
     if (consumed) event.cancel();
 }
 
@@ -323,11 +221,11 @@ void ModuleManager::addShortcut(const Keybind* bind, std::function<void()> actio
 void ModuleManager::requestEnabled(Module* module, bool enabled) {
     if (!module) return;
     const std::lock_guard<std::mutex> guard(pendingMutex_);
-    pendingToggles_.emplace_back(module, enabled);
+    pendingToggles_.emplace_back(module, enabled ? rules::Command::Enable : rules::Command::Disable);
 }
 
 void ModuleManager::applyPendingToggles() {
-    std::vector<std::pair<Module*, bool>> pending;
+    std::vector<Pending> pending;
     std::vector<std::pair<Module*, int>> releases;
     {
         const std::lock_guard<std::mutex> guard(pendingMutex_);
@@ -335,9 +233,11 @@ void ModuleManager::applyPendingToggles() {
         releases.swap(pendingReleases_);
     }
 
-    for (const auto& [module, enabled] : pending) {
-        if (safeMode_ && !module->essential() && enabled) continue;
-        module->setEnabled(enabled);
+    // A double tap between two frames toggles twice. The message thread
+    // never reads a stale enabled flag and cannot drop the second tap.
+    for (const auto& [module, command] : pending) {
+        module->setEnabled(rules::velyx_toggle_target(command, module->enabled()));
+        if (command == rules::Command::Once) module->setEnabled(false);
     }
 
     // A release the system still calls a press was the key repeating, not the player
@@ -375,23 +275,10 @@ void ModuleManager::setSafeMode(bool safeMode) {
 void ModuleManager::disableAll(Interfaces interfaces) {
     for (const auto& module : modules_) {
         if (!module->enabled()) continue;
-        if (interfaces == Interfaces::Leave && module->isInterfaceModule()) continue;
+        if (!inScope(*module, interfaces)) continue;
 
         module->setEnabled(false, false);
     }
-}
-
-namespace {
-
-bool inScope(const Module& module, ModuleManager::Interfaces which) {
-    switch (which) {
-        case ModuleManager::Interfaces::Leave:   return !module.isInterfaceModule();
-        case ModuleManager::Interfaces::Only:    return module.isInterfaceModule();
-        case ModuleManager::Interfaces::Include: return true;
-    }
-    return true;
-}
-
 }
 
 nlohmann::json ModuleManager::save(Interfaces which) const {

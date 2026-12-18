@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -133,6 +135,10 @@ public:
 private:
     Setting& add(Setting setting);
 
+    // Setting IDs are immutable after registration. One-based slots keep the
+    // index valid as the vector grows without a second copy of each string.
+    std::array<std::uint8_t, 64> slots_{};
+    [[nodiscard]] std::size_t slot(std::string_view id) const;
     std::vector<Setting> settings_;
 };
 

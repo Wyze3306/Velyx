@@ -95,6 +95,8 @@ pub struct Instance {
     #[serde(default = "global")]
     pub profile: String,
     #[serde(default)]
+    pub guided: bool,
+    #[serde(default)]
     pub last_played_ms: u64,
     #[serde(default)]
     pub total_play_seconds: u64,
@@ -122,6 +124,7 @@ impl Instance {
             application_id: String::new(),
             inject_velyx: true,
             profile: global(),
+            guided: false,
             last_played_ms: 0,
             total_play_seconds: 0,
             archived: false,
@@ -180,6 +183,10 @@ pub struct Library {
     pub session_instance: String,
     #[serde(default)]
     pub session_users: String,
+    #[serde(default)]
+    pub preferences: Option<crate::welcome::Preferences>,
+    #[serde(default)]
+    pub welcome_done: bool,
 }
 
 impl Default for Library {
@@ -197,6 +204,8 @@ impl Default for Library {
             group: Vec::new(),
             session_instance: String::new(),
             session_users: String::new(),
+            preferences: None,
+            welcome_done: false,
         }
     }
 }

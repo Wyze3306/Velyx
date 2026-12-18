@@ -31,6 +31,7 @@ public:
 
     [[nodiscard]] Rect bounds() const { return lastBounds_; }
 
+    // The editor moves the top-left corner, independent of the saved anchor.
     void moveTo(Vec2 screenPosition, Vec2 screenSize);
 
     void reanchorToNearestEdge(Vec2 screenSize);

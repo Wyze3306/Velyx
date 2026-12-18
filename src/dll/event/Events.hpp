@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
+#include "dll/render/ColorMatrix.hpp"
 #include <string>
 
 #include "core/Color.hpp"
@@ -19,6 +21,20 @@ struct FrameEvent : Event {
     Vec2 screenSize;
     // Consumed by the final pacing pass. Zero leaves the window cap unchanged.
     int batteryFpsLimit = 0;
+};
+
+// Combine colour-only effects before drawing the HUD. A full-screen GPU copy
+// is only needed when the resulting matrix actually changes the image.
+struct ColourPassEvent : Event {
+    float deltaSeconds = 0.f;
+    bool guiOpen = false;
+    ColorMatrix matrix = kIdentityMatrix;
+
+    void append(const float* coefficients) {
+        ColorMatrix next;
+        std::copy_n(coefficients, next.size(), next.begin());
+        matrix = matrix == kIdentityMatrix ? next : multiply(matrix, next);
+    }
 };
 
 struct RenderEvent : Event {

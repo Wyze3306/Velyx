@@ -1,7 +1,9 @@
 #include "Setting.hpp"
-
+#include "SettingsCore.hpp"
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include "core/Log.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
@@ -11,13 +13,24 @@ namespace {
 constexpr const char* kLog = "Settings";
 }
 
+// Only built-in IDs are indexed. Always verify the full string on a hit.
+// Callers use a linear fallback if the table no longer has a free slot.
+std::size_t Settings::slot(std::string_view id) const {
+    auto pos = (id.size() * 19u + id.front() * 31u + id.back()) % slots_.size();
+    while (const auto index = slots_[pos]) {
+        if (settings_[index - 1].id == id) break;
+        pos = (pos + 1) % slots_.size();
+    }
+    return pos;
+}
+
 Setting& Settings::add(Setting setting) {
     if (!setting.id.empty() && has(setting.id)) {
-
         throw std::runtime_error("duplicate setting id: " + setting.id);
     }
-
-    settings_.push_back(std::move(setting));
+    const auto& added = settings_.emplace_back(std::move(setting));
+    if (!added.id.empty() && settings_.size() < slots_.size())
+        slots_[slot(added.id)] = static_cast<std::uint8_t>(settings_.size());
     return settings_.back();
 }
 
@@ -142,13 +155,45 @@ Setting& Settings::button(std::string id, std::string label, std::function<void(
 }
 
 Setting* Settings::find(std::string_view id) {
-    const auto it = std::ranges::find_if(settings_, [&](const Setting& s) { return s.id == id; });
-    return it == settings_.end() ? nullptr : &*it;
+    return const_cast<Setting*>(std::as_const(*this).find(id));
 }
 
 const Setting* Settings::find(std::string_view id) const {
-    const auto it = std::ranges::find_if(settings_, [&](const Setting& s) { return s.id == id; });
+    if (!id.empty() && settings_.size() < slots_.size()) {
+        const auto index = slots_[slot(id)];
+        return index == 0 ? nullptr : &settings_[index - 1];
+    }
+    const auto it = std::ranges::find(settings_, id, &Setting::id);
     return it == settings_.end() ? nullptr : &*it;
+}
+
+namespace {
+SettingValue bounded(const Setting& setting, const SettingValue& value) {
+    switch (setting.type) {
+        case SettingType::Slider:
+            return static_cast<float>(rules::velyx_setting_number(
+                std::get<float>(value), std::get<float>(setting.value), setting.min, setting.max, false));
+        case SettingType::IntSlider:
+            return static_cast<int>(rules::velyx_setting_number(
+                std::get<int>(value), std::get<int>(setting.value), setting.min, setting.max, true));
+        case SettingType::Dropdown:
+            if (!setting.options.empty() &&
+                std::ranges::find(setting.options, std::get<std::string>(value)) == setting.options.end())
+                return setting.fallback;
+            break;
+        case SettingType::Position:
+            return rules::fromPoint(rules::velyx_setting_position(
+                rules::point(std::get<Vec2>(value)), rules::point(std::get<Vec2>(setting.value))));
+        case SettingType::Keybind: {
+            const auto& b = std::get<Keybind>(value);
+            const auto out = rules::velyx_setting_bind(b.key, static_cast<int>(b.mode),
+                b.ctrl, b.shift, b.alt, rules::binding(std::get<Keybind>(setting.value)));
+            return Keybind{out.key, out.ctrl, out.shift, out.alt, static_cast<Keybind::Mode>(out.mode)};
+        }
+        default: break;
+    }
+    return value;
+}
 }
 
 bool Settings::set(std::string_view id, const SettingValue& value) {
@@ -160,7 +205,7 @@ bool Settings::set(std::string_view id, const SettingValue& value) {
         return false;
     }
 
-    setting->value = value;
+    setting->value = bounded(*setting, value);
     if (setting->onChange) setting->onChange();
     return true;
 }
@@ -209,31 +254,30 @@ SettingValue fromJson(const nlohmann::json& json, const SettingValue& fallback) 
                     return std::monostate{};
                 } else if constexpr (std::is_same_v<T, Color>) {
                     if (!json.is_string()) return held;
-                    return Color::fromHex(json.get<std::string>(), held);
+                    const auto& text = json.get_ref<const std::string&>();
+                    std::uint8_t channels[4]{};
+                    if (!rules::velyx_setting_colour(rules::label(text), channels)) return held;
+                    return Color::rgb8(channels[0], channels[1], channels[2], channels[3]);
                 } else if constexpr (std::is_same_v<T, Keybind>) {
                     if (!json.is_object()) return held;
-                    Keybind bind = held;
-                    bind.key = json.value("key", bind.key);
-                    bind.ctrl = json.value("ctrl", bind.ctrl);
-                    bind.shift = json.value("shift", bind.shift);
-                    bind.alt = json.value("alt", bind.alt);
-                    bind.mode = static_cast<Keybind::Mode>(
-                        json.value("mode", static_cast<int>(bind.mode)));
-                    if (bind.key < 0 || bind.key > 255 || bind.mode < Keybind::Mode::Toggle ||
-                        bind.mode > Keybind::Mode::Once) return held;
-                    return bind;
+                    const auto out = rules::velyx_setting_bind(
+                        json.value("key", static_cast<double>(held.key)),
+                        json.value("mode", static_cast<double>(held.mode)),
+                        json.value("ctrl", held.ctrl), json.value("shift", held.shift),
+                        json.value("alt", held.alt), rules::binding(held));
+                    return Keybind{out.key, out.ctrl, out.shift, out.alt,
+                                   static_cast<Keybind::Mode>(out.mode)};
                 } else if constexpr (std::is_same_v<T, Vec2>) {
                     if (!json.is_object()) return held;
-                    const auto x = json.value("x", held.x);
-                    const auto y = json.value("y", held.y);
-                    if (!std::isfinite(x) || !std::isfinite(y)) return held;
-                    return Vec2{clamp(x, 0.f, 1.f), clamp(y, 0.f, 1.f)};
+                    return rules::fromPoint(rules::velyx_setting_position(
+                        {json.value("x", held.x), json.value("y", held.y)}, rules::point(held)));
                 } else if constexpr (std::is_same_v<T, bool>) {
                     return json.is_boolean() ? json.get<bool>() : held;
-                } else if constexpr (std::is_same_v<T, int>) {
-                    return json.is_number() ? json.get<int>() : held;
-                } else if constexpr (std::is_same_v<T, float>) {
-                    return json.is_number() ? json.get<float>() : held;
+                } else if constexpr (std::is_arithmetic_v<T>) {
+                    if (!json.is_number()) return held;
+                    return static_cast<T>(rules::velyx_setting_number(
+                        json.get<double>(), held, std::numeric_limits<T>::lowest(),
+                        std::numeric_limits<T>::max(), std::is_integral_v<T>));
                 } else {
                     return json.is_string() ? json.get<std::string>() : held;
                 }
@@ -264,25 +308,7 @@ void Settings::load(const nlohmann::json& json) {
         const auto it = json.find(setting.id);
         if (it == json.end()) continue;
 
-        setting.value = fromJson(*it, setting.value);
-
-        if (setting.type == SettingType::Slider) {
-            if (auto* held = std::get_if<float>(&setting.value)) {
-                *held = clamp(*held, setting.min, setting.max);
-            }
-        } else if (setting.type == SettingType::IntSlider) {
-            if (auto* held = std::get_if<int>(&setting.value)) {
-                *held = clamp(*held, static_cast<int>(setting.min), static_cast<int>(setting.max));
-            }
-        } else if (setting.type == SettingType::Dropdown) {
-            if (auto* held = std::get_if<std::string>(&setting.value)) {
-                if (!setting.options.empty() &&
-                    std::ranges::find(setting.options, *held) == setting.options.end()) {
-                    *held = std::get<std::string>(setting.fallback);
-                }
-            }
-        }
-
+        setting.value = bounded(setting, fromJson(*it, setting.value));
         if (setting.onChange) setting.onChange();
     }
 }

@@ -129,6 +129,12 @@ fn install(
     let result = files::replace(stage, &dest, || {
         platform::register(root, &mut next.instances[index], true)?;
         registered = next.instances[index].kind == Kind::Uwp;
+        if index == library.instances.len()
+            && let Some(prefs) = library.preferences
+        {
+            next.instances[index].profile = prefs.install(root, &next.instances[index])?;
+            next.instances[index].guided = true;
+        }
         next.save(root)?;
         *library = next;
         Ok(())

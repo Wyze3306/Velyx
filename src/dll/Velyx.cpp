@@ -322,6 +322,14 @@ void Velyx::presentFrame(IDXGISwapChain* swapChain) {
         render.screenSize = screenSize_;
         render.deltaSeconds = delta_;
         render.guiOpen = WindowHook::captureInput();
+        ColourPassEvent pass;
+        pass.guiOpen = render.guiOpen;
+        pass.deltaSeconds = delta_;
+        events().emit(pass);
+        if (pass.matrix != kIdentityMatrix) {
+            renderer_.colorMatrix(Rect::fromSize(0.f, 0.f, screenSize_.x, screenSize_.y),
+                                  pass.matrix.data());
+        }
         events().emit(render);
 
         RenderTopEvent top;

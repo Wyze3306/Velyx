@@ -1,11 +1,13 @@
 #include "Screenshot.hpp"
+#include "FeatureCore.hpp"
+#include "Services.hpp"
 
 #include <windows.h>
 #include <shellapi.h>
 #include <wincodec.h>
 
 #include <algorithm>
-#include <cstring>
+#include <json/json.hpp>
 #include <chrono>
 #include <vector>
 
@@ -19,6 +21,7 @@ namespace velyx::screenshot {
 namespace {
 
 constexpr const char* kLog = "Screenshot";
+std::atomic_uint64_t revision{};
 
 std::tm localNow() {
     const auto now = std::chrono::system_clock::now();
@@ -42,11 +45,17 @@ std::filesystem::path suggestedPath(std::string_view server) {
     char day[16]{};
     std::snprintf(day, sizeof(day), "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
 
-    char name[32]{};
+    char name[48]{};
     std::snprintf(name, sizeof(name), "velyx-%02d%02d%02d.png", tm.tm_hour, tm.tm_min, tm.tm_sec);
 
     const std::string folder = server.empty() ? "Solo" : Paths::sanitize(server);
-    return Paths::screenshots() / folder / day / name;
+    const auto directory = Paths::screenshots() / strings::toUtf16(folder) / day;
+    std::error_code ec;
+    for (unsigned index = 1; std::filesystem::exists(directory / name, ec) && !ec; ++index) {
+        std::snprintf(name, sizeof(name), "velyx-%02d%02d%02d-%u.png",
+                      tm.tm_hour, tm.tm_min, tm.tm_sec, index);
+    }
+    return directory / name;
 }
 
 Result capture(const std::filesystem::path& destination) {
@@ -81,14 +90,10 @@ Result capture(const std::filesystem::path& destination) {
     }
 
     std::vector<uint8_t> pixels(static_cast<size_t>(width) * height * 4);
-    for (UINT32 y = 0; y < height; ++y) {
-        const uint8_t* sourceRow = mapped.bits + static_cast<size_t>(y) * mapped.pitch;
-        uint8_t* destinationRow = pixels.data() + static_cast<size_t>(y) * width * 4;
-
-        std::memcpy(destinationRow, sourceRow, static_cast<size_t>(width) * 4);
-        for (UINT32 x = 0; x < width; ++x) destinationRow[x * 4 + 3] = 0xFF;
-    }
+    const bool copied = feature::velyx_capture_bgra(
+        mapped.bits, mapped.pitch, pixels.data(), width, height);
     staging->Unmap();
+    if (!copied) return fail("invalid capture stride");
 
     std::error_code ec;
     std::filesystem::create_directories(destination.parent_path(), ec);
@@ -103,7 +108,7 @@ Result capture(const std::filesystem::path& destination) {
     ComPtr<IWICStream> stream;
     if (FAILED(wic->CreateStream(stream.put())) ||
         FAILED(stream->InitializeFromFilename(destination.wstring().c_str(), GENERIC_WRITE))) {
-        return fail("could not write to " + destination.string());
+        return fail("could not write to " + strings::toUtf8(destination.native()));
     }
 
     ComPtr<IWICBitmapEncoder> encoder;
@@ -130,40 +135,37 @@ Result capture(const std::filesystem::path& destination) {
         return fail("PNG encoding interrupted");
     }
 
-    Log::info(kLog, "screenshot saved to {}", destination.string());
+    ++revision;
+    Log::info(kLog, "screenshot saved");
     return Result{true, destination, {}};
 }
 
 std::vector<Entry> gallery(size_t limit) {
-    std::vector<Entry> entries;
-
-    std::error_code ec;
-    if (!std::filesystem::exists(Paths::screenshots(), ec)) return entries;
-
-    for (const auto& item :
-         std::filesystem::recursive_directory_iterator(Paths::screenshots(), ec)) {
-        if (!item.is_regular_file(ec)) continue;
-        if (strings::toLower(item.path().extension().string()) != ".png") continue;
-
-        Entry entry;
-        entry.path = item.path();
-        entry.sizeBytes = static_cast<long long>(item.file_size(ec));
-
-        const auto day = item.path().parent_path();
-        entry.day = day.filename().string();
-        entry.server = day.parent_path().filename().string();
-
-        const auto written = std::filesystem::last_write_time(item.path(), ec);
-        entry.modifiedMs = static_cast<long long>(written.time_since_epoch().count() / 10000);
-
-        entries.push_back(std::move(entry));
+    // A cached page avoids walking the whole capture tree on every render.
+    static thread_local std::vector<Entry> cache;
+    static thread_local size_t cachedLimit = 0;
+    static thread_local uint64_t cachedRevision = 0;
+    static thread_local std::chrono::steady_clock::time_point expiry;
+    const auto now = std::chrono::steady_clock::now();
+    const auto current = revision.load();
+    if (now >= expiry || limit != cachedLimit || current != cachedRevision) {
+        cache.clear();
+        const auto path = strings::toUtf8(Paths::screenshots().native());
+        const auto list = feature::take(feature::velyx_gallery(path.c_str(), limit));
+        for (const auto& row : nlohmann::json::parse(list)) {
+            cache.push_back({strings::toUtf16(row.value("path", "")),
+                             row.value("server", ""), row.value("day", ""),
+                             row.value("size", 0LL), row.value("modified", 0LL)});
+        }
+        cachedLimit = limit;
+        cachedRevision = current;
+        expiry = now + std::chrono::seconds(2);
     }
-
-    std::ranges::sort(entries, [](const Entry& a, const Entry& b) {
-        return a.modifiedMs > b.modifiedMs;
-    });
-
-    if (entries.size() > limit) entries.resize(limit);
+    auto entries = cache;
+    const auto& privacy = Privacy::get();
+    if (privacy.hideServerAddress) {
+        for (auto& shot : entries) shot.server = privacy.maskAddress(shot.server);
+    }
     return entries;
 }
 

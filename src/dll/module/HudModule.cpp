@@ -1,4 +1,5 @@
 #include "HudModule.hpp"
+#include "SettingsCore.hpp"
 
 #include <array>
 
@@ -14,21 +15,6 @@ constexpr std::array<const char*, 9> kAnchorLabels{
     "Middle left", "Centre", "Middle right",
     "Bottom left", "Bottom centre", "Bottom right",
 };
-
-Vec2 anchorFraction(HudAnchor anchor) {
-    switch (anchor) {
-        case HudAnchor::TopLeft:      return {0.f, 0.f};
-        case HudAnchor::TopCenter:    return {0.5f, 0.f};
-        case HudAnchor::TopRight:     return {1.f, 0.f};
-        case HudAnchor::MiddleLeft:   return {0.f, 0.5f};
-        case HudAnchor::Center:       return {0.5f, 0.5f};
-        case HudAnchor::MiddleRight:  return {1.f, 0.5f};
-        case HudAnchor::BottomLeft:   return {0.f, 1.f};
-        case HudAnchor::BottomCenter: return {0.5f, 1.f};
-        case HudAnchor::BottomRight:  return {1.f, 1.f};
-    }
-    return {0.f, 0.f};
-}
 
 }
 
@@ -106,7 +92,7 @@ Vec2 HudModule::normalisedPosition() const {
 }
 
 HudAnchor HudModule::anchor() const {
-    return anchorFromLabel(settings.value<std::string>("anchor", "Top left"));
+    return anchorFromLabel(settings.get<std::string>("anchor"));
 }
 
 float HudModule::scale() const { return settings.value<float>("scale", 1.f); }
@@ -140,41 +126,29 @@ FontSpec HudModule::fontFor(float sizeMultiplier, FontWeight weight) const {
 }
 
 Rect HudModule::computeBounds(Vec2 size, Vec2 screenSize) const {
-    const Vec2 fraction = normalisedPosition();
-    const Vec2 anchorPoint{fraction.x * screenSize.x, fraction.y * screenSize.y};
-    const Vec2 origin = anchorFraction(anchor());
-
-    const Vec2 topLeft{anchorPoint.x - size.x * origin.x, anchorPoint.y - size.y * origin.y};
-    return Rect::fromSize(topLeft.x, topLeft.y, size.x, size.y);
+    const auto at = rules::velyx_hud_corner(rules::point(normalisedPosition()),
+        rules::point(size), rules::point(screenSize), static_cast<int>(anchor()));
+    return Rect::fromSize(at.x, at.y, size.x, size.y);
 }
 
 void HudModule::moveTo(Vec2 screenPosition, Vec2 screenSize) {
-    if (screenSize.x <= 0.f || screenSize.y <= 0.f) return;
-
-    settings.set("position", SettingValue{Vec2{clamp(screenPosition.x / screenSize.x, 0.f, 1.f),
-                                               clamp(screenPosition.y / screenSize.y, 0.f, 1.f)}});
+    const auto size = lastBounds_.size();
+    const auto placed = rules::velyx_hud_place(rules::point(screenPosition), rules::point(size),
+        rules::point(screenSize), static_cast<int>(anchor()));
+    if (placed.anchor < 0) return;
+    settings.set("position", rules::fromPoint(placed.position));
+    // A drag may end before the next render. Re-anchoring then uses the new bounds.
+    lastBounds_ = Rect::fromSize(placed.corner.x, placed.corner.y, size.x, size.y);
 }
 
-// Re-anchoring must not move the element: the stored fraction is recomputed so
-// the rectangle stays exactly where it was dropped.
 void HudModule::reanchorToNearestEdge(Vec2 screenSize) {
-    if (screenSize.x <= 0.f || screenSize.y <= 0.f) return;
-
-    const Vec2 center = lastBounds_.center();
-    const float x = center.x / screenSize.x;
-    const float y = center.y / screenSize.y;
-
-    const int column = x < 0.33f ? 0 : (x < 0.67f ? 1 : 2);
-    const int row = y < 0.33f ? 0 : (y < 0.67f ? 1 : 2);
-    const auto newAnchor = static_cast<HudAnchor>(row * 3 + column);
-
-    const Vec2 origin = anchorFraction(newAnchor);
-    const Vec2 anchorPoint{lastBounds_.left + lastBounds_.width() * origin.x,
-                           lastBounds_.top + lastBounds_.height() * origin.y};
-
-    settings.set("anchor", SettingValue{std::string(anchorLabel(newAnchor))});
-    settings.set("position", SettingValue{Vec2{anchorPoint.x / screenSize.x,
-                                               anchorPoint.y / screenSize.y}});
+    const auto size = lastBounds_.size();
+    const auto placed = rules::velyx_hud_place(rules::point(lastBounds_.topLeft()),
+        rules::point(size), rules::point(screenSize), -1);
+    if (placed.anchor < 0) return;
+    settings.set("anchor", std::string(anchorLabel(static_cast<HudAnchor>(placed.anchor))));
+    settings.set("position", rules::fromPoint(placed.position));
+    lastBounds_ = Rect::fromSize(placed.corner.x, placed.corner.y, size.x, size.y);
 }
 
 void HudModule::onRender(RenderEvent& event) {
