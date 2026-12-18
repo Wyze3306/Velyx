@@ -10,6 +10,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 #include "core/Log.hpp"
@@ -640,12 +641,24 @@ bool Renderer::prepareLookup(const std::uint8_t* lut, std::uint64_t revision) {
                                           reinterpret_cast<void**>(device.put()));
     if (FAILED(hr)) return unavailable(hr);
 
-    // Red advances by one texel, green by one row and blue by one plane.
+    // Profile and preview indices advance R first. Direct2D addresses B first
+    // (R is the plane), while each texel still contains RGBA. Transpose only
+    // at upload, once per revision or device recreation.
     constexpr UINT32 edge = 17;
     constexpr UINT32 extents[]{edge, edge, edge};
     constexpr UINT32 strides[]{4 * edge, 4 * edge * edge};
+    std::array<BYTE, edge * edge * edge * 4> volume;
+    for (UINT32 r = 0; r < edge; ++r) {
+        for (UINT32 g = 0; g < edge; ++g) {
+            for (UINT32 b = 0; b < edge; ++b) {
+                const auto source = 4 * (r + edge * (g + edge * b));
+                const auto destination = 4 * (b + edge * (g + edge * r));
+                std::memcpy(volume.data() + destination, lut + source, 4);
+            }
+        }
+    }
     ComPtr<ID2D1LookupTable3D> table;
-    hr = device->CreateLookupTable3D(D2D1_BUFFER_PRECISION_8BPC_UNORM, extents, lut,
+    hr = device->CreateLookupTable3D(D2D1_BUFFER_PRECISION_8BPC_UNORM, extents, volume.data(),
                                      strides[1] * edge, strides, table.put());
     if (FAILED(hr)) return unavailable(hr);
 

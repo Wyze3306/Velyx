@@ -25,7 +25,7 @@ void require(HRESULT hr, const char* operation) {
 
 using Table = std::array<BYTE, 17 * 17 * 17 * 4>;
 using Pixel = std::array<int, 3>;
-using Stripe = std::array<Pixel, 3>;
+using Stripe = std::array<Pixel, 4>;
 
 Table rotation(bool reverse) {
     Table lut{};
@@ -73,19 +73,20 @@ int test() {
     const auto staging = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, format);
     ComPtr<ID2D1Bitmap1> target, readback;
-    require(context->CreateBitmap({12, 4}, nullptr, 0, surface, target.put()), "surface");
-    require(context->CreateBitmap({12, 4}, nullptr, 0, staging, readback.put()), "staging");
+    require(context->CreateBitmap({16, 4}, nullptr, 0, surface, target.put()), "surface");
+    require(context->CreateBitmap({16, 4}, nullptr, 0, staging, readback.put()), "staging");
 
     Renderer renderer;
     const auto draw = [&](const BYTE* table, std::uint64_t revision,
                           const ColorMatrix& matrix, const Stripe& expected) {
         context->SetTarget(target.get());
         context->BeginDraw();
-        if (!renderer.begin(context.get(), {12, 4}, 0.016f)) throw Failure{E_FAIL, "renderer begin"};
+        if (!renderer.begin(context.get(), {16, 4}, 0.016f)) throw Failure{E_FAIL, "renderer begin"};
         renderer.fillRect({0, 0, 4, 4}, Color::rgb8(255, 0, 0));
         renderer.fillRect({4, 0, 8, 4}, Color::rgb8(0, 255, 0));
         renderer.fillRect({8, 0, 12, 4}, Color::rgb8(0, 0, 255));
-        renderer.colorMatrix({0, 0, 12, 4}, matrix.data(), table, revision);
+        renderer.fillRect({12, 0, 16, 4}, Color::rgb8(53, 147, 213));
+        renderer.colorMatrix({0, 0, 16, 4}, matrix.data(), table, revision);
         renderer.end();
         require(context->EndDraw(), "draw");
         context->SetTarget(nullptr);
@@ -111,12 +112,12 @@ int test() {
     constexpr Pixel red{255,0,0}, green{0,255,0}, blue{0,0,255}, dim{128,0,0};
     ColorMatrix halfRed = kIdentityMatrix;
     halfRed[0] = 0.5f;
-    draw(lut.data(), 0, kIdentityMatrix, {blue, red, green});
-    draw(lut.data(), 0, halfRed, {blue, dim, green}); // LUT must precede the matrix.
-    draw(rotation(true).data(), 1, kIdentityMatrix, {green, blue, red});
-    draw(nullptr, 0, halfRed, {dim, green, blue});
+    draw(lut.data(), 0, kIdentityMatrix, {blue, red, green, Pixel{147,213,53}});
+    draw(lut.data(), 0, halfRed, {blue, dim, green, Pixel{74,213,53}}); // LUT must precede the matrix.
+    draw(rotation(true).data(), 1, kIdentityMatrix, {green, blue, red, Pixel{213,53,147}});
+    draw(nullptr, 0, halfRed, {dim, green, blue, Pixel{27,147,213}});
     renderer.onDeviceLost();
-    draw(lut.data(), 1, kIdentityMatrix, {blue, red, green});
+    draw(lut.data(), 1, kIdentityMatrix, {blue, red, green, Pixel{147,213,53}});
     std::puts("WARP LUT axes, composition, revision, disable and reset passed");
     return 0;
 }

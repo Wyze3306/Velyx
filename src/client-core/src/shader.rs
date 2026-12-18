@@ -27,7 +27,7 @@ pub struct JavaShader {
     pub lut: String,
 }
 
-/// Direct2D uses red as the fastest varying axis, then green and blue.
+/// Profiles vary red fastest. The renderer transposes the axes at Direct2D upload.
 pub fn grid(i: usize) -> [f32; 3] {
     [i % EDGE, i / EDGE % EDGE, i / (EDGE * EDGE)].map(|x| x as f32 / (EDGE - 1) as f32)
 }
