@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="#fff">
+  <!-- The same block for one colour. Only the opacity counts: Velyx tints it. -->
+  <path opacity=".55" d="M50 5 91 27.5 50 50 9 27.5Z"/>
+  <path d="M9 32 30 43.5 50 72.5V95ZM91 32 70 43.5 50 72.5V95Z"/>
+  <path opacity=".22" d="M9 37V72.5L45 92.300ZM91 37V72.5L55 92.300ZM34.200 45.200 50 54V69ZM65.800 45.200 50 54V69Z"/>
+</svg>

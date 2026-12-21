@@ -24,9 +24,7 @@ fn main() {
         std::process::exit(command::run(&arguments, &settings));
     }
 
-    let icon = eframe::icon_data::from_png_bytes(include_bytes!(
-        "../../../assets/icon_with_background.png"
-    ));
+    let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/icon_window.png"));
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size(window::SIZE)

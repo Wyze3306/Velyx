@@ -127,8 +127,7 @@ void Onboarding::drawWelcome(const Rect& body) {
     const Rect mark{body.left, body.top + 2.f, body.left + 34.f, body.top + 36.f};
     float titleLeft = body.left;
 
-    if (ID2D1Bitmap1* icon = gui.renderer().image(markFile)) {
-        gui.renderer().drawImage(icon, mark);
+    if (gui.renderer().drawLogo(markFile, mark, active.liveAccent())) {
         titleLeft = mark.right + 14.f;
     }
 

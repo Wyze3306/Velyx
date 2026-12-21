@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- A block whose two faces fold into a V. The first shape hides the seams. -->
+  <path fill="#4B3A8C" d="M50 5 91 27.5V72.5L50 95 9 72.5V27.5Z"/>
+  <path fill="#34276B" d="M50 49 91 27.5V72.5L50 95Z"/>
+  <path fill="#E6DCFF" d="M50 5 91 27.5 50 50 9 27.5Z"/>
+  <path fill="#BCA6FF" d="M9 27.5 29.5 38.750 50 72.5V95Z"/>
+  <path fill="#8F70F2" d="M91 27.5 70.5 38.750 50 72.5V95Z"/>
+</svg>

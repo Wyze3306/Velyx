@@ -28,7 +28,6 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
 .head,.controls,.statusline,.pane-title{justify-content:space-between}
 .head{height:var(--nav);display:grid;grid-template-columns:1fr auto 1fr}
 .brand{font-size:29px;font-weight:700;letter-spacing:-1.45px;gap:10px;justify-self:start}
-.brand img{border-radius:29%;box-shadow:0 3px 8px #5533b31a}
 #nav{gap:clamp(22px,3vw,44px);font-size:15px;color:#494462}
 #nav a{padding:10px 0}
 #nav a:hover,#nav a[aria-current],.github:hover,#lang:hover,.foot a:hover,summary:hover{color:var(--accent)}

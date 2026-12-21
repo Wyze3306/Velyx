@@ -163,9 +163,8 @@ pub fn scene(dark: bool) -> Vec<u32> {
 /// Fill 240 x 44 premultiplied BGRA pixels, the format Direct2D uploads.
 /// The logo as coverage only, `side` pixels square, cropped to its drawing.
 ///
-/// The source is a large thin-lined picture shown at the size of an icon. Averaging
-/// every source pixel keeps the line whole where sampling would leave specks, and
-/// the gain gives back the weight that averaging takes away.
+/// The source is a large picture shown at the size of an icon. Averaging every source
+/// pixel keeps its edges smooth, and its faces keep the opacity that tells them apart.
 pub fn logo_mask(pixels: &[u8], width: usize, height: usize, side: usize) -> Option<Vec<u8>> {
     if side == 0 || width == 0 || height == 0 || pixels.len() != width * height * 4 {
         return None;
@@ -204,7 +203,7 @@ pub fn logo_mask(pixels: &[u8], width: usize, height: usize, side: usize) -> Opt
                     sum += alpha(x as usize, y as usize) as f32 * overlap(x0, x) * overlap(y0, y);
                 }
             }
-            mask.push((sum / (step * step) * 1.7).min(255.) as u8);
+            mask.push((sum / (step * step)).round().min(255.) as u8);
         }
     }
     Some(mask)
@@ -257,17 +256,22 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_is_cropped_and_keeps_its_thin_lines() {
-        // A one-pixel vertical line in the middle of a much larger picture.
+    fn the_logo_is_cropped_and_keeps_its_shades() {
+        // Two faces side by side in the middle of a much larger picture.
         let mut pixels = vec![0; 64 * 64 * 4];
         for y in 16..48 {
-            pixels[(y * 64 + 30) * 4 + 3] = 255;
+            for x in 16..48 {
+                pixels[(y * 64 + x) * 4 + 3] = if x < 32 { 255 } else { 140 };
+            }
         }
         let mask = logo_mask(&pixels, 64, 64, 8).unwrap();
-        for row in 0..8 {
-            let line: u32 = mask[row * 8..row * 8 + 8].iter().map(|v| *v as u32).sum();
-            assert!(line > 60, "row {row}: {line}");
+        for row in 1..7 {
+            assert_eq!(
+                mask[row * 8 + 1..row * 8 + 7],
+                [255, 255, 255, 140, 140, 140]
+            );
         }
+        assert!(mask[0] > 150, "cropped to its drawing");
         assert!(logo_mask(&[0; 64], 4, 4, 8).is_none());
         assert!(logo_mask(&[0; 3], 4, 4, 8).is_none());
     }
