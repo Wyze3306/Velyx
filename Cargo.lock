@@ -2424,6 +2424,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "velyx-injector"
+version = "0.4.1"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "image",
+ "serde",
+ "serde_json",
+ "velyx-client-core",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "velyx-launcher"
 version = "0.4.1"
 dependencies = [

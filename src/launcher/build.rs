@@ -1,7 +1,10 @@
 use std::{env, fs, path::Path};
 
+include!("../../cmake/link_native.rs");
+
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(bundled)");
+    println!("cargo:rerun-if-changed=../../cmake/link_native.rs");
     for key in ["VELYX_BRIDGE", "VELYX_CORE", "VELYX_DLL", "VELYX_ICON"] {
         println!("cargo:rerun-if-env-changed={key}");
     }
@@ -11,35 +14,7 @@ fn main() {
     };
     println!("cargo:rustc-cfg=bundled");
     println!("cargo:rerun-if-changed={dll}");
-    for key in ["VELYX_BRIDGE", "VELYX_CORE", "VELYX_ICON"] {
-        let path = env::var(key).unwrap();
-        println!("cargo:rerun-if-changed={path}");
-        println!("cargo:rustc-link-arg={path}");
-    }
-    if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
-        for lib in [
-            "stdc++",
-            "winpthread",
-            "gcc",
-            "gcc_eh",
-            "mingwex",
-            "msvcrt",
-            "mingwex",
-            "msvcrt",
-        ] {
-            println!("cargo:rustc-link-arg=-l:lib{lib}.a");
-        }
-    }
-    for lib in [
-        "ole32", "oleaut32", "uuid", "advapi32", "shell32", "shlwapi", "psapi", "user32",
-        "kernel32",
-    ] {
-        if env::var("CARGO_CFG_TARGET_ENV").unwrap() == "gnu" {
-            println!("cargo:rustc-link-arg=-l{lib}");
-        } else {
-            println!("cargo:rustc-link-arg={lib}.lib");
-        }
-    }
+    link_native();
     let dir = Path::new("../../assets");
     let mut files = vec![
         "icon.png".to_string(),

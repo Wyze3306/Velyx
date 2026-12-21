@@ -606,7 +606,7 @@ mod native {
     unsafe extern "C" {
         fn velyx_activate(id: *const u16) -> i32;
         fn velyx_grant(dir: *const u16) -> bool;
-        fn velyx_client(pid: u32, bin: *const u16, error: *mut i8, size: usize) -> bool;
+        fn velyx_inject(pid: u32, dll: *const u16, detail: *mut i8, size: usize) -> i32;
     }
     pub fn grant(dir: &Path) -> Result<()> {
         ensure!(
@@ -670,14 +670,42 @@ mod native {
                 "L’instance a changé pendant le démarrage"
             )
         );
-        let path = wide(i.payload(root).join("bin").as_os_str());
-        let mut error = [0i8; 1024];
-        ensure!(
-            unsafe { velyx_client(game, path.as_ptr(), error.as_mut_ptr(), error.len()) },
-            "{}",
-            unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy()
-        );
-        Ok(())
+        let dll = wide(i.payload(root).join("bin/Velyx.dll").as_os_str());
+        let mut detail = [0i8; 512];
+        let code = unsafe { velyx_inject(game, dll.as_ptr(), detail.as_mut_ptr(), detail.len()) };
+        let detail = unsafe { CStr::from_ptr(detail.as_ptr()) }.to_string_lossy();
+        // The codes are those of InjectResult in src/core/Process.hpp.
+        let problem = match code {
+            0 | 7 => return Ok(()),
+            1 => crate::i18n::t(
+                "Velyx.dll disappeared before loading. An antivirus may have quarantined it.",
+                "Velyx.dll a disparu avant le chargement. Un antivirus l’a peut-être mise en quarantaine.",
+            ),
+            2 => crate::i18n::t(
+                "Minecraft closed before Velyx could load.",
+                "Minecraft s’est fermé avant le chargement de Velyx.",
+            ),
+            3 => crate::i18n::t(
+                "Windows denied access to the game. Check your antivirus.",
+                "Windows a refusé l’accès au jeu. Vérifie ton antivirus.",
+            ),
+            4 => crate::i18n::t(
+                "The game refused Velyx.dll. An antivirus may be blocking it.",
+                "Le jeu a refusé Velyx.dll. Un antivirus la bloque peut-être.",
+            ),
+            5 => crate::i18n::t(
+                "The game is slow to answer. Velyx may still appear in a few seconds.",
+                "Le jeu met du temps à répondre. Velyx peut encore apparaître dans quelques secondes.",
+            ),
+            _ => crate::i18n::t(
+                "Velyx could not load in the game.",
+                "Velyx n’a pas pu se charger dans le jeu.",
+            ),
+        };
+        if detail.is_empty() {
+            anyhow::bail!("{problem}")
+        }
+        anyhow::bail!("{problem} ({detail})")
     }
 }
 #[cfg(bundled)]

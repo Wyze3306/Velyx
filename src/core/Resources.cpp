@@ -1,6 +1,8 @@
 #include "Resources.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <format>
 #include <fstream>
 #include <string_view>
 
@@ -42,23 +44,33 @@ BOOL CALLBACK onName(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR paramet
     return TRUE;
 }
 
-bool write(const Blob& blob, const std::filesystem::path& destination) {
+bool same(const Blob& blob, const std::filesystem::path& file) {
     std::error_code ec;
-    if (std::filesystem::exists(destination, ec) &&
-        std::filesystem::file_size(destination, ec) == blob.size) {
-        return false;
-    }
+    if (std::filesystem::file_size(file, ec) != blob.size || ec) return false;
+    std::ifstream in(file, std::ios::binary);
+    std::vector<char> content(blob.size);
+    return in.read(content.data(), static_cast<std::streamsize>(content.size())) &&
+           std::memcmp(content.data(), blob.data, blob.size) == 0;
+}
 
+bool write(const Blob& blob, const std::filesystem::path& destination) {
+    if (same(blob, destination)) return false;
+
+    std::error_code ec;
     std::filesystem::create_directories(destination.parent_path(), ec);
 
-    std::ofstream out(destination, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        Log::warn(kLog, "could not write {}", destination.string());
-        return false;
-    }
-
+    // Two games starting together unpack the same files. Each writes its own copy
+    // and moves it into place, so neither ever reads half of one.
+    auto partial = destination;
+    partial += std::format(L".{}", GetCurrentProcessId());
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
     out.write(static_cast<const char*>(blob.data), static_cast<std::streamsize>(blob.size));
-    return out.good();
+    out.close();
+    if (out && MoveFileExW(partial.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+
+    std::filesystem::remove(partial, ec);
+    Log::warn(kLog, "could not write {}", destination.string());
+    return false;
 }
 
 } // namespace

@@ -1,5 +1,5 @@
 [workspace]
-members = ["src/launcher", "src/client-core"]
+members = ["src/launcher", "src/injector", "src/client-core"]
 resolver = "2"
 
 [workspace.package]

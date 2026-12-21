@@ -7,8 +7,11 @@ set(VELYX_ICON_FILE "${CMAKE_SOURCE_DIR}/assets/velyx.ico")
 configure_file("${CMAKE_SOURCE_DIR}/cmake/icon.rc.in"
         "${CMAKE_CURRENT_BINARY_DIR}/velyx_icon.rc" @ONLY)
 
+# Fonts, translations and compatibility data travel inside the DLL: whatever injects
+# it, one file is enough.
+velyx_payload(VELYX_PAYLOAD_RC)
 add_library(Velyx SHARED ${VELYX_DLL_SOURCES} ${VELYX_DLL_HEADERS}
-        "${CMAKE_CURRENT_BINARY_DIR}/velyx_icon.rc")
+        "${CMAKE_CURRENT_BINARY_DIR}/velyx_icon.rc" "${VELYX_PAYLOAD_RC}")
 
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/velyx_icon.rc" PROPERTIES
         OBJECT_DEPENDS "${VELYX_ICON_FILE}")
@@ -57,4 +60,11 @@ if (VELYX_TESTS)
             target_link_options(velyx_${test}_test PRIVATE -static)
         endif ()
     endforeach ()
+
+    # A window that draws like the game, for the injector to work on.
+    add_executable(velyx_injection_target WIN32 "${CMAKE_SOURCE_DIR}/tests/injection_target.cpp")
+    target_link_libraries(velyx_injection_target PRIVATE d3d11 dxgi)
+    if (NOT MSVC)
+        target_link_options(velyx_injection_target PRIVATE -static)
+    endif ()
 endif ()

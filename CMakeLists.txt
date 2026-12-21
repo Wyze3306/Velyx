@@ -80,6 +80,7 @@ else ()
 endif ()
 
 include(cmake/rust.cmake)
+include(cmake/payload.cmake)
 add_subdirectory(external)
 add_subdirectory(src/core)
 
@@ -89,10 +90,11 @@ endif ()
 
 if (VELYX_BUILD_LAUNCHER)
     add_subdirectory(src/launcher)
+    add_subdirectory(src/injector)
 endif ()
 
-# The launcher unpacks these beside itself at runtime; a build that is injected
-# without it reads them from next to the binary instead, so they are staged here.
+# Velyx.dll carries these and unpacks them where it can write. Staging them beside a
+# development build lets a change to a font or a translation skip the relink.
 add_custom_target(velyx_assets ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_directory
         "${CMAKE_SOURCE_DIR}/assets" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/assets"

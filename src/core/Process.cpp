@@ -210,16 +210,27 @@ bool Process::grantAppContainerAccess(const std::filesystem::path& target) {
     return true;
 }
 
-bool Process::injectLibrary(uint32_t pid, const std::filesystem::path& dll, std::string* error) {
-    const auto fail = [&](std::string message) {
-        Log::error(kLog, "injection into {} failed: {}", pid, message);
-        if (error) *error = std::move(message);
-        return false;
+InjectResult Process::injectLibrary(uint32_t pid, const std::filesystem::path& dll,
+                                    std::string* detail) {
+    const auto stop = [&](InjectResult result, std::string message) {
+        Log::error(kLog, "injection into {}: {}", pid, message);
+        if (detail) *detail = std::move(message);
+        return result;
+    };
+    const auto lastError = [](const char* call) {
+        return std::format("{}: {}", call, strings::systemError(GetLastError()));
     };
 
     std::error_code ec;
-    if (!std::filesystem::exists(dll, ec)) {
-        return fail(std::format("{} does not exist", dll.string()));
+    if (!std::filesystem::is_regular_file(dll, ec)) {
+        return stop(InjectResult::MissingLibrary, std::format("{} does not exist", dll.string()));
+    }
+
+    // Loading it again would only raise its reference count and report a success that
+    // changed nothing.
+    const std::string name = dll.filename().string();
+    if (isModuleLoaded(pid, name)) {
+        return stop(InjectResult::AlreadyLoaded, std::format("{} is already loaded", name));
     }
 
     // Bedrock runs in an AppContainer: without this ACE, LoadLibraryW returns 0.
@@ -230,18 +241,13 @@ bool Process::injectLibrary(uint32_t pid, const std::filesystem::path& dll, std:
             PROCESS_VM_WRITE | PROCESS_VM_READ,
         FALSE, pid));
     if (!process.valid()) {
+        // Windows calls a process id nobody holds any more an invalid parameter.
         const DWORD code = GetLastError();
-        if (code == ERROR_INVALID_PARAMETER) {
-            // Windows has no process by that id: the one we were handed already exited.
-            return fail(std::format("le processus {} n'existe plus (OpenProcess: {})", pid,
-                                    strings::systemError(code)));
-        }
-        if (code == ERROR_ACCESS_DENIED) {
-            return fail(std::format(
-                "Windows a refusé l'accès au processus du jeu (OpenProcess: {}). "
-                "Lancez Velyx avec les mêmes droits que le jeu.", strings::systemError(code)));
-        }
-        return fail(std::format("OpenProcess: {}", strings::systemError(code)));
+        const auto message = lastError("OpenProcess");
+        return stop(code == ERROR_INVALID_PARAMETER ? InjectResult::ProcessGone
+                    : code == ERROR_ACCESS_DENIED   ? InjectResult::AccessDenied
+                                                    : InjectResult::Failed,
+                    message);
     }
 
     const std::wstring wide = std::filesystem::absolute(dll, ec).wstring();
@@ -249,14 +255,12 @@ bool Process::injectLibrary(uint32_t pid, const std::filesystem::path& dll, std:
 
     void* remote = VirtualAllocEx(process.handle, nullptr, bytes, MEM_COMMIT | MEM_RESERVE,
                                   PAGE_READWRITE);
-    if (!remote) {
-        return fail(std::format("VirtualAllocEx: {}", strings::systemError(GetLastError())));
-    }
+    if (!remote) return stop(InjectResult::Failed, lastError("VirtualAllocEx"));
 
     if (!WriteProcessMemory(process.handle, remote, wide.c_str(), bytes, nullptr)) {
-        const auto message = strings::systemError(GetLastError());
+        const auto message = lastError("WriteProcessMemory");
         VirtualFreeEx(process.handle, remote, 0, MEM_RELEASE);
-        return fail(std::format("WriteProcessMemory: {}", message));
+        return stop(InjectResult::Failed, message);
     }
 
     const HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -266,23 +270,30 @@ bool Process::injectLibrary(uint32_t pid, const std::filesystem::path& dll, std:
     const HandleGuard thread(
         CreateRemoteThread(process.handle, nullptr, 0, loadLibrary, remote, 0, nullptr));
     if (!thread.valid()) {
-        const auto message = strings::systemError(GetLastError());
+        const auto message = lastError("CreateRemoteThread");
         VirtualFreeEx(process.handle, remote, 0, MEM_RELEASE);
-        return fail(std::format("CreateRemoteThread: {}", message));
+        return stop(InjectResult::Failed, message);
     }
 
-    WaitForSingleObject(thread.handle, 15000);
+    if (WaitForSingleObject(thread.handle, 15000) != WAIT_OBJECT_0) {
+        // The game may still be reading the path. Leaving those few bytes to it is
+        // cheaper than pulling them from under LoadLibraryW.
+        return stop(InjectResult::StillLoading, "LoadLibraryW has not returned after 15 s");
+    }
 
     DWORD remoteModule = 0;
     GetExitCodeThread(thread.handle, &remoteModule);
     VirtualFreeEx(process.handle, remote, 0, MEM_RELEASE);
 
-    if (remoteModule == 0) {
-        return fail("LoadLibraryW returned NULL inside the game process");
+    // A thread's exit code only holds the low half of the module's address, which can
+    // be zero for a module that did load.
+    if (remoteModule == 0 && !isModuleLoaded(pid, name)) {
+        return stop(isRunning(pid) ? InjectResult::Refused : InjectResult::ProcessGone,
+                    "LoadLibraryW returned NULL inside the game process");
     }
 
-    Log::info(kLog, "injected {} into pid {}", dll.filename().string(), pid);
-    return true;
+    Log::info(kLog, "injected {} into pid {}", name, pid);
+    return InjectResult::Done;
 }
 
 uint32_t Process::waitForProcess(std::string_view executableName, int timeoutMs, uint32_t ignorePid) {

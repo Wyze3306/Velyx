@@ -8,6 +8,7 @@
 #include "core/Lang.hpp"
 #include "core/Log.hpp"
 #include "core/Paths.hpp"
+#include "core/Resources.hpp"
 #include "core/Strings.hpp"
 #include "dll/config/ClientConfig.hpp"
 #include "dll/config/ProfileManager.hpp"
@@ -79,8 +80,8 @@ double Velyx::uptime() const {
 void Velyx::start(HMODULE self) {
     self_ = self;
 
-    // A build injected straight from the build tree carries its assets beside it; an
-    // install has them where the launcher unpacked them.
+    // A build injected straight from the build tree carries its assets beside it. Any
+    // other one brings its own along and unpacks them, so Velyx.dll works alone.
     std::error_code ec;
     const auto bin = selfDirectory(self);
     const auto client = bin.parent_path();
@@ -120,6 +121,7 @@ void Velyx::bootstrap() {
 #endif
 
     Log::info(kLog, "Velyx {} starting", version::kFull);
+    if (assets_ == Paths::assets()) resources::unpack(self_, assets_);
 
     ClientConfig& settings = config();
     settings.load();

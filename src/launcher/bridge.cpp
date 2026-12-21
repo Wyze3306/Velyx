@@ -1,4 +1,4 @@
-// The Rust launcher only uses the native client included in this build.
+// What the Rust launcher and injector need from the native side.
 #include <windows.h>
 #include <shobjidl.h>
 #include <algorithm>
@@ -27,12 +27,27 @@ extern "C" bool velyx_grant(const wchar_t* dir) noexcept try {
     return Process::grantAppContainerAccess(dir);
 } catch (...) { return false; }
 
-extern "C" bool velyx_client(unsigned pid, const wchar_t* bin, char* error, size_t size) noexcept try {
+// Returns an InjectResult. `detail` receives the technical reason of a failure.
+extern "C" int velyx_inject(unsigned pid, const wchar_t* dll, char* detail, size_t size) noexcept try {
     std::string reason;
-    if (Process::injectLibrary(pid, std::filesystem::path(bin) / "Velyx.dll", &reason)) return true;
+    const auto result = Process::injectLibrary(pid, std::filesystem::path(dll), &reason);
     if (size) {
-        const auto n = reason.copy(error, size - 1);
-        error[n] = 0;
+        const auto n = reason.copy(detail, size - 1);
+        detail[n] = 0;
     }
-    return false;
+    return static_cast<int>(result);
+} catch (...) { return static_cast<int>(InjectResult::Failed); }
+
+extern "C" bool velyx_loaded(unsigned pid, const wchar_t* dll) noexcept try {
+    return Process::isModuleLoaded(pid, std::filesystem::path(dll).filename().string());
 } catch (...) { return false; }
+
+// Fills `pids` with the running processes of that name, and returns how many there are.
+extern "C" size_t velyx_find(const char* executable, unsigned* pids, size_t capacity) noexcept try {
+    size_t count = 0;
+    for (const auto& process : Process::findByName(executable)) {
+        if (count < capacity) pids[count] = process.pid;
+        ++count;
+    }
+    return count;
+} catch (...) { return 0; }
