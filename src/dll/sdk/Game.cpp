@@ -503,21 +503,25 @@ bool Game::showClientMessage(const std::string& message) {
     return true;
 }
 
+namespace {
+
+// Yaw grows clockwise from south, as in Camera.cpp. Zero is south, a quarter turn west.
+int eighth(float yaw) {
+    const float turn = std::fmod(yaw + 22.5f, 360.f);
+    return static_cast<int>((turn < 0.f ? turn + 360.f : turn) / 45.f) % 8;
+}
+
+}
+
 const char* Game::compass(float yaw) {
     static const char* kNames[] = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
-
-    const float normalised = std::fmod(yaw + 180.f + 22.5f, 360.f);
-    const int index = static_cast<int>((normalised < 0.f ? normalised + 360.f : normalised) / 45.f);
-    return kNames[index % 8];
+    return kNames[eighth(yaw)];
 }
 
 const char* Game::compassLong(float yaw) {
     static const char* kNames[] = {"South", "South-west", "West", "North-west",
                                    "North", "North-east", "East", "South-east"};
-
-    const float normalised = std::fmod(yaw + 180.f + 22.5f, 360.f);
-    const int index = static_cast<int>((normalised < 0.f ? normalised + 360.f : normalised) / 45.f);
-    return kNames[index % 8];
+    return kNames[eighth(yaw)];
 }
 
 // Neither route to the client instance is required on its own — a pack only carries

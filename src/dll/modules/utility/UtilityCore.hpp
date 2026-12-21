@@ -8,7 +8,7 @@
 namespace velyx::utility {
 
 struct Waypoints;
-enum class Edit : std::uint8_t { Add, Remove, Clear };
+enum class Edit : std::uint8_t { Add, Remove, Clear, ForgetDeaths };
 
 struct Marker {
     Vec3 position;
@@ -49,6 +49,8 @@ void velyx_waypoints_close(Waypoints*);
 size_t velyx_waypoints_count(const Waypoints*, const char* world);
 int velyx_waypoints_edit(Waypoints*, const char* world, Edit, Vec3 point, const char* name,
                          const char* color);
+bool velyx_waypoints_death(Waypoints*, const char* world, Vec3 point, const char* name,
+                           const char* color, std::uint32_t keep);
 // Marker::name borrows from the store until the next edit.
 bool velyx_waypoints_get(const Waypoints*, const char* world, size_t index, Vec3 eye,
                          float range, Marker* out);

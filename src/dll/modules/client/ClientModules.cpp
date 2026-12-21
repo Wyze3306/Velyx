@@ -520,7 +520,7 @@ public:
                  "Tints an entity you hit, for a moment. Purely visual, client side.") {
         markWaitingUnless("the damage hook", sdk::Signals::actorHurtReady);
         markNeedsGame();
-        settings.color("color", "Colour", Color::rgb8(61, 220, 132, 130));
+        settings.color("color", "Colour", palette::kLavender.withAlpha(0.5f));
         settings.toggle("useThemeAccent", "Use the theme's accent", false);
         settings.slider("intensity", "Strength", 0.6f, 0.f, 1.f);
         settings.slider("duration", "Fades over", 0.3f, 0.08f, 1.f, "", " s");
@@ -549,7 +549,7 @@ private:
 
         const Color base = settings.value<bool>("useThemeAccent", false)
                                ? theme().liveAccent()
-                               : settings.value<Color>("color", palette::kMint);
+                               : settings.value<Color>("color", palette::kLavender);
         event.tint = base.withAlpha(base.a * settings.value<float>("intensity", 0.6f));
 
         // One entry per entity: a second hit on the same one restarts the fade.
@@ -568,7 +568,7 @@ private:
         const float duration = std::max(0.05f, settings.value<float>("duration", 0.3f));
         const Color base = settings.value<bool>("useThemeAccent", false)
                                ? theme().liveAccent()
-                               : settings.value<Color>("color", palette::kMint);
+                               : settings.value<Color>("color", palette::kLavender);
         const Color tint = base.withAlpha(base.a * settings.value<float>("intensity", 0.6f));
 
         const sdk::Camera& view = sdk::camera();
@@ -893,9 +893,7 @@ private:
                         badge.center().y + 10.f};
 
         static const std::filesystem::path markFile = Velyx::get().asset("icon.png");
-        if (ID2D1Bitmap1* icon = renderer.image(markFile)) {
-            renderer.drawImage(icon, mark, alpha);
-        }
+        renderer.drawLogo(markFile, mark, active.liveAccent().fade(alpha));
 
         const float keysX = mark.right + 8.f + brandWidth;
         renderer.text("VELYX", Rect{mark.right + 8.f, badge.top, keysX, badge.bottom},

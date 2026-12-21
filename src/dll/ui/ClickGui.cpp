@@ -654,8 +654,11 @@ float ClickGui::settingHeight(const Setting& setting) {
         case SettingType::Slider:
         case SettingType::IntSlider: return 54.f;
         case SettingType::Toggle:    return setting.description.empty() ? 40.f : 52.f;
-        case SettingType::Position:  return 44.f;
-        default:                     return 46.f;
+        // A text field shows its explanation while empty, a button beside itself.
+        case SettingType::Text:
+        case SettingType::Button:
+        case SettingType::Position:  return 46.f;
+        default:                     return setting.description.empty() ? 46.f : 54.f;
     }
 }
 
@@ -666,6 +669,12 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
     const float height = settingHeight(setting);
     const Rect row{rect.left, rect.top, rect.right, rect.top + height};
     const UiId id("setting", static_cast<int>(static_cast<uint32_t>(index) * 977u + strings::hash32(setting.id)));
+    // The label takes whatever the control on its right leaves.
+    const auto controlOf = [&](float width, std::string_view description = {}) {
+        const float left = row.right - 10.f - std::min(width, row.width() * 0.6f);
+        gui.rowLabel({row.left + 10.f, row.top, left - 12.f, row.bottom}, setting.label, description);
+        return Rect{left, row.center().y - 15.f, row.right - 10.f, row.center().y + 15.f};
+    };
 
     switch (setting.type) {
         case SettingType::Header:
@@ -703,24 +712,18 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
         }
 
         case SettingType::Dropdown: {
-            gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 150.f, row.bottom},
-                     active.text, 14.f);
+            const Rect control = controlOf(260.f, setting.description);
             std::string value = std::get<std::string>(setting.value);
-            if (gui.dropdown(id, Rect{std::max(row.left + 160.f, row.right - 270.f), row.center().y - 15.f, row.right - 10.f,
-                                      row.center().y + 15.f},
-                             value, setting.options)) {
+            if (gui.dropdown(id, control, value, setting.options)) {
                 owner.settings.set(setting.id, SettingValue{value});
             }
             break;
         }
 
         case SettingType::Text: {
-            gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 150.f, row.bottom},
-                     active.text, 14.f);
+            const Rect control = controlOf(420.f);
             std::string value = std::get<std::string>(setting.value);
-            if (gui.textField(id, Rect{row.left + 160.f, row.center().y - 15.f, row.right - 10.f,
-                                       row.center().y + 15.f},
-                              value, setting.description)) {
+            if (gui.textField(id, control, value, setting.description)) {
                 owner.settings.set(setting.id, SettingValue{value});
             }
             break;
@@ -728,39 +731,33 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
 
         case SettingType::Color: {
             Color value = std::get<Color>(setting.value);
-            if (gui.colorRow(id, row, setting.label, value)) {
+            if (gui.colorRow(id, row, setting.label, setting.description, value)) {
                 owner.settings.set(setting.id, SettingValue{value});
             }
             break;
         }
 
         case SettingType::Keybind: {
-            gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 150.f, row.bottom},
-                     active.text, 14.f);
+            const Rect control = controlOf(180.f, setting.description);
             Keybind value = std::get<Keybind>(setting.value);
-            if (gui.keybindField(id, Rect{row.right - 190.f, row.center().y - 15.f, row.right - 10.f,
-                                          row.center().y + 15.f},
-                                 value)) {
+            if (gui.keybindField(id, control, value)) {
                 owner.settings.set(setting.id, SettingValue{value});
             }
             break;
         }
 
-        case SettingType::Position: {
-            gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 200.f, row.bottom},
-                     active.text, 14.f);
-            if (gui.button(id, Rect{row.right - 190.f, row.center().y - 16.f, row.right - 10.f,
-                                    row.center().y + 16.f}, "Open the HUD editor")) {
+        case SettingType::Position:
+            if (gui.button(id, controlOf(gui.buttonWidth("Open the HUD editor")),
+                           "Open the HUD editor")) {
                 openHudEditor();
             }
             break;
-        }
 
         case SettingType::Button: {
-            gui.text(setting.description,
-                     Rect{row.left + 10.f, row.top, row.right - 130.f, row.bottom},
+            const float left = row.right - 10.f - gui.buttonWidth(setting.label);
+            gui.text(setting.description, Rect{row.left + 10.f, row.top, left - 12.f, row.bottom},
                      active.textMuted, 12.f, FontWeight::Regular);
-            if (gui.button(id, Rect{row.right - 120.f, row.center().y - 15.f, row.right - 10.f,
+            if (gui.button(id, Rect{left, row.center().y - 15.f, row.right - 10.f,
                                     row.center().y + 15.f},
                            setting.label) &&
                 setting.action) {

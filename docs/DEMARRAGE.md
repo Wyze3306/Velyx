@@ -112,7 +112,7 @@ Si d’autres effets sont incompatibles mais que la passe finale fonctionne seul
 
 Avec le client chargé, ouvre **Inser → Diagnostics → Tester les modules** dans un monde privé. Chaque module a une consigne. Sélectionne **Validé** ou **Échec** après avoir fait le test. **À tester** efface ton choix. Un module bloqué affiche sa raison. Clique sur **Exporter JSON** pour garder les résultats et les versions dans le dossier `logs` du client, sous le nom `modules-<jeu>-<client>-<session>.json`. Aucune observation n’est envoyée en ligne.
 
-Le catalogue contient 64 modules, dont 61 réglables par profil et 3 pour l’interface. **Stabilité des images** mesure la part des 512 dernières images respectant le temps cible avec 5 % de tolérance. Ne confonds pas les résultats de la liste de contrôle en jeu avec les tests automatisés du registre.
+Le catalogue contient 73 modules, dont 70 réglables par profil et 3 pour l’interface. **Stabilité des images** mesure la part des 512 dernières images respectant le temps cible avec 5 % de tolérance. Ne confonds pas les résultats de la liste de contrôle en jeu avec les tests automatisés du registre.
 
 ## Aller plus loin en mode Avancé
 
@@ -142,6 +142,7 @@ Passe en mode **Avancé** pour afficher les chemins, les réglages graphiques et
 - La bibliothèque est dans `%APPDATA%\Velyx\launcher.json`. Le premier enregistrement conserve les anciens fichiers de comptes et d’instances.
 - Dans **Gérer**, tu peux ouvrir les fichiers du client. GDK utilise `%APPDATA%\Velyx\clients\<id>\profiles`. UWP utilise `%LOCALAPPDATA%\Packages\<famille>\LocalState\Velyx\profiles`. Le premier accès reprend les profils, thèmes et réglages existants. Les changements ultérieurs restent propres à l’instance.
 - Avant de remplacer un profil déjà présent, l’éditeur conserve `profile.before-launcher.json` dans le même dossier. Pour le restaurer, ferme le jeu et le lanceur, puis copie cette sauvegarde sur `profile.json`.
+- Le module **Journal du chat**, désactivé par défaut, écrit un fichier texte par jour dans le dossier `chat`, à côté de `profiles`. Il reste sur ton ordinateur.
 - **Archiver** masque une instance et conserve ses fichiers. **Archives** permet de la retrouver.
 - **Graphismes → Restaurer l’original** remet la première sauvegarde de `options.txt`. Sur GDK, ferme tous les jeux qui utilisent ce fichier.
 

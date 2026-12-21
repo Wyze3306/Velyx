@@ -143,11 +143,11 @@ void ClickGui::drawThemesPage(const Rect& rect) {
         };
 
         const Rect colours = section("Colours", kColours);
-        changed |= gui.colorRow(UiId("t_accent"), row(40.f), "Primary accent", draft.accent);
-        changed |= gui.colorRow(UiId("t_accent2"), row(40.f), "Secondary accent", draft.accentDeep);
-        changed |= gui.colorRow(UiId("t_bg"), row(40.f), "Background", draft.background);
-        changed |= gui.colorRow(UiId("t_surface"), row(40.f), "Surface", draft.surface);
-        changed |= gui.colorRow(UiId("t_text"), row(40.f), "Text", draft.text);
+        changed |= gui.colorRow(UiId("t_accent"), row(40.f), "Primary accent", {}, draft.accent);
+        changed |= gui.colorRow(UiId("t_accent2"), row(40.f), "Secondary accent", {}, draft.accentDeep);
+        changed |= gui.colorRow(UiId("t_bg"), row(40.f), "Background", {}, draft.background);
+        changed |= gui.colorRow(UiId("t_surface"), row(40.f), "Surface", {}, draft.surface);
+        changed |= gui.colorRow(UiId("t_text"), row(40.f), "Text", {}, draft.text);
         // The colour behind a selection belongs to the accent it was drawn for.
         if (!(draft.accent == manager.current().accent)) draft.selected = {0.f, 0.f, 0.f, 0.f};
         y = colours.bottom + kGap;

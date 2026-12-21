@@ -112,6 +112,13 @@ enum Edit<'a> {
     Add(Position, &'a str, &'a str),
     Remove(Position, f32),
     Clear,
+    // A death is a marker like any other, tagged so that only the last few stay.
+    Death(Position, &'a str, &'a str, usize),
+    ForgetDeaths,
+}
+
+fn is_death(entry: &Value) -> bool {
+    entry["kind"] == "death"
 }
 
 impl Waypoints {
@@ -201,6 +208,19 @@ impl Waypoints {
                 list.remove(index);
             }
             Edit::Clear => list.clear(),
+            Edit::Death(p, name, color, keep) if p.valid() => {
+                list.push(json!({
+                    "name":name,"color":color,"x":p.x,"y":p.y,"z":p.z,"kind":"death"
+                }));
+                let mut extra = list.iter().filter(|e| is_death(e)).count();
+                extra = extra.saturating_sub(keep.max(1));
+                list.retain(|entry| {
+                    let drop = extra > 0 && is_death(entry);
+                    extra -= usize::from(drop);
+                    !drop
+                });
+            }
+            Edit::ForgetDeaths => list.retain(|entry| !is_death(entry)),
             _ => return Err(io::ErrorKind::InvalidInput.into()),
         }
         let tmp = self
@@ -281,9 +301,35 @@ pub unsafe extern "C" fn velyx_waypoints_edit(
         }
         1 => Edit::Remove(p, 24.),
         2 => Edit::Clear,
+        3 => Edit::ForgetDeaths,
         _ => return -1,
     };
     store.edit(world, edit).map(i32::from).unwrap_or(-1)
+}
+
+/// # Safety
+/// Pass a live exclusive handle and NUL-terminated string inputs.
+/// Keeps the given number of deaths in this world, the new one included.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn velyx_waypoints_death(
+    store: *mut Waypoints,
+    world: *const c_char,
+    p: Position,
+    name: *const c_char,
+    color: *const c_char,
+    keep: u32,
+) -> bool {
+    let (Some(store), Some(world), Some(name), Some(color)) = (
+        unsafe { store.as_mut() },
+        unsafe { text(world) },
+        unsafe { text(name) },
+        unsafe { text(color) },
+    ) else {
+        return false;
+    };
+    store
+        .edit(world, Edit::Death(p, name, color, keep as usize))
+        .is_ok()
 }
 
 #[repr(C)]
@@ -700,6 +746,34 @@ mod tests {
         assert!(a.edit("other", Edit::Clear).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "{");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn deaths_replace_the_oldest_death_and_never_a_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Waypoints {
+            path: dir.path().join("waypoints.json"),
+            worlds: BTreeMap::new(),
+        };
+        let at = Position::default();
+        store
+            .edit("A", Edit::Death(at, "First", "#f00", 3))
+            .unwrap();
+        store.edit("A", Edit::Add(at, "Home", "#fff")).unwrap();
+        for name in ["Second", "Third", "Fourth"] {
+            store.edit("A", Edit::Death(at, name, "#f00", 2)).unwrap();
+        }
+        let names = |s: &Waypoints| {
+            s.list("A")
+                .iter()
+                .map(|p| p.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&store), ["Home", "Third", "Fourth"]);
+        let lost = Position { x: f32::NAN, ..at };
+        assert!(store.edit("A", Edit::Death(lost, "?", "#f00", 2)).is_err());
+        store.edit("A", Edit::ForgetDeaths).unwrap();
+        assert_eq!(names(&store), ["Home"]);
     }
 
     #[test]

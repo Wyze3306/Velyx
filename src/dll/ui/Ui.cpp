@@ -33,6 +33,10 @@ FontSpec makeFont(float size, FontWeight weight, TextAlign align, TextVAlign val
 // deserves, none that say nothing, and the separator the language uses.
 std::string sliderValue(float value, float minimum, float maximum, float step,
                         std::string_view unit) {
+    // A share of one reads better as a percentage.
+    if (unit.empty() && minimum >= 0.f && maximum == 1.f && step < 1.f) {
+        return std::to_string(std::lround(value * 100.f)) + (lang::code() == "fr" ? " %" : "%");
+    }
     const float range = maximum - minimum;
     const int decimals = step >= 1.f || range >= 50.f ? 0 : range >= 10.f ? 1 : 2;
     std::string text = strings::formatFloat(value, decimals);
@@ -362,6 +366,32 @@ bool Ui::toggle(const UiId& id, const Rect& rect, bool& value) {
     return pressed;
 }
 
+void Ui::rowLabel(const Rect& rect, std::string_view label, std::string_view description) {
+    const auto& active = theme();
+    const float height = rect.height();
+    const bool alone = description.empty();
+    renderer_->text(tr(label),
+                    Rect{rect.left, rect.top + (alone ? 0.f : 6.f), rect.right,
+                         alone ? rect.bottom : rect.top + height * 0.55f},
+                    active.text,
+                    makeFont(kRowLabelSize, FontWeight::Medium, TextAlign::Left, TextVAlign::Middle));
+    if (alone) return;
+    renderer_->text(tr(description),
+                    Rect{rect.left, rect.top + height * 0.5f, rect.right, rect.bottom - 5.f},
+                    active.textMuted,
+                    makeFont(kRowDescriptionSize, FontWeight::Regular, TextAlign::Left,
+                             TextVAlign::Middle));
+}
+
+float Ui::textWidth(std::string_view text, float size, FontWeight weight) const {
+    return std::ceil(renderer_->measure(tr(text), makeFont(size, weight, TextAlign::Left,
+                                                           TextVAlign::Middle)).x);
+}
+
+float Ui::buttonWidth(std::string_view label) const {
+    return std::max(110.f, textWidth(label, 13.f, FontWeight::SemiBold) + 28.f);
+}
+
 bool Ui::toggleRow(const UiId& id, const Rect& rect, std::string_view label,
                    std::string_view description, bool& value) {
     const auto& active = theme();
@@ -372,22 +402,8 @@ bool Ui::toggleRow(const UiId& id, const Rect& rect, std::string_view label,
     }
 
     const float inset = active.spacing * 1.25f;
-    const bool hasDescription = !description.empty();
-
-    const Rect labelRect{rect.left + inset, rect.top + (hasDescription ? 6.f : 0.f),
-                         rect.right - kSwitchWidth - inset * 2.f,
-                         hasDescription ? rect.top + rect.height() * 0.55f : rect.bottom};
-    renderer_->text(tr(label), labelRect, active.text,
-                    makeFont(kRowLabelSize, FontWeight::Medium, TextAlign::Left,
-                             hasDescription ? TextVAlign::Middle : TextVAlign::Middle));
-
-    if (hasDescription) {
-        const Rect descriptionRect{labelRect.left, rect.top + rect.height() * 0.5f,
-                                   labelRect.right, rect.bottom - 5.f};
-        renderer_->text(tr(description), descriptionRect, active.textMuted,
-                        makeFont(kRowDescriptionSize, FontWeight::Regular, TextAlign::Left,
-                                 TextVAlign::Middle));
-    }
+    rowLabel(Rect{rect.left + inset, rect.top, rect.right - kSwitchWidth - inset * 2.f, rect.bottom},
+             label, description);
 
     return toggle(id, Rect{rect.left, rect.top, rect.right - inset, rect.bottom}, value);
 }
@@ -744,7 +760,8 @@ bool Ui::colorPicker(const UiId& id, const Rect& rect, Color& value, bool withAl
     return changed;
 }
 
-bool Ui::colorRow(const UiId& id, const Rect& rect, std::string_view label, Color& value) {
+bool Ui::colorRow(const UiId& id, const Rect& rect, std::string_view label,
+                  std::string_view description, Color& value) {
     const auto& active = theme();
     const float inset = active.spacing * 1.25f;
     const bool open = popup_.id == id;
@@ -754,9 +771,8 @@ bool Ui::colorRow(const UiId& id, const Rect& rect, std::string_view label, Colo
         renderer_->fillRounded(rect, active.surfaceHover.fade(0.5f * hover), active.radius);
     }
 
-    renderer_->text(tr(label), Rect{rect.left + inset, rect.top, rect.right - 60.f, rect.bottom},
-                    active.text,
-                    makeFont(kRowLabelSize, FontWeight::Medium, TextAlign::Left, TextVAlign::Middle));
+    rowLabel(Rect{rect.left + inset, rect.top, rect.right - inset - 58.f, rect.bottom}, label,
+             description);
 
     const Rect swatch{rect.right - inset - 46.f, rect.center().y - 11.f, rect.right - inset,
                       rect.center().y + 11.f};

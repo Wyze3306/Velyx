@@ -75,6 +75,7 @@ inline constexpr Color kMint = Color::rgb8(61, 220, 132);
 inline constexpr Color kGlow = Color::rgb8(124, 255, 178);
 inline constexpr Color kLavender = Color::rgb8(188, 166, 255);
 inline constexpr Color kMidnight = Color::rgb8(25, 24, 46);
+inline constexpr Color kPlate = Color::rgb8(25, 24, 46, 170);
 inline constexpr Color kSnow = Color::rgb8(236, 239, 242);
 inline constexpr Color kAsh = Color::rgb8(154, 163, 172);
 inline constexpr Color kDim = Color::rgb8(124, 133, 143);

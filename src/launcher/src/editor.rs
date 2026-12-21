@@ -1128,7 +1128,7 @@ mod tests {
     }
     #[test]
     fn catalog_has_every_starter_and_unique_settings() {
-        assert_eq!(CATALOG.len(), 61);
+        assert_eq!(CATALOG.len(), 70);
         for starter in STARTERS.as_object().unwrap().values() {
             for name in starter["modules"].as_object().unwrap().keys() {
                 assert!(CATALOG.iter().any(|m| m.id == *name), "{name}");

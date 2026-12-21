@@ -59,10 +59,10 @@ async function run(browser) {
 
   assert.equal(await $('.mcard').count(), 8);
   await click('[data-mode=advanced]');
-  assert.equal(await $('.mcard').count(), 61);
+  assert.equal(await $('.mcard').count(), 70);
   assert.ok(await $('[data-id=auto_perspective]').isDisabled());
   await click('.chip[data-cat=hud]');
-  assert.ok(await $('.mcard').count() < 61);
+  assert.ok(await $('.mcard').count() < 70);
   await click('.chip[data-cat=all]');
   await $('#find').fill('fullbright');
   assert.equal(await $('.mcard').count(), 1);

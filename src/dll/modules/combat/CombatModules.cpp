@@ -81,7 +81,7 @@ void addColourSettings(Settings& settings, const char* defaultSource) {
     settings.header("Colour");
     settings.dropdown("colorSource", "Colour", defaultSource,
                       {"By type", "By health", "Theme accent", "Single colour"});
-    settings.color("color", "Colour", palette::kMint);
+    settings.color("color", "Colour", palette::kLavender);
     settings.toggle("fadeWithDistance", "Fade with distance", true,
                     "What is far away draws fainter, so the near target reads first.");
 
@@ -94,7 +94,7 @@ Color colourFor(const Settings& settings, const Actor& actor, const Theme& activ
     const std::string source = settings.value<std::string>("colorSource", "By type");
 
     if (source == "Theme accent") return active.liveAccent();
-    if (source == "Single colour") return settings.value<Color>("color", palette::kMint);
+    if (source == "Single colour") return settings.value<Color>("color", palette::kLavender);
     if (source == "By health" && actor.living()) {
         return lerp(active.danger, active.success, actor.healthFraction());
     }

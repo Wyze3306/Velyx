@@ -101,6 +101,13 @@ public:
 
     bool resetButton(const UiId& id, const Rect& rect, bool visible);
 
+    /// A label with its explanation underneath, for the left of a settings row.
+    void rowLabel(const Rect& rect, std::string_view label, std::string_view description);
+    /// Width of the translated text.
+    [[nodiscard]] float textWidth(std::string_view text, float size, FontWeight weight) const;
+    /// Wide enough for the translated label.
+    [[nodiscard]] float buttonWidth(std::string_view label) const;
+
     bool toggleRow(const UiId& id, const Rect& rect, std::string_view label,
                    std::string_view description, bool& value);
 
@@ -124,7 +131,8 @@ public:
 
     bool colorPicker(const UiId& id, const Rect& rect, Color& value, bool withAlpha = true);
 
-    bool colorRow(const UiId& id, const Rect& rect, std::string_view label, Color& value);
+    bool colorRow(const UiId& id, const Rect& rect, std::string_view label,
+                  std::string_view description, Color& value);
 
     bool keybindField(const UiId& id, const Rect& rect, Keybind& value);
 

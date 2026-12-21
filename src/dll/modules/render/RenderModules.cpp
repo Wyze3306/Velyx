@@ -43,7 +43,7 @@ public:
         settings.toggle("outline", "Outline", true);
         settings.color("outlineColor", "Outline colour", Color::rgb8(0, 0, 0, 160));
         settings.toggle("hitFlash", "Flash on hit", true);
-        settings.color("hitColor", "Hit colour", palette::kMint);
+        settings.color("hitColor", "Hit colour", palette::kLavender);
         settings.slider("hitDuration", "Flash duration", 0.25f, 0.05f, 1.f, "", " s");
 
         settings.header("Dynamic");
@@ -141,7 +141,7 @@ public:
                            ? theme().liveAccent()
                            : settings.value<Color>("color", Color::rgb8(255, 255, 255, 230));
         if (settings.value<bool>("hitFlash", true) && f.flash > 0.001f) {
-            colour = lerp(colour, settings.value<Color>("hitColor", palette::kMint), f.flash);
+            colour = lerp(colour, settings.value<Color>("hitColor", palette::kLavender), f.flash);
         }
         const bool outline = settings.value<bool>("outline", true);
         const Color edge = settings.value<Color>("outlineColor", Color::rgb8(0, 0, 0, 160));

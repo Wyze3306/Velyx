@@ -17,6 +17,7 @@
 #include "dll/feature/Services.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
 #include "dll/module/ModuleManager.hpp"
+#include "dll/modules/Phrase.hpp"
 #include "dll/modules/hud/TextHud.hpp"
 #include "dll/sdk/Game.hpp"
 #include "dll/ui/Theme.hpp"
@@ -550,8 +551,8 @@ public:
         settings.toggle("showCps", "CPS on the buttons", true);
 
         settings.header("Colours");
-        settings.color("idleColor", "Key released", Color::rgb8(11, 31, 23, 170));
-        settings.color("pressedColor", "Key pressed", palette::kMint);
+        settings.color("idleColor", "Key released", palette::kPlate);
+        settings.color("pressedColor", "Key pressed", palette::kLavender);
         settings.toggle("accentPressed", "Use the theme's accent", true);
 
         if (Setting* pressed = settings.find("pressedColor")) {
@@ -605,9 +606,9 @@ public:
             const bool showCps = settings.value<bool>("showCps", true);
 
             const std::string leftLabel =
-                showCps ? std::to_string(ClickTracker::get().left()) : "CG";
+                showCps ? std::to_string(ClickTracker::get().left()) : std::string(tr("LMB"));
             const std::string rightLabel =
-                showCps ? std::to_string(ClickTracker::get().right()) : "CD";
+                showCps ? std::to_string(ClickTracker::get().right()) : std::string(tr("RMB"));
 
             drawKey(renderer, Rect::fromSize(left, y, half, size), leftLabel, VK_LBUTTON, radius);
             drawKey(renderer, Rect::fromSize(left + half + gap, y, half, size), rightLabel,
@@ -630,10 +631,10 @@ private:
         animation.to(down ? 1.f : 0.f);
         animation.update(renderer.delta());
 
-        const Color idle = settings.value<Color>("idleColor", Color::rgb8(11, 31, 23, 170));
+        const Color idle = settings.value<Color>("idleColor", palette::kPlate);
         const Color pressed = settings.value<bool>("accentPressed", true)
                                   ? active.liveAccent()
-                                  : settings.value<Color>("pressedColor", palette::kMint);
+                                  : settings.value<Color>("pressedColor", palette::kLavender);
 
         const Color background = lerp(idle, pressed, animation.value);
         renderer.fillRounded(rect, background, radius);
@@ -770,10 +771,11 @@ public:
             FontSpec spec = fontFor(0.85f, FontWeight::Medium);
             const Rect legend{content.left, plot.bottom, content.right, content.bottom};
 
-            const std::string text = std::format(
-                "moy {}  ·  1% {}  ·  0.1% {}  ·  freezes {}",
-                static_cast<int>(stats.average()), static_cast<int>(stats.onePercentLow()),
-                static_cast<int>(stats.pointOnePercentLow()), stats.freezes());
+            const auto whole = [](float value) { return std::to_string(static_cast<int>(value)); };
+            const std::string text = phrase(
+                "avg {}  ·  1% {}  ·  0.1% {}  ·  freezes {}",
+                {whole(stats.average()), whole(stats.onePercentLow()),
+                 whole(stats.pointOnePercentLow()), std::to_string(stats.freezes())});
 
             renderer.text(text, legend, textColor().fade(0.75f), spec);
         }
@@ -1004,6 +1006,11 @@ public:
     }
 };
 
+}
+
+bool placingHud() {
+    const Module* editor = modules().find("hud_editor");
+    return editor && editor->enabled();
 }
 
 void registerHudModules(ModuleManager& manager) {

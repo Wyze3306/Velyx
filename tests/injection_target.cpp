@@ -11,8 +11,8 @@
 
 namespace {
 
-constexpr UINT kWidth = 1280;
-constexpr UINT kHeight = 720;
+UINT width = 1280;
+UINT height = 720;
 
 LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wide, LPARAM lng) {
     if (message == WM_DESTROY) {
@@ -31,7 +31,7 @@ void drop(T*& pointer) {
 // Stepped hills under a gradient sky, so blur, dimming and contrast have something
 // to work on when a person looks at a capture of the overlay.
 std::vector<UINT32> scene() {
-    std::vector<UINT32> pixels(kWidth * kHeight);
+    std::vector<UINT32> pixels(width * height);
     const auto mix = [](UINT32 a, UINT32 b, float t) {
         UINT32 out = 0xFF000000u;
         for (int shift = 0; shift < 24; shift += 8) {
@@ -41,16 +41,16 @@ std::vector<UINT32> scene() {
         }
         return out;
     };
-    for (UINT y = 0; y < kHeight; ++y) {
-        for (UINT x = 0; x < kWidth; ++x) {
-            UINT32 colour = mix(0xFF6FA8F0u, 0xFFCFE4FFu, static_cast<float>(y) / kHeight);
+    for (UINT y = 0; y < height; ++y) {
+        for (UINT x = 0; x < width; ++x) {
+            UINT32 colour = mix(0xFF6FA8F0u, 0xFFCFE4FFu, static_cast<float>(y) / height);
             const UINT column = x / 40;
             const UINT hills = 420 - ((column * 37) % 5) * 28 + ((column / 3) % 4) * 24;
             const UINT near_ = 560 - ((column * 17) % 4) * 24;
             const UINT grain = ((x / 10) * 7 + (y / 10) * 13 + (x / 10) * (y / 10)) % 5;
             if (y > hills) colour = mix(0xFF6FA35Cu, 0xFF527F45u, grain / 5.f);
             if (y > near_) colour = mix(y < near_ + 20 ? 0xFF7DBB55u : 0xFF86603Fu, 0xFF4A3A28u, grain / 9.f);
-            pixels[y * kWidth + x] = colour;
+            pixels[y * width + x] = colour;
         }
     }
     return pixels;
@@ -59,8 +59,13 @@ std::vector<UINT32> scene() {
 } // namespace
 
 int main(int argc, char** argv) {
-    // Leave on our own if the test driver dies; the argument is in seconds.
+    // Leave on our own if the test driver dies: the first argument is in seconds. Two
+    // more give another size, to look at the interface in a small window.
     const DWORD life = argc > 1 ? static_cast<DWORD>(std::atoi(argv[1])) * 1000 : 60000;
+    if (argc > 3) {
+        width = static_cast<UINT>(std::atoi(argv[2]));
+        height = static_cast<UINT>(std::atoi(argv[3]));
+    }
     const HINSTANCE self = GetModuleHandleW(nullptr);
 
     WNDCLASSW type{};
@@ -70,7 +75,7 @@ int main(int argc, char** argv) {
     type.lpszClassName = L"Bedrock";
     if (!RegisterClassW(&type)) return 2;
 
-    RECT area{0, 0, kWidth, kHeight};
+    RECT area{0, 0, static_cast<LONG>(width), static_cast<LONG>(height)};
     AdjustWindowRect(&area, WS_OVERLAPPEDWINDOW, FALSE);
     const HWND window = CreateWindowW(L"Bedrock", L"Minecraft", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40,
                                       20, area.right - area.left, area.bottom - area.top, nullptr,
@@ -79,8 +84,8 @@ int main(int argc, char** argv) {
 
     DXGI_SWAP_CHAIN_DESC desc{};
     desc.BufferCount = 2;
-    desc.BufferDesc.Width = kWidth;
-    desc.BufferDesc.Height = kHeight;
+    desc.BufferDesc.Width = width;
+    desc.BufferDesc.Height = height;
     desc.BufferDesc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.OutputWindow = window;
@@ -102,14 +107,14 @@ int main(int argc, char** argv) {
 
     const auto pixels = scene();
     D3D11_TEXTURE2D_DESC picture{};
-    picture.Width = kWidth;
-    picture.Height = kHeight;
+    picture.Width = width;
+    picture.Height = height;
     picture.MipLevels = picture.ArraySize = 1;
     picture.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
     picture.SampleDesc.Count = 1;
     picture.Usage = D3D11_USAGE_DEFAULT;
     picture.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    const D3D11_SUBRESOURCE_DATA data{pixels.data(), kWidth * 4, 0};
+    const D3D11_SUBRESOURCE_DATA data{pixels.data(), width * 4, 0};
     ID3D11Texture2D* landscape = nullptr;
     if (FAILED(device->CreateTexture2D(&picture, &data, &landscape))) return 5;
 

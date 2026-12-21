@@ -354,9 +354,11 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
     }
 
     // On its own plate: the game behind it can be any colour.
-    const Rect hint{bar.left + 60.f, bar.top - 38.f, bar.right - 60.f, bar.top - 10.f};
+    constexpr std::string_view kHint = "Drag to move · Shift + arrows to nudge · Esc to leave";
+    const float reach = gui.textWidth(kHint, 12.f, FontWeight::Medium) * 0.5f + 18.f;
+    const Rect hint{bar.center().x - reach, bar.top - 38.f, bar.center().x + reach, bar.top - 10.f};
     renderer.fillRounded(hint, active.background.withAlpha(0.9f), hint.height() * 0.5f);
-    gui.text("Drag to move · Shift + arrows to nudge · Esc to leave", hint, active.textMuted, 12.f,
+    gui.text(kHint, hint, active.textMuted, 12.f,
              FontWeight::Medium, TextAlign::Center);
 }
 

@@ -3,6 +3,7 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -10,13 +11,16 @@
 #include <format>
 #include <string>
 
+#include "core/Lang.hpp"
 #include "core/Paths.hpp"
 #include "dll/Velyx.hpp"
 #include "dll/feature/Clipboard.hpp"
 #include "dll/feature/Services.hpp"
+#include "dll/memory/Signatures.hpp"
 #include "dll/module/ModuleManager.hpp"
 #include "dll/sdk/Camera.hpp"
 #include "dll/sdk/Game.hpp"
+#include "dll/sdk/Signals.hpp"
 #include "dll/ui/Notifications.hpp"
 #include "dll/ui/Theme.hpp"
 
@@ -94,11 +98,17 @@ public:
     }
 
     int edit(utility::Edit action, Vec3 at = {}, const std::string& name = {},
-             Color color = palette::kMint) {
+             Color color = palette::kLavender) {
         const int result = utility::velyx_waypoints_edit(
             store_, worldKey().c_str(), action, at, name.c_str(), color.toHex(true).c_str());
         if (result < 0) Notifications::error("Waypoints", "Could not save markers.");
         return result;
+    }
+
+    bool death(Vec3 at, const std::string& name, Color color, int keep) {
+        return utility::velyx_waypoints_death(store_, worldKey().c_str(), at, name.c_str(),
+                                              color.toHex(true).c_str(),
+                                              static_cast<std::uint32_t>(std::max(1, keep)));
     }
 
 private:
@@ -138,7 +148,7 @@ public:
                          Keybind{VK_F7, false, false, false, Keybind::Mode::Once});
         settings.keybind("removeKey", "Remove the nearest",
                          Keybind{VK_F7, false, true, false, Keybind::Mode::Once});
-        settings.color("color", "Colour", palette::kMint);
+        settings.color("color", "Colour", palette::kLavender);
         settings.button("clear", "Remove them all", [] {
             if (WaypointStore::get().edit(utility::Edit::Clear) < 0) return;
             Notifications::info("Waypoints", "All of this world's markers are gone.");
@@ -194,7 +204,7 @@ private:
             std::string name = settings.value<std::string>("nextName", "");
             if (name.empty()) name = std::format("Point {}", store.count() + 1);
             if (store.edit(utility::Edit::Add, player.position, name,
-                           settings.value<Color>("color", palette::kMint)) > 0) {
+                           settings.value<Color>("color", palette::kLavender)) > 0) {
                 settings.set("nextName", SettingValue{std::string{}});
                 Notifications::success("Waypoint dropped", name);
             }
@@ -288,6 +298,77 @@ private:
 
     std::atomic<bool> pendingDrop_{false};
     std::atomic<bool> pendingRemove_{false};
+};
+
+// The walk back to a dropped inventory, without having to remember where it was. It
+// marks the player's own position at that moment, which Coordinates shows all along.
+class DeathWaypoint final : public Module {
+public:
+    DeathWaypoint()
+        : Module("death_waypoint", "Death waypoint", ModuleCategory::Utility,
+                 "Remembers where you died and drops a waypoint there.") {
+        markNeedsGame();
+        markWaitingUnless("your health and position", [] {
+            return sdk::Signals::hurtReady() && sig::offset("Actor::position") >= 0;
+        });
+        mutablePermissions().files = true;
+        mutablePermissions().clipboard = true;
+
+        settings.header("Marker");
+        settings.toggle("marker", "Drop a waypoint", true,
+                        "Drawn by the Waypoints module, which has to be on.");
+        settings.intSlider("keep", "Deaths to keep", 3, 1, 10,
+                           "Older ones in the same world go away. Your own waypoints never do.");
+        settings.color("color", "Colour", palette::kEmber);
+        settings.button("forget", "Forget", [] {
+            if (WaypointStore::get().edit(utility::Edit::ForgetDeaths) < 0) return;
+            Notifications::info("Death waypoint", "The deaths of this world are forgotten.");
+        }, "The deaths marked in this world.");
+
+        settings.header("Message");
+        settings.toggle("notify", "Send a notification", true,
+                        "With the coordinates, unless they are hidden for a stream.");
+        settings.toggle("copy", "Copy the coordinates", false);
+
+        for (const char* id : {"keep", "color"}) {
+            settings.find(id)->visibleWhen = [this] {
+                return settings.value<bool>("marker", true);
+            };
+        }
+
+        on(&DeathWaypoint::onDeath);
+        addKeywords({"death", "waypoint", "corpse", "inventory", "respawn", "coordinates"});
+    }
+
+private:
+    void onDeath(DeathEvent& event) {
+        const Vec3 at = event.position;
+        // What a position that could not be read looks like.
+        if (at == Vec3{}) return;
+
+        bool marked = false;
+        if (settings.value<bool>("marker", true)) {
+            SYSTEMTIME now{};
+            GetLocalTime(&now);
+            marked = WaypointStore::get().death(
+                at, std::format("{} {:02}:{:02}", tr("Death"), now.wHour, now.wMinute),
+                settings.value<Color>("color", palette::kEmber), settings.value<int>("keep", 3));
+            if (!marked) Notifications::error("Waypoints", "Could not save markers.");
+        }
+
+        const std::string where = std::format("{:.0f} {:.0f} {:.0f}", std::floor(at.x),
+                                              std::floor(at.y), std::floor(at.z));
+        if (settings.value<bool>("copy", false)) clipboard::copy(where);
+        if (!settings.value<bool>("notify", true)) return;
+
+        std::string body = Privacy::get().hideCoordinates ? std::string{} : where;
+        const Module* waypoints = modules().find("waypoints");
+        if (marked && waypoints && !waypoints->enabled()) {
+            if (!body.empty()) body += "  ·  ";
+            body += tr("Turn Waypoints on to see the marker.");
+        }
+        Notifications::info("You died here", std::move(body));
+    }
 };
 
 // Four keys, four messages. On a server whose whole loop is a queue command and a
@@ -482,6 +563,7 @@ private:
 void registerUtilityModules(ModuleManager& manager) {
     manager.add<Fullbright>();
     manager.add<Waypoints>();
+    manager.add<DeathWaypoint>();
     manager.add<ChatMacros>();
     manager.add<CoordinateTools>();
 }
