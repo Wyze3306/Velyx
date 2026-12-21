@@ -464,6 +464,10 @@ mod win {
     // Only fixed script text goes through PowerShell. All paths and identifiers
     // are Unicode environment variables, including paths containing apostrophes.
     fn appx(script: &str, name: &str, dir: &Path) -> Result<String> {
+        powershell(script, name, dir).context("AppX")
+    }
+
+    fn powershell(script: &str, name: &str, path: &Path) -> Result<String> {
         let cmd = format!(
             "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); {script}"
         );
@@ -471,14 +475,45 @@ mod win {
             .creation_flags(CREATE_NO_WINDOW)
             .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", &cmd])
             .env("VELYX_PACKAGE", name)
-            .env("VELYX_DIR", dir)
+            .env("VELYX_DIR", path)
+            // Set by a newer PowerShell, it hides the modules of this one.
+            .env_remove("PSModulePath")
             .output()?;
         ensure!(
             result.status.success(),
-            "AppX — {}",
+            "{}",
             String::from_utf8_lossy(&result.stderr).trim()
         );
         Ok(String::from_utf8(result.stdout)?.trim().to_owned())
+    }
+
+    /// The signature Windows itself finds valid, and who made it.
+    pub fn signed_by_microsoft(file: &Path) -> Result<bool> {
+        let signer = powershell(
+            "$s = Get-AuthenticodeSignature -LiteralPath $env:VELYX_DIR; if ($s.Status -eq 'Valid') { $s.SignerCertificate.GetNameInfo('SimpleName', $false) }",
+            "",
+            file,
+        )
+        .context(crate::i18n::t(
+            "Windows could not check the game’s signature",
+            "Windows n’a pas pu vérifier la signature du jeu",
+        ))?;
+        Ok(signer == "Microsoft Corporation")
+    }
+
+    /// Bytes this user can still write on the disk that holds `path`.
+    pub fn free_space(path: &Path) -> Option<u64> {
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let mut free = 0;
+        let done = unsafe {
+            GetDiskFreeSpaceExW(
+                wide(path.as_os_str()).as_ptr(),
+                &mut free,
+                null_mut(),
+                null_mut(),
+            )
+        };
+        (done != 0).then_some(free)
     }
 
     pub fn sources(root: &Path) -> Vec<files::Source> {
@@ -637,6 +672,16 @@ mod native {
         }
         crate::model::write(path, data)
     }
+    /// The program that signs in to Microsoft and unpacks the game.
+    pub fn helper(root: &Path) -> Result<PathBuf> {
+        static UNPACK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = UNPACK.lock().unwrap_or_else(|e| e.into_inner());
+        let bin = root.join("bin");
+        files::managed(&bin)?;
+        let program = bin.join("velyx-gdk.exe");
+        unpack(&program, include_bytes!(env!("VELYX_GDK")))?;
+        Ok(program)
+    }
     pub fn prepare(root: &Path, i: &Instance) -> Result<()> {
         let assets = root.join("assets");
         // A group of launches may all be unpacking the same fonts on first use.
@@ -723,6 +768,9 @@ mod standalone {
     pub fn activate(_: &Instance) -> Result<()> {
         bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
+    pub fn helper(_: &Path) -> Result<PathBuf> {
+        bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
+    }
     pub fn prepare(_: &Path, _: &Instance) -> Result<()> {
         bail!(crate::i18n::t("CMake build required", "Build CMake requis"))
     }
@@ -740,6 +788,14 @@ mod standalone {
     #[cfg(not(windows))]
     pub fn sources(root: &Path) -> Vec<files::Source> {
         local_sources(root)
+    }
+    #[cfg(not(windows))]
+    pub fn signed_by_microsoft(_: &Path) -> Result<bool> {
+        bail!(crate::i18n::t("Windows required", "Windows requis"))
+    }
+    #[cfg(not(windows))]
+    pub fn free_space(_: &Path) -> Option<u64> {
+        None
     }
     #[cfg(not(windows))]
     pub fn other_user(_: &str, _: &str) -> Result<std::process::Child> {
@@ -785,6 +841,34 @@ pub fn start(root: &Path, i: &Instance, link: Option<&str>) -> Result<Option<std
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn only_microsoft_passes_the_signature_check() {
+        // This program carries no signature at all.
+        let own = std::env::current_exe().unwrap();
+        assert!(!signed_by_microsoft(&own).unwrap());
+        assert!(!signed_by_microsoft(&own.with_file_name("it's missing.exe")).unwrap_or(false));
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|n| n > 0));
+    }
+
+    /// Point `VELYX_TEST_SIGNED` at an installed copy of the game.
+    #[test]
+    #[cfg(windows)]
+    #[ignore = "requires VELYX_TEST_SIGNED"]
+    fn the_real_game_passes_and_a_changed_copy_does_not() {
+        let Some(game) = std::env::var_os("VELYX_TEST_SIGNED") else {
+            return;
+        };
+        assert!(signed_by_microsoft(Path::new(&game)).unwrap());
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join(GAME);
+        let mut bytes = std::fs::read(&game).unwrap();
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 1;
+        std::fs::write(&copy, bytes).unwrap();
+        assert!(!signed_by_microsoft(&copy).unwrap());
+    }
 
     #[test]
     fn missing_process_has_no_memory_reading() {

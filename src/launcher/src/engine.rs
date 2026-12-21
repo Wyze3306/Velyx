@@ -1,11 +1,14 @@
 use crate::i18n::t;
 use crate::{
+    catalog,
     files::{self, Source},
+    gdk,
     model::{Instance, Kind, Library, now},
     platform,
 };
 use anyhow::{Context, Result, bail, ensure};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,23 +21,47 @@ pub enum Job {
         replace: Option<String>,
         account: String,
     },
+    /// Bring a version here first, then do what `Install` does with it.
+    Download {
+        version: catalog::Version,
+        name: String,
+        replace: Option<String>,
+        account: String,
+    },
+    Remove(catalog::Version),
+    SignIn,
     Launch(Vec<String>),
     /// Start one instance and let the game join this server.
     Join(String, crate::servers::Server),
     Worlds(crate::worlds::Task),
     Sessions,
 }
+
+impl Job {
+    /// Whether the player can stop it halfway and lose nothing.
+    pub fn stoppable(&self) -> bool {
+        matches!(self, Self::Download { .. } | Self::SignIn)
+    }
+}
+
 pub enum Update {
+    /// A step that runs to its end.
     Progress(String),
+    /// A step the player can stop, with how far along it is when known.
+    Share(String, Option<f32>),
+    Account(gdk::Account),
     Sources(Vec<Source>),
     Done(Box<Library>, Result<String>, bool),
 }
 
-pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
+pub fn run(root: PathBuf, mut lib: Library, job: Job, cancel: &AtomicBool, tx: Sender<Update>) {
     let progress = |s| {
         let _ = tx.send(Update::Progress(s));
     };
-    let installed = matches!(job, Job::Install { .. });
+    let share = |s, part| {
+        let _ = tx.send(Update::Share(s, part));
+    };
+    let mut installed = matches!(job, Job::Install { .. });
     let result = match job {
         Job::Sessions => {
             let own = [lib.session_instance.clone()];
@@ -64,6 +91,36 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
             replace,
             account,
         } => install(&root, &mut lib, source, &name, replace, &account, progress),
+        Job::Download {
+            version,
+            name,
+            replace,
+            account,
+        } => gdk::obtain(&root, &version, cancel, &share).and_then(|source| {
+            let Some(source) = source else {
+                return Ok(t(
+                    "Stopped. The download will continue from here next time.",
+                    "Arrêté. Le téléchargement reprendra ici la prochaine fois.",
+                )
+                .into());
+            };
+            // Copying the files is short and must not be left halfway.
+            progress(t("Preparing files…", "Préparation des fichiers…").into());
+            installed = true;
+            install(&root, &mut lib, source, &name, replace, &account, progress)
+        }),
+        Job::Remove(version) => catalog::remove(&root, &version).map(|()| {
+            crate::trf!(
+                "Minecraft {} removed. Your instances are unchanged.",
+                "Minecraft {} supprimé. Tes instances ne changent pas.",
+                version.name()
+            )
+        }),
+        Job::SignIn => gdk::sign_in(&root, cancel, &share).map(|account| {
+            let text = crate::trf!("Signed in as {}.", "Connecté avec {}.", account.gamertag);
+            let _ = tx.send(Update::Account(account));
+            text
+        }),
         Job::Launch(ids) => {
             let notes = crate::worlds::before_launch(&root, &lib, &ids, progress);
             launch(&root, &mut lib, ids, progress).map(|ok| report(ok, notes))
@@ -423,6 +480,48 @@ fn launch_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(windows)]
+    fn a_downloaded_version_becomes_an_instance_and_can_be_removed_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let version = catalog::sample("1.26.51.1", false);
+        let folder = version.folder(root);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(files::GAME), "MZ").unwrap();
+        std::fs::write(
+            folder.join("MicrosoftGame.Config"),
+            r#"<Game><Identity Version="1.26.5101.0"/></Game>"#,
+        )
+        .unwrap();
+        let start = |lib: Library, job: Job| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            run(root.into(), lib, job, &AtomicBool::new(false), tx);
+            rx.into_iter()
+                .find_map(|update| match update {
+                    Update::Done(lib, result, installed) => Some((*lib, result, installed)),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let job = Job::Download {
+            version: version.clone(),
+            name: "Survival".into(),
+            replace: None,
+            account: String::new(),
+        };
+        let (lib, result, installed) = start(Library::default(), job);
+        assert!(installed, "{result:?}");
+        let game = lib.instances[0].dir(root).join(files::GAME);
+        assert_eq!(std::fs::read(&game).unwrap(), b"MZ");
+        // The instance does not depend on the files it was made from.
+        let (lib, result, installed) = start(lib, Job::Remove(version));
+        assert!(result.is_ok() && !installed);
+        assert!(!folder.exists() && game.is_file());
+        assert_eq!(lib.instances.len(), 1);
+    }
+
     #[test]
     fn failed_launch_does_not_mark_a_label_used() {
         let root = tempfile::tempdir().unwrap();

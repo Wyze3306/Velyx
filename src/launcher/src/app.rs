@@ -1,5 +1,7 @@
 use crate::i18n::t;
 use crate::{
+    catalog,
+    downloads::{self, Downloads},
     editor::{self, Editor},
     engine::{self, Job, Update},
     files::{self, Source},
@@ -19,6 +21,8 @@ use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -59,6 +63,12 @@ pub struct Launcher {
     profiles: Vec<String>,
     tuning_cache: BTreeMap<String, Option<bool>>,
     task: Option<Receiver<Update>>,
+    /// Raised to stop the task. Absent while the task has to reach its end.
+    cancel: Option<Arc<AtomicBool>>,
+    progress: Option<f32>,
+    /// The window closes as soon as the task it stopped is over.
+    closing: bool,
+    downloads: Downloads,
     status: String,
     error: bool,
     sources: Vec<Source>,
@@ -96,6 +106,7 @@ impl Launcher {
             servers: Servers::new(&root),
             worlds: Worlds::new(&root),
             stats: Stats::new(&root),
+            downloads: Downloads::new(&root),
             quick: Quick::default(),
             root,
             scene: panorama(ctx, library.dark),
@@ -114,6 +125,9 @@ impl Launcher {
             page: Page::Home,
             mark: texture(ctx),
             task: None,
+            cancel: None,
+            progress: None,
+            closing: false,
             status: String::new(),
             error: false,
             sources: vec![],
@@ -160,23 +174,28 @@ impl Launcher {
         if self.task.is_some() {
             return;
         }
-        self.set_status(Ok(match job {
+        self.set_status(Ok(match &job {
             Job::Launch(_) | Job::Join(..) | Job::Sessions => t("Launching…", "Démarrage…"),
             Job::Worlds(_) => t("Preparing…", "Préparation…"),
             Job::Discover => t("Looking for installed versions…", "Recherche des versions…"),
             Job::Install { .. } => t("Preparing files…", "Préparation des fichiers…"),
+            Job::Download { .. } => t("Preparing the download…", "Préparation du téléchargement…"),
+            Job::Remove(_) => t("Removing files…", "Suppression des fichiers…"),
+            Job::SignIn => t("Contacting Microsoft…", "Connexion à Microsoft…"),
         }
         .into()));
         let root = self.root.clone();
         let library = self.library.clone();
         let (tx, rx) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
         self.task = Some(rx);
+        self.cancel = job.stoppable().then(|| cancel.clone());
         // Draw the busy state immediately. Wake the event loop as soon as the
         // worker finishes, even when the launcher is idle or unfocused.
         self.ctx.request_repaint();
         let context = self.ctx.clone();
         std::thread::spawn(move || {
-            engine::run(root, library, job, tx);
+            engine::run(root, library, job, &cancel, tx);
             context.request_repaint();
         });
     }
@@ -184,14 +203,29 @@ impl Launcher {
     fn receive(&mut self) {
         while let Some(rx) = &self.task {
             match rx.try_recv() {
-                Ok(Update::Progress(text)) => self.status = text,
+                Ok(Update::Progress(text)) => {
+                    self.status = text;
+                    self.progress = None;
+                    self.cancel = None;
+                }
+                Ok(Update::Share(text, part)) => {
+                    if !self.stopping() {
+                        self.status = text;
+                        self.progress = part;
+                    }
+                }
+                Ok(Update::Account(account)) => self.downloads.signed_in(account),
                 Ok(Update::Sources(list)) => {
+                    // Without the game on this computer, offer to download it.
+                    if list.is_empty() {
+                        self.downloads.offer();
+                    }
                     self.sources = list;
                     self.source = 0;
                 }
                 Ok(Update::Done(library, result, installed)) => {
                     self.library = *library;
-                    self.task = None;
+                    self.end_task();
                     if result.is_ok() && !matches!(self.page, Page::Create | Page::Detail) {
                         self.selected.clear();
                     }
@@ -203,16 +237,55 @@ impl Launcher {
                     self.set_status(result);
                     self.worlds.stale();
                     self.stats.stale();
+                    self.downloads.stale();
                     self.scan();
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.task = None;
+                    self.end_task();
                     self.set_status(Err(anyhow::anyhow!(t(
                         "Task interrupted. Check your library before trying again.",
                         "Tâche interrompue. Vérifie la bibliothèque avant de réessayer."
                     ))));
                 }
+            }
+        }
+    }
+
+    fn end_task(&mut self) {
+        self.task = None;
+        self.cancel = None;
+        self.progress = None;
+        if std::mem::take(&mut self.closing) {
+            self.ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn stopping(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|c| c.load(Ordering::Relaxed))
+    }
+
+    /// Ask the task to end early. False when it has to reach its end.
+    fn stop(&mut self) -> bool {
+        let Some(cancel) = &self.cancel else {
+            return false;
+        };
+        cancel.store(true, Ordering::Relaxed);
+        self.status = t("Stopping…", "Arrêt en cours…").into();
+        self.progress = None;
+        true
+    }
+
+    fn on_downloads(&mut self, event: Option<downloads::Event>) {
+        match event {
+            None => {}
+            Some(downloads::Event::SignIn) => self.job(Job::SignIn),
+            Some(downloads::Event::Remove(version)) => {
+                // The removed files were also offered as an installed version.
+                self.sources.clear();
+                self.job(Job::Remove(version));
             }
         }
     }
@@ -1098,14 +1171,87 @@ impl Launcher {
         });
     }
 
+    /// The format of the chosen game files. Downloads are always GDK.
+    fn chosen_kind(&self) -> Option<Kind> {
+        if self.downloads.is_open() {
+            self.downloads.choice().map(|_| Kind::Gdk)
+        } else {
+            self.sources.get(self.source).map(|s| s.kind)
+        }
+    }
+
+    /// Whether the chosen version still has to be downloaded.
+    fn to_download(&self) -> bool {
+        self.downloads.is_open() && !self.downloads.ready()
+    }
+
+    fn install(&mut self, name: String, replace: Option<String>, account: String) {
+        if self.downloads.is_open() {
+            if let Some(version) = self.downloads.choice().cloned() {
+                // The list of installed versions gets one more.
+                self.sources.clear();
+                self.job(Job::Download {
+                    version,
+                    name,
+                    replace,
+                    account,
+                });
+            }
+        } else if let Some(source) = self.sources.get(self.source).cloned() {
+            self.job(Job::Install {
+                source,
+                name,
+                replace,
+                account,
+            });
+        }
+    }
+
     fn choose_source(&mut self, ui: &mut Ui) {
+        ui.heading(t("Minecraft version", "Version de Minecraft"));
         ui.horizontal(|ui| {
-            ui.heading(t("Bedrock installation", "Installation Bedrock"));
-            if ui.button(t("Refresh", "Actualiser")).clicked() {
+            for (download, label) in [
+                (false, t("Installed on this PC", "Installée sur ce PC")),
+                (true, t("Download a version", "Télécharger une version")),
+            ] {
+                let tab = ui
+                    .selectable_label(self.downloads.is_open() == download, label)
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if tab.has_focus() {
+                    focus_ring(ui, tab.rect, 9);
+                }
+                if tab.clicked() && self.downloads.is_open() != download {
+                    self.downloads.open(download);
+                    self.confirm = None;
+                    if !download && self.sources.is_empty() {
+                        self.job(Job::Discover);
+                    }
+                }
+            }
+            if !self.downloads.is_open() && ui.button(t("Refresh", "Actualiser")).clicked() {
                 self.job(Job::Discover);
             }
         });
-        if !self.sources.is_empty() {
+        if self.downloads.is_open() {
+            let mut event = self.downloads.show(ui);
+            let preview = self.downloads.choice().is_some_and(|v| v.preview);
+            event = self.downloads.account(ui, preview).or(event);
+            self.on_downloads(event);
+        } else {
+            self.installed_source(ui);
+        }
+    }
+
+    fn installed_source(&mut self, ui: &mut Ui) {
+        if self.sources.is_empty() {
+            ui.label(dim(
+                ui,
+                t(
+                    "Velyx found no installed version. Choose the game folder or download a version.",
+                    "Velyx n’a trouvé aucune version installée. Choisis le dossier du jeu ou télécharge une version.",
+                ),
+            ));
+        } else {
             let label = |s: &Source| {
                 if !self.library.advanced && self.sources.len() == 1 {
                     return format!("Minecraft Bedrock   ·   {}", s.version);
@@ -1308,15 +1454,15 @@ impl Launcher {
                         ),
                     ));
                 }
-                let can = !self.name.trim().is_empty() && self.source < self.sources.len();
+                let can = !self.name.trim().is_empty() && self.chosen_kind().is_some();
+                let label = if self.to_download() {
+                    t("Download and create", "Télécharger et créer l’instance")
+                } else {
+                    t("Create instance", "Créer l’instance")
+                };
                 ui.add_enabled_ui(can, |ui| {
-                    if primary(ui, t("Create instance", "Créer l’instance")).clicked() {
-                        self.job(Job::Install {
-                            source: self.sources[self.source].clone(),
-                            name: self.name.clone(),
-                            replace: None,
-                            account: self.account.clone(),
-                        });
+                    if primary(ui, label).clicked() {
+                        self.install(self.name.clone(), None, self.account.clone());
                     }
                 });
             });
@@ -1480,27 +1626,29 @@ impl Launcher {
                 card(ui).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     self.choose_source(ui);
-                    let source = self.sources.get(self.source).cloned();
-                    if ui.add_enabled(source.as_ref().is_some_and(|s| s.kind == item.kind), Button::new(t(
-                        "Change version",
-                        "Changer de version",
-                    ))).clicked() {
+                    let kind = self.chosen_kind();
+                    let fits = kind == Some(item.kind);
+                    if kind.is_some() && !fits {
+                        ui.label(dim(ui, t(
+                            "Create a separate instance to switch between UWP and GDK.",
+                            "Crée une instance distincte pour changer de format UWP ou GDK.",
+                        )));
+                    }
+                    let label = if self.to_download() {
+                        t("Download and change version", "Télécharger et changer de version")
+                    } else {
+                        t("Change version", "Changer de version")
+                    };
+                    if ui.add_enabled(fits, Button::new(label)).clicked() {
                         self.confirm = Some("replace".into());
                     }
-                    if self.confirm.as_deref() == Some("replace")
-                        && let Some(source) = source
-                    {
+                    if fits && self.confirm.as_deref() == Some("replace") {
                         ui.colored_label(colors(ui).warn, t(
                             "This will replace your game files. Back up your worlds before changing versions.",
                             "Les fichiers du jeu seront remplacés. Sauvegarde tes mondes avant un changement de version.",
                         ));
                         if ui.button(t("Confirm replacement", "Confirmer le remplacement")).clicked() {
-                            self.job(Job::Install {
-                                source,
-                                name: item.name.clone(),
-                                replace: Some(item.id.clone()),
-                                account: String::new(),
-                            });
+                            self.install(item.name.clone(), Some(item.id.clone()), String::new());
                             self.confirm = None;
                         }
                     }
@@ -1544,6 +1692,13 @@ impl Launcher {
             "Donne un nom à tes comptes pour t’y retrouver. La connexion Xbox se fait dans Minecraft.",
         )));
         ScrollArea::vertical().id_salt("accounts").show(ui, |ui| {
+            card(ui).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.heading(t("Microsoft account   ·   Downloads", "Compte Microsoft   ·   Téléchargements"));
+                let event = self.downloads.account(ui, false);
+                self.on_downloads(event);
+            });
+            ui.add_space(6.);
             self.session_panel(ui);
             ui.heading(t("Account labels", "Mes repères"));
             ui.horizontal(|ui| {
@@ -1883,11 +2038,9 @@ impl Launcher {
             .take(2)
             .collect::<Vec<_>>()
             .join(".");
-        let has_compat = matches!(
-            i.game_version.as_str(),
-            "1.26.44.3" | "1.26.45.1" | "1.26.50.27" | "1.26.51.1"
-        ) && (option_env!("VELYX_COMPAT").is_some_and(|p| !p.is_empty())
-            || self.root.join("assets/compat/1.26.json").is_file());
+        let has_compat = catalog::supported(&i.game_version)
+            && (option_env!("VELYX_COMPAT").is_some_and(|p| !p.is_empty())
+                || self.root.join("assets/compat/1.26.json").is_file());
         if !has_compat
             && !self
                 .root
@@ -2096,6 +2249,13 @@ impl eframe::App for Launcher {
             let playing = !self.active.is_empty();
             self.stats.tick(ctx, &self.root, &self.library, playing);
         }
+        if self.welcome.is_none() {
+            let versions = self.downloads.is_open()
+                && (self.page == Page::Create
+                    || self.page == Page::Detail && self.library.advanced);
+            let account = versions || self.page == Page::Accounts;
+            self.downloads.tick(ctx, versions, account);
+        }
         let interval = if self.active.is_empty() && self.task.is_none() {
             3000
         } else {
@@ -2110,6 +2270,7 @@ impl eframe::App for Launcher {
         let busy = self.task.is_some() || self.editor.as_ref().is_some_and(|e| e.picker.busy());
         if ctx.input(|i| i.viewport().close_requested()) && (busy || self.protect_changes()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.closing |= self.stop();
         }
         ctx.request_repaint_after(Duration::from_millis(if busy { 100 } else { interval }));
         if let Some(choices) = self.welcome {
@@ -2158,19 +2319,38 @@ impl eframe::App for Launcher {
                         {
                             self.status.clear();
                         }
-                        ScrollArea::vertical().max_height(90.).show(ui, |ui| {
-                            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-                            ui.colored_label(
-                                if self.error {
-                                    colors(ui).warn
-                                } else if busy {
-                                    colors(ui).text
-                                } else {
-                                    colors(ui).accent
-                                },
-                                &self.status,
-                            );
+                        let stoppable = self.cancel.is_some();
+                        let width = ui.available_width() - if stoppable { 110. } else { 0. };
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            ScrollArea::vertical().max_height(90.).show(ui, |ui| {
+                                ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
+                                ui.colored_label(
+                                    if self.error {
+                                        colors(ui).warn
+                                    } else if busy {
+                                        colors(ui).text
+                                    } else {
+                                        colors(ui).accent
+                                    },
+                                    &self.status,
+                                );
+                            });
+                            if let Some(part) = self.progress {
+                                let bar = ProgressBar::new(part)
+                                    .desired_height(6.)
+                                    .fill(colors(ui).accent);
+                                ui.add(bar);
+                            }
                         });
+                        if stoppable {
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let button = Button::new(t("Cancel", "Annuler"));
+                                if ui.add_enabled(!self.stopping(), button).clicked() {
+                                    self.stop();
+                                }
+                            });
+                        }
                     });
                 });
         }
@@ -2462,6 +2642,161 @@ mod tests {
                 }
             }
         }
+    }
+
+    fn frame(app: &mut Launcher, ctx: &Context, events: Vec<Event>, close: bool) -> FullOutput {
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 600.))),
+            events,
+            ..Default::default()
+        };
+        if close {
+            let view = input.viewports.entry(ViewportId::ROOT).or_default();
+            view.events.push(ViewportEvent::Close);
+        }
+        ctx.run(input, |ctx| {
+            eframe::App::update(app, ctx, &mut eframe::Frame::_new_kittest());
+        })
+    }
+
+    fn texts(output: &FullOutput) -> Vec<(String, Rect, Rect)> {
+        let text = |s: &epaint::ClippedShape| match &s.shape {
+            Shape::Text(t) => Some((
+                t.galley.text().to_owned(),
+                t.visual_bounding_rect(),
+                s.clip_rect,
+            )),
+            _ => None,
+        };
+        output.shapes.iter().filter_map(text).collect()
+    }
+
+    fn with_downloads(ctx: &Context, root: &std::path::Path) -> Launcher {
+        let mut lib = Library::default();
+        lib.welcome_done = true;
+        lib.advanced = true;
+        lib.instances.push(Instance::new(
+            "one".into(),
+            "One".into(),
+            "1.26.51.1".into(),
+            Kind::Gdk,
+        ));
+        let mut app = Launcher::new(ctx, root.into(), lib);
+        app.downloads = downloads::filled(root);
+        app.downloads.open(true);
+        app
+    }
+
+    #[test]
+    fn downloads_fit_the_smallest_window_in_both_languages() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = with_downloads(&ctx, folder.path());
+        app.name = "New".into();
+        app.draft = Some(app.library.instances[0].clone());
+        for english in [true, false] {
+            crate::i18n::set_english(english);
+            for (page, label) in [
+                (
+                    Page::Create,
+                    t("Download and create", "Télécharger et créer l’instance"),
+                ),
+                (Page::Accounts, t("Sign in", "Se connecter")),
+                (Page::Detail, t("Performance", "Performance")),
+            ] {
+                app.page = page;
+                // The first frame only measures what goes in the scroll area.
+                frame(&mut app, &ctx, vec![], false);
+                let shown = texts(&frame(&mut app, &ctx, vec![], false));
+                assert!(shown.iter().any(|(s, ..)| s == label), "{label}");
+                for (n, (text, rect, clip)) in shown.iter().enumerate() {
+                    if !clip.intersects(*rect) {
+                        continue;
+                    }
+                    let inside =
+                        rect.left() >= clip.left() - 1. && rect.right() <= clip.right() + 1.;
+                    assert!(inside, "{text} is cut");
+                    for (other, r, c) in &shown[n + 1..] {
+                        let apart = !rect.shrink(1.).intersects(r.shrink(1.).intersect(*c));
+                        assert!(apart, "{text} / {other}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_download_can_be_stopped_and_closing_waits_for_it() {
+        crate::i18n::set_english(true);
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = with_downloads(&ctx, folder.path());
+        let cancel = Arc::new(AtomicBool::new(false));
+        let start = |app: &mut Launcher| {
+            let (tx, rx) = mpsc::channel();
+            cancel.store(false, Ordering::Relaxed);
+            app.task = Some(rx);
+            app.cancel = Some(cancel.clone());
+            tx.send(Update::Share("Downloading".into(), Some(0.5)))
+                .unwrap();
+            tx
+        };
+        let finish = |app: &Launcher| {
+            let text = Ok("Stopped.".to_owned());
+            Update::Done(Box::new(app.library.clone()), text, false)
+        };
+        let closes = |output: &FullOutput| {
+            output.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close)
+        };
+
+        let tx = start(&mut app);
+        frame(&mut app, &ctx, vec![], false);
+        let shown = texts(&frame(&mut app, &ctx, vec![], false));
+        assert_eq!(app.progress, Some(0.5));
+        let pos = shown
+            .iter()
+            .find(|(s, ..)| s == "Cancel")
+            .unwrap()
+            .1
+            .center();
+        let click = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            &ctx,
+            vec![Event::PointerMoved(pos), click(true)],
+            false,
+        );
+        frame(&mut app, &ctx, vec![click(false)], false);
+        assert!(cancel.load(Ordering::Relaxed));
+        // A late report does not hide that the player stopped it.
+        tx.send(Update::Share("Downloading".into(), Some(0.6)))
+            .unwrap();
+        frame(&mut app, &ctx, vec![], false);
+        assert_eq!(app.status, "Stopping…");
+        tx.send(finish(&app)).unwrap();
+        assert!(!closes(&frame(&mut app, &ctx, vec![], false)));
+        assert!(app.task.is_none() && app.progress.is_none());
+
+        let tx = start(&mut app);
+        assert!(!closes(&frame(&mut app, &ctx, vec![], true)));
+        assert!(cancel.load(Ordering::Relaxed));
+        tx.send(finish(&app)).unwrap();
+        assert!(closes(&frame(&mut app, &ctx, vec![], false)));
+
+        // Copying files into an instance has to reach its end.
+        let tx = start(&mut app);
+        tx.send(Update::Progress("Copying".into())).unwrap();
+        frame(&mut app, &ctx, vec![], true);
+        assert!(!cancel.load(Ordering::Relaxed) && app.cancel.is_none());
+        tx.send(finish(&app)).unwrap();
+        assert!(!closes(&frame(&mut app, &ctx, vec![], false)));
     }
 
     #[test]

@@ -1,8 +1,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod app;
+mod catalog;
+mod downloads;
 mod editor;
 mod engine;
+mod fetch;
 mod files;
+mod gdk;
 mod glsl;
 mod i18n;
 #[cfg(windows)]
