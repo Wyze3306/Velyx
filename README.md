@@ -39,7 +39,7 @@ The launcher starts in **Simple** with six quick switches. **Advanced** adds the
 
 ![Simple mode with frame limits and quick controls](docs/images/en/simple.png)
 
-In game, press **Insert** for the menu, **Ctrl+K** to search and **F6** to arrange the HUD. There are 64 modules, including 61 saved per profile. Explore frame timing, screen filters, waypoints, screenshots, clip markers, combat feedback and privacy controls. Profiles can switch by server. The theme stays with the client.
+In game, press **Insert** for the menu, **Ctrl+K** to search and **F6** to arrange the HUD. There are 73 modules, including 70 saved per profile. Press **F3** for the debug overlay. Explore frame timing, screen filters, waypoints, screenshots, clip markers, combat feedback and privacy controls. Profiles can switch by server. The theme stays with the client.
 
 ### Java animations and colours
 
@@ -69,7 +69,7 @@ For Xbox / GDK, set up each Windows user in **Accounts → Multiple Xbox account
 
 - The bundled [compatibility data](assets/signatures/README.md) covers `1.26.44.3`, `1.26.45.1`, `1.26.50.27` and `1.26.51.1`. Other builds can be selected. **[Bedrock 1.26.52](https://github.com/Wyze3306/Velyx/issues/1) and newer versions still need in-game verification.** Automatic perspective currently lacks player state data.
 - **Diagnostics → Test modules** shows blocked features and exports a local checklist for your build. Automated registry tests cover configuration and lifecycles. Rendering, controls and Xbox sessions need live testing.
-- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default.
+- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default. The optional `chat_log` module saves the chat you receive to `chat` in the client's folder, on your computer only.
 - Check server rules before using combat overlays. Entity markers, hitboxes and tracers can reveal players behind walls. The legacy PvP profile can enable these features. The new Duel preset leaves them off. The reach meter only measures distance.
 
 ## Development

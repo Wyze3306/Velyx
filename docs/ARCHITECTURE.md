@@ -401,6 +401,8 @@ The static library in `src/client-core` exposes narrow C interfaces for the nati
 | `theme.rs`, `utility.rs` | Built-in themes, import validation, effect limits, waypoints, coordinates and capture sequence |
 | `profile_store.rs`, `settings.rs` | Profile persistence and selection, setting metadata, validation and HUD anchors |
 | `features.rs`, `interface.rs` | Session records, gallery and update logic, notifications, menu and HUD geometry |
+| `chat.rs` | Mentions, speaker detection, highlighting and the daily chat log with its retention |
+| `habits.rs`, `sound.rs` | Break reminders, personal counts and the short interface sounds, synthesised as WAV data |
 | `graphics.rs`, `shader.rs` | Colour matrices, cached profile decoding and compositing parameters |
 | `verification.rs` | Manual test prompts and versioned reports. The native UI collects observations. |
 
