@@ -19,6 +19,8 @@ pub enum Job {
         account: String,
     },
     Launch(Vec<String>),
+    /// Start one instance and let the game join this server.
+    Join(String, crate::servers::Server),
     Sessions,
 }
 pub enum Update {
@@ -58,8 +60,31 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
             account,
         } => install(&root, &mut lib, source, &name, replace, &account, progress),
         Job::Launch(ids) => launch(&root, &mut lib, ids, progress),
+        Job::Join(id, server) => join(&root, &mut lib, id, &server, progress),
     };
     let _ = tx.send(Update::Done(Box::new(lib), result, installed));
+}
+
+fn join(
+    root: &Path,
+    lib: &mut Library,
+    id: String,
+    server: &crate::servers::Server,
+    progress: impl Fn(String) + Copy,
+) -> Result<String> {
+    let i = lib
+        .instances
+        .iter()
+        .find(|i| i.id == id)
+        .context(t("Unknown instance", "Instance inconnue"))?;
+    let link = crate::servers::check(i, server)?;
+    launch_with(root, lib, vec![id], Some(&link), progress)?;
+    // The game confirms its start, never the connection. Do not claim more.
+    Ok(crate::trf!(
+        "Minecraft is opening {}. If it stays on the home screen, copy the address from the Servers page.",
+        "Minecraft ouvre {}. S’il reste sur l’accueil, copie l’adresse depuis la page Serveurs.",
+        server.name
+    ))
 }
 
 fn install(
@@ -204,6 +229,7 @@ fn start_one(
     language: &str,
     timeout: u32,
     simple: bool,
+    link: Option<&str>,
 ) -> Result<String> {
     let folder = i.dir(root);
     files::managed(&folder)?;
@@ -219,7 +245,7 @@ fn start_one(
         files::setup_client(root, i, language, simple)?;
         platform::prepare(root, i)?;
     }
-    let mut child = platform::start(root, i)?;
+    let mut child = platform::start(root, i, link)?;
     let until = Instant::now() + Duration::from_secs(timeout.into());
     let mut candidate = None;
     let mut exit = None;
@@ -276,6 +302,16 @@ pub(crate) fn launch(
     ids: Vec<String>,
     progress: impl Fn(String),
 ) -> Result<String> {
+    launch_with(root, library, ids, None, progress)
+}
+
+fn launch_with(
+    root: &Path,
+    library: &mut Library,
+    ids: Vec<String>,
+    link: Option<&str>,
+    progress: impl Fn(String),
+) -> Result<String> {
     ensure!(
         !ids.is_empty()
             && ids
@@ -317,7 +353,7 @@ pub(crate) fn launch(
                 .map(|i| {
                     scope.spawn(move || {
                         let before = i.last_played_ms;
-                        let result = start_one(root, i, language, timeout, simple);
+                        let result = start_one(root, i, language, timeout, simple, link);
                         (i, before, result)
                     })
                 })

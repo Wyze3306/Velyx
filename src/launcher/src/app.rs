@@ -7,6 +7,7 @@ use crate::{
     options::{self, Preset},
     patcher::Patcher,
     platform,
+    servers::{self, Games, Servers},
     style::*,
     welcome::{self, Preferences},
 };
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Home,
+    Servers,
     Accounts,
     Modules,
     Patcher,
@@ -63,6 +65,7 @@ pub struct Launcher {
     archive: bool,
     confirm: Option<String>,
     welcome: Option<Preferences>,
+    servers: Servers,
 }
 
 impl Launcher {
@@ -70,6 +73,7 @@ impl Launcher {
         configure(ctx, library.dark);
         let mut app = Self {
             ctx: ctx.clone(),
+            servers: Servers::new(&root),
             root,
             scene: panorama(ctx, library.dark),
             patcher: None,
@@ -134,7 +138,7 @@ impl Launcher {
             return;
         }
         self.set_status(Ok(match job {
-            Job::Launch(_) | Job::Sessions => t("Launching…", "Démarrage…"),
+            Job::Launch(_) | Job::Join(..) | Job::Sessions => t("Launching…", "Démarrage…"),
             Job::Discover => t("Looking for installed versions…", "Recherche des versions…"),
             Job::Install { .. } => t("Preparing files…", "Préparation des fichiers…"),
         }
@@ -264,6 +268,7 @@ impl Launcher {
         self.confirm = None;
         self.status.clear();
         self.error = false;
+        self.servers.close_dialogs();
         if page == Page::Create
             && !self.account.is_empty()
             && self
@@ -379,24 +384,31 @@ impl Launcher {
             icon(ui, self.mark.id());
             ui.label(RichText::new("Velyx").size(27.).strong());
         });
-        ui.add_space(35.);
-        let pages = [
-            (Page::Home, "Instances"),
-            (Page::Accounts, t("Accounts", "Comptes")),
-            (Page::Modules, "Modules"),
-            (Page::Patcher, "Patcher"),
-            (Page::Settings, t("Settings", "Paramètres")),
-        ];
-        for (index, (page, label)) in pages.iter().enumerate() {
-            let active = self.page == *page
-                || *page == Page::Home && matches!(self.page, Page::Create | Page::Detail);
-            if !self.library.advanced && *page == Page::Patcher {
-                continue;
+        let pages = self.pages();
+        // Below the smallest comfortable height, rows move closer together
+        // instead of hiding the last one. The switches underneath need 164.
+        let count = pages.len() as f32;
+        let room = ui.available_height() - 164. - 44. * count;
+        let gap = (room / (count + 2.)).clamp(-4., 9.);
+        ui.add_space((room - gap * count).clamp(4., 30.));
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = gap;
+            for (page, label) in pages {
+                let active = self.page == page
+                    || page == Page::Home && matches!(self.page, Page::Create | Page::Detail);
+                let row = match page {
+                    Page::Servers => nav_page(ui, Glyph::Servers, label, active),
+                    Page::Accounts => nav(ui, 1, label, active),
+                    Page::Modules => nav(ui, 2, label, active),
+                    Page::Patcher => nav(ui, 3, label, active),
+                    Page::Settings => nav(ui, 4, label, active),
+                    _ => nav(ui, 0, label, active),
+                };
+                if row.clicked() {
+                    self.navigate(page);
+                }
             }
-            if nav(ui, index, label, active).clicked() {
-                self.navigate(*page);
-            }
-        }
+        });
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             let mut advanced = self.library.advanced;
             ui.horizontal(|ui| {
@@ -484,6 +496,31 @@ impl Launcher {
                 });
             });
         });
+    }
+
+    fn pages(&self) -> Vec<(Page, &'static str)> {
+        let mut list = vec![
+            (Page::Home, t("Home", "Accueil")),
+            (Page::Servers, t("Servers", "Serveurs")),
+            (Page::Modules, "Modules"),
+            (Page::Accounts, t("Accounts", "Comptes")),
+            (Page::Patcher, "Patcher"),
+            (Page::Settings, t("Settings", "Paramètres")),
+        ];
+        list.retain(|(page, _)| self.library.advanced || *page != Page::Patcher);
+        list
+    }
+
+    fn on_servers(&mut self, event: Option<servers::Event>) {
+        match event {
+            None => {}
+            Some(servers::Event::Join { instance, server }) => {
+                self.job(Job::Join(instance, server));
+            }
+            Some(servers::Event::Status(result)) => self.set_status(result),
+            Some(servers::Event::Create) => self.navigate(Page::Create),
+            Some(servers::Event::Page) => self.navigate(Page::Servers),
+        }
     }
 
     fn home(&mut self, ui: &mut Ui) {
@@ -1814,6 +1851,12 @@ impl Launcher {
 impl eframe::App for Launcher {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.receive();
+        let shown = if self.page == Page::Servers {
+            usize::MAX
+        } else {
+            0
+        };
+        self.servers.tick(ctx, shown);
         let interval = if self.active.is_empty() && self.task.is_none() {
             3000
         } else {
@@ -1890,6 +1933,14 @@ impl eframe::App for Launcher {
                 }
                 match self.page {
                     Page::Home => self.home(ui),
+                    Page::Servers => {
+                        let games = Games {
+                            library: &self.library,
+                            active: &self.active,
+                        };
+                        let event = self.servers.show(ui, &games);
+                        self.on_servers(event);
+                    }
                     Page::Accounts => self.accounts(ui),
                     Page::Modules => self.modules(ui),
                     Page::Settings => self.settings(ui),
@@ -2093,6 +2144,56 @@ mod tests {
         let saved = Library::open(folder.path()).unwrap();
         assert_eq!(saved.launcher_language, "fr");
         assert_eq!(saved.language, "en");
+    }
+
+    #[test]
+    fn every_page_stays_reachable_in_the_smallest_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = Launcher::new(&ctx, folder.path().into(), Library::default());
+        app.library.advanced = true;
+        for english in [true, false] {
+            crate::i18n::set_english(english);
+            let mut area = Rect::NOTHING;
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(920., 600.))),
+                ..Default::default()
+            };
+            let shapes = ctx.run(input, |ctx| {
+                SidePanel::left("test")
+                    .exact_width(206.)
+                    .frame(Frame::new().inner_margin(Margin::symmetric(16, 25)))
+                    .show(ctx, |ui| {
+                        app.sidebar(ui);
+                        area = ui.max_rect();
+                    });
+            });
+            let texts: Vec<_> = shapes
+                .shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    Shape::Text(t) => Some((
+                        t.galley.text().to_owned(),
+                        t.visual_bounding_rect(),
+                        s.clip_rect,
+                    )),
+                    _ => None,
+                })
+                .collect();
+            for (_, label) in app.pages() {
+                assert!(texts.iter().any(|(s, ..)| s == label), "{label}");
+            }
+            for (n, (text, rect, clip)) in texts.iter().enumerate() {
+                assert!(clip.expand(1.).contains_rect(*rect), "{text} is cut");
+                assert!(area.expand(1.).contains_rect(*rect), "{text} overflows");
+                for (other, r, _) in &texts[n + 1..] {
+                    assert!(
+                        !rect.shrink(1.).intersects(r.shrink(1.)),
+                        "{text} / {other}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

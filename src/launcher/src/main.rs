@@ -11,12 +11,16 @@ mod java;
 mod model;
 mod options;
 mod patcher;
+mod ping;
 mod platform;
+mod servers;
 mod sessions;
 mod shaders;
+mod store;
 mod style;
 mod tuning;
 mod welcome;
+mod when;
 
 #[cfg(not(windows))]
 use anyhow::Context;
