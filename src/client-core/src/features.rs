@@ -14,14 +14,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const DAY_LIMIT: usize = 400;
 const ROW_LIMIT: usize = 500;
 
-unsafe fn text<'a>(s: *const c_char) -> &'a str {
+pub(crate) unsafe fn text<'a>(s: *const c_char) -> &'a str {
     if s.is_null() {
         return "";
     }
     unsafe { CStr::from_ptr(s) }.to_str().unwrap_or_default()
 }
 
-fn owned(s: String) -> *mut c_char {
+pub(crate) fn owned(s: String) -> *mut c_char {
     CString::new(s).unwrap_or_default().into_raw()
 }
 
@@ -32,7 +32,7 @@ pub unsafe extern "C" fn velyx_feature_free(s: *mut c_char) {
     }
 }
 
-fn read(path: &Path, fallback: Value) -> io::Result<Value> {
+pub(crate) fn read(path: &Path, fallback: Value) -> io::Result<Value> {
     let bytes = match fs::read(path) {
         Ok(data) => data,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(fallback),
@@ -46,7 +46,7 @@ fn read(path: &Path, fallback: Value) -> io::Result<Value> {
     Ok(value)
 }
 
-fn save(path: &Path, doc: &Value) -> io::Result<()> {
+pub(crate) fn save(path: &Path, doc: &Value) -> io::Result<()> {
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(parent)?;
     let mut output = tempfile::NamedTempFile::new_in(parent)?;
@@ -58,7 +58,7 @@ fn save(path: &Path, doc: &Value) -> io::Result<()> {
 // The local calendar is sampled once per second. Civil-day arithmetic avoids
 // repeating a date or skipping a date around daylight saving transitions.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-struct Day(u16, u16, u16);
+pub(crate) struct Day(pub u16, pub u16, pub u16);
 
 impl Day {
     fn month_length(year: u16, month: u16) -> u16 {
@@ -74,7 +74,7 @@ impl Day {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         if s.len() != 10 || !s.is_ascii() || &s[4..5] != "-" || &s[7..8] != "-" {
             return None;
         }
@@ -87,7 +87,7 @@ impl Day {
             .then_some(d)
     }
 
-    fn previous(self) -> Self {
+    pub fn previous(self) -> Self {
         match self {
             Self(y, 1, 1) => Self(y.saturating_sub(1), 12, 31),
             Self(y, m, 1) => Self(y, m - 1, Self::month_length(y, m - 1)),
@@ -95,7 +95,7 @@ impl Day {
         }
     }
 
-    fn key(self) -> String {
+    pub fn key(self) -> String {
         format!("{:04}-{:02}-{:02}", self.0, self.1, self.2)
     }
 

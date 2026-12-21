@@ -194,6 +194,56 @@ pub extern "C" fn velyx_marker_combo(count: u32) -> Text {
     text(format_args!("x{count}"))
 }
 
+/// Hits landed in a row. The adapter compares the targets, so only whether this
+/// hit landed on somebody else crosses the boundary.
+#[repr(C)]
+#[derive(Default)]
+pub struct Combo {
+    age: f32,
+    count: u32,
+    best: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct ComboRules {
+    window: f32,
+    gap: f32,
+    single_target: u32,
+}
+
+impl ComboRules {
+    fn window(self) -> f32 {
+        setting(self.window, 0.5, MAX_COMBO_WINDOW, 3.)
+    }
+}
+
+/// Every click on a protected target still registers as an attack. One closer
+/// than the gap neither counts nor keeps the combo alive.
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_combo_hit(combo: &mut Combo, other: bool, rules: ComboRules) -> bool {
+    let running = combo.count != 0 && combo.age <= rules.window();
+    if running && !other && combo.age < setting(rules.gap, 0., 1., 0.45) {
+        return false;
+    }
+    combo.count = if running && !(other && rules.single_target != 0) {
+        combo.count.saturating_add(1)
+    } else {
+        1
+    };
+    combo.best = combo.best.max(combo.count);
+    combo.age = 0.;
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_combo_tick(combo: &mut Combo, dt: f32, rules: ComboRules) {
+    combo.age = velyx_feedback_age(combo.age, dt);
+    if combo.age > rules.window() {
+        combo.count = 0;
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn velyx_health_trail(
     previous: f32,
@@ -287,6 +337,8 @@ mod tests {
         assert_eq!(size_of::<Hits>(), 12);
         assert_eq!(size_of::<Marker>(), 12);
         assert_eq!(size_of::<Distances>(), 32);
+        assert_eq!(size_of::<Combo>(), 12);
+        assert_eq!(size_of::<ComboRules>(), 12);
         assert_eq!(size_of::<Text>(), 32);
     }
 
@@ -388,6 +440,38 @@ mod tests {
         assert_eq!((hits.count, hits.kill), (1, 0));
         velyx_marker_tick(&mut hits, 11.);
         assert_eq!(hits.count, 0);
+    }
+
+    #[test]
+    fn combos_ignore_spam_clicks_and_end_on_time_or_on_another_target() {
+        let rules = ComboRules {
+            window: 3.,
+            gap: 0.45,
+            single_target: 1,
+        };
+        let mut combo = Combo::default();
+        // Ten clicks a second for a second on a target that protects itself.
+        let mut counted = 0;
+        for _ in 0..10 {
+            counted += u32::from(velyx_combo_hit(&mut combo, false, rules));
+            velyx_combo_tick(&mut combo, 0.1, rules);
+        }
+        assert_eq!((counted, combo.count, combo.best), (2, 2, 2));
+        velyx_combo_tick(&mut combo, 1., rules);
+        assert!(velyx_combo_hit(&mut combo, false, rules));
+        assert_eq!(combo.count, 3);
+        assert!(velyx_combo_hit(&mut combo, true, rules));
+        assert_eq!((combo.count, combo.best), (1, 3));
+        velyx_combo_tick(&mut combo, 3.1, rules);
+        assert_eq!((combo.count, combo.best), (0, 3));
+
+        let any = ComboRules {
+            single_target: 0,
+            ..rules
+        };
+        assert!(velyx_combo_hit(&mut combo, false, any));
+        assert!(velyx_combo_hit(&mut combo, true, any));
+        assert_eq!(combo.count, 2);
     }
 
     #[test]

@@ -294,6 +294,64 @@ pub extern "C" fn velyx_hud_chunk(x: f32, z: f32) -> Text {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn velyx_hud_block(x: f32, y: f32, z: f32) -> Text {
+    if ![x, y, z].iter().all(|c| c.is_finite()) {
+        return text(format_args!("--"));
+    }
+    text(format_args!("{} {} {}", x.floor(), y.floor(), z.floor()))
+}
+
+/// The chunk the position is in, then the place inside that chunk.
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_hud_chunk_at(x: f32, z: f32) -> Text {
+    if !x.is_finite() || !z.is_finite() {
+        return text(format_args!("--"));
+    }
+    let [(cx, bx), (cz, bz)] = [x, z].map(|c| {
+        let block = c.floor() as i64;
+        (block.div_euclid(16), block.rem_euclid(16))
+    });
+    text(format_args!("{cx} {cz}  [{bx} {bz}]"))
+}
+
+/// Yaw grows clockwise from south: 0 south, 1 west, 2 north, 3 east.
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_hud_facing(yaw: f32) -> u8 {
+    if !yaw.is_finite() {
+        return u8::MAX;
+    }
+    (yaw.rem_euclid(360.) / 90.).round() as u8 % 4
+}
+
+/// Where the dot of the mouse pad sits, inside a disc of radius one.
+#[repr(C)]
+#[derive(Default)]
+pub struct Pad {
+    x: f32,
+    y: f32,
+}
+
+/// The turn made during this frame, in degrees. The dot follows the speed of the
+/// hand rather than its position, so it comes back to the centre when it stops.
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_hud_pad(pad: &mut Pad, yaw: f32, pitch: f32, dt: f32, gain: f32) {
+    if !dt.is_finite() || dt <= 0. {
+        return;
+    }
+    let speed = |turn: f32| {
+        if turn.is_finite() {
+            turn / dt / 180. * gain
+        } else {
+            0.
+        }
+    };
+    let (vx, vy) = (speed(yaw), speed(pitch));
+    let reach = 1. + vx.hypot(vy);
+    pad.x = crate::modules::velyx_transition(pad.x, vx / reach, dt, 18.);
+    pad.y = crate::modules::velyx_transition(pad.y, vy / reach, dt, 18.);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn velyx_hud_verdict(
     connected: bool,
     ping: f32,
@@ -441,6 +499,58 @@ mod tests {
         assert_eq!(as_str(&velyx_hud_speed(2., 2, true, false)), "7.20 km/h");
         assert_eq!(as_str(&velyx_hud_speed(2., 2, false, true)), "0.10 b/tick");
         assert_eq!(as_str(&velyx_hud_chunk(-0.2, -16.1)), "15 15");
+    }
+
+    #[test]
+    fn blocks_chunks_and_facing_follow_the_world_grid() {
+        assert_eq!(as_str(&velyx_hud_block(-0.2, 64.9, 31.)), "-1 64 31");
+        assert_eq!(as_str(&velyx_hud_chunk_at(-0.2, 31.)), "-1 1  [15 15]");
+        assert_eq!(
+            as_str(&velyx_hud_chunk_at(-3e7, -3e7)),
+            "-1875000 -1875000  [0 0]"
+        );
+        assert_eq!(as_str(&velyx_hud_block(f32::NAN, 0., 0.)), "--");
+        for (yaw, quarter) in [
+            (0., 0),
+            (44., 0),
+            (46., 1),
+            (90., 1),
+            (-180., 2),
+            (180., 2),
+            (-90., 3),
+            (316., 0),
+            (f32::NAN, 255),
+        ] {
+            assert_eq!(velyx_hud_facing(yaw), quarter, "{yaw}");
+        }
+    }
+
+    #[test]
+    fn mouse_pad_follows_speed_at_any_frame_rate_and_returns_to_the_centre() {
+        // The same hand, seen at two frame rates, for half a second.
+        let sweep = |hz: i32| {
+            let mut pad = Pad::default();
+            for _ in 0..hz / 2 {
+                velyx_hud_pad(&mut pad, 180. / hz as f32, 0., 1. / hz as f32, 1.);
+            }
+            pad
+        };
+        let (slow, fast) = (sweep(30), sweep(240));
+        assert!((slow.x - fast.x).abs() < 0.001);
+        assert!((fast.x - 0.5).abs() < 0.001 && fast.y == 0.);
+        let mut pad = Pad::default();
+        for _ in 0..100 {
+            velyx_hud_pad(&mut pad, 900., -900., 0.01, 4.);
+            assert!(pad.x.hypot(pad.y) <= 1.);
+        }
+        for turn in [0., f32::NAN] {
+            for _ in 0..100 {
+                velyx_hud_pad(&mut pad, turn, turn, 0.01, 1.);
+            }
+            assert!(pad.x.hypot(pad.y) < 0.001);
+        }
+        velyx_hud_pad(&mut pad, 90., 0., 0., 1.);
+        assert!(pad.x < 0.001);
     }
 
     #[test]
