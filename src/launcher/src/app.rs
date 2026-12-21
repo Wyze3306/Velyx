@@ -8,6 +8,7 @@ use crate::{
     patcher::Patcher,
     platform,
     servers::{self, Games, Servers},
+    stats::Stats,
     style::*,
     welcome::{self, Preferences},
     worlds::{self, Worlds},
@@ -24,6 +25,7 @@ enum Page {
     Home,
     Servers,
     Worlds,
+    Stats,
     Accounts,
     Modules,
     Patcher,
@@ -69,6 +71,7 @@ pub struct Launcher {
     welcome: Option<Preferences>,
     servers: Servers,
     worlds: Worlds,
+    stats: Stats,
 }
 
 impl Launcher {
@@ -78,6 +81,7 @@ impl Launcher {
             ctx: ctx.clone(),
             servers: Servers::new(&root),
             worlds: Worlds::new(&root),
+            stats: Stats::new(&root),
             root,
             scene: panorama(ctx, library.dark),
             patcher: None,
@@ -183,6 +187,7 @@ impl Launcher {
                     }
                     self.set_status(result);
                     self.worlds.stale();
+                    self.stats.stale();
                     self.scan();
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -222,12 +227,14 @@ impl Launcher {
         }
         self.clock.advance(&self.active, elapsed);
         if self.task.is_none() {
-            self.clock.flush(&mut self.library);
+            let seconds = self.clock.flush(&mut self.library);
+            self.stats.record(&seconds);
         }
         let stopped = self.active.keys().any(|id| !active.contains_key(id));
         self.active = active;
         if stopped {
             self.worlds.stale();
+            self.stats.stale();
         }
         if self.task.is_none()
             && (stopped || (!self.active.is_empty() && self.last_save.elapsed().as_secs() >= 60))
@@ -236,6 +243,8 @@ impl Launcher {
             if let Err(e) = self.library.save(&self.root) {
                 self.set_status(Err(e));
             }
+            // The page explains a history that cannot be written.
+            let _ = self.stats.save();
         }
         let hold = self.library.high_power && !self.active.is_empty();
         if self.power != hold {
@@ -278,8 +287,10 @@ impl Launcher {
         self.status.clear();
         self.error = false;
         self.servers.close_dialogs();
-        if page == Page::Worlds {
-            self.worlds.stale();
+        match page {
+            Page::Worlds => self.worlds.stale(),
+            Page::Stats => self.stats.stale(),
+            _ => {}
         }
         if page == Page::Create
             && !self.account.is_empty()
@@ -411,6 +422,7 @@ impl Launcher {
                 let row = match page {
                     Page::Servers => nav_page(ui, Glyph::Servers, label, active),
                     Page::Worlds => nav_page(ui, Glyph::Worlds, label, active),
+                    Page::Stats => nav_page(ui, Glyph::Stats, label, active),
                     Page::Accounts => nav(ui, 1, label, active),
                     Page::Modules => nav(ui, 2, label, active),
                     Page::Patcher => nav(ui, 3, label, active),
@@ -517,6 +529,7 @@ impl Launcher {
             (Page::Servers, t("Servers", "Serveurs")),
             (Page::Worlds, t("Worlds", "Mondes")),
             (Page::Modules, "Modules"),
+            (Page::Stats, t("Play time", "Temps de jeu")),
             (Page::Accounts, t("Accounts", "Comptes")),
             (Page::Patcher, "Patcher"),
             (Page::Settings, t("Settings", "Paramètres")),
@@ -1874,6 +1887,10 @@ impl eframe::App for Launcher {
         if self.page == Page::Worlds {
             self.worlds.tick(ctx, &self.library, true);
         }
+        if self.page == Page::Stats {
+            let playing = !self.active.is_empty();
+            self.stats.tick(ctx, &self.root, &self.library, playing);
+        }
         let interval = if self.active.is_empty() && self.task.is_none() {
             3000
         } else {
@@ -1967,6 +1984,11 @@ impl eframe::App for Launcher {
                             Some(worlds::Event::Create) => self.navigate(Page::Create),
                         }
                     }
+                    Page::Stats => {
+                        if let Some(problem) = self.stats.show(ui) {
+                            self.set_status(Err(problem));
+                        }
+                    }
                     Page::Accounts => self.accounts(ui),
                     Page::Modules => self.modules(ui),
                     Page::Settings => self.settings(ui),
@@ -1995,6 +2017,7 @@ impl Drop for Launcher {
         }
         if !self.active.is_empty() && self.task.is_none() {
             let _ = self.library.save(&self.root);
+            let _ = self.stats.save();
         }
     }
 }
@@ -2010,7 +2033,9 @@ impl SessionClock {
         }
     }
 
-    fn flush(&mut self, lib: &mut Library) {
+    /// Returns the whole seconds added to each instance.
+    fn flush(&mut self, lib: &mut Library) -> Vec<(String, u64)> {
+        let mut added = Vec::new();
         for (id, elapsed) in &mut self.0 {
             let seconds = elapsed.as_secs();
             if seconds == 0 {
@@ -2019,11 +2044,13 @@ impl SessionClock {
             *elapsed -= Duration::from_secs(seconds);
             if let Some(i) = lib.instances.iter_mut().find(|i| i.id == *id) {
                 i.total_play_seconds = i.total_play_seconds.saturating_add(seconds);
+                added.push((id.clone(), seconds));
             }
             if let Some(a) = lib.accounts.iter_mut().find(|a| a.instance_id == *id) {
                 a.total_play_seconds = a.total_play_seconds.saturating_add(seconds);
             }
         }
+        added
     }
 }
 
@@ -2235,12 +2262,14 @@ mod tests {
         lib.bind("one", &id).unwrap();
         let active = BTreeMap::from([("one".to_owned(), 178)]);
         let mut clock = SessionClock::default();
+        let mut days = 0;
         for tick in 0..20 {
             clock.advance(&active, Duration::from_millis(1500));
             if tick >= 3 {
-                clock.flush(&mut lib);
+                days += clock.flush(&mut lib).iter().map(|(_, n)| n).sum::<u64>();
             }
         }
+        assert_eq!(days, 30);
         assert_eq!(lib.instances[0].total_play_seconds, 30);
         assert_eq!(lib.accounts[0].total_play_seconds, 30);
     }

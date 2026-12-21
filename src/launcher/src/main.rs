@@ -16,6 +16,7 @@ mod platform;
 mod servers;
 mod sessions;
 mod shaders;
+mod stats;
 mod store;
 mod style;
 mod tuning;
