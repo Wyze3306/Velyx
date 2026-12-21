@@ -49,6 +49,7 @@ jobs:
           path: |
             build/bin/Velyx.exe
             build/bin/Velyx.dll
+            build/bin/Velyx-Injector.exe
 
   windows-msvc:
     name: Windows (MSVC x64)
@@ -67,12 +68,12 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Test parallel sessions and native module registry
+      - name: Test parallel sessions, injection and native module registry
         shell: pwsh
         run: ./tools/test-windows.ps1
 
       - name: Verify release package
-        run: python tools/package_release.py build/bin/Release build dist
+        run: python tools/package_release.py build/bin/Release dist
 
       - uses: actions/upload-artifact@v4
         with:

@@ -9,9 +9,14 @@ Velyx.exe (Rust / eframe)
   └─ embedded Velyx.dll (optional, one copy per instance)
        ├─ velyx-client-core (Rust profile resolver, starter profiles and module logic)
        └─ native C++23 game interfaces, modules and rendering
+
+Velyx-Injector.exe (Rust / eframe)
+  └─ puts the Velyx.dll beside it into a running game, and nothing else
 ```
 
 CMake builds the Rust static library first. Both the DLL and the launcher use the same Rust profile code and starter layouts. The launcher calls a small Windows bridge for COM activation and existing native client operations. Cargo owns the final executable link. The launcher embeds the DLL for the current build.
+
+The injector shares the launcher’s look (`style.rs`, `i18n.rs`) and the same native injection code (`core/Process.*`). The DLL carries its assets as resources: without an `assets` folder beside it, it unpacks them into `%APPDATA%/Velyx/assets`, so it works alone with any injector.
 
 ## Startup
 

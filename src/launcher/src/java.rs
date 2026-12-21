@@ -100,9 +100,6 @@ mod tests {
                 assert_eq!(pose[property].as_array().unwrap().len(), 3);
             }
         }
-        if let Some(path) = std::env::var_os("VELYX_EXPORT_JAVA_PACK") {
-            model::write(Path::new(&path), &bytes)?;
-        }
         Ok(())
     }
 }

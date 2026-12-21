@@ -25,6 +25,16 @@ Si Velyx ne trouve pas le jeu, choisis **Parcourir…** et sélectionne `Minecra
 
 Le mode **Simple** et le **Mode sombre** se règlent en bas à gauche. Velyx retient tes préférences. Au premier lancement du client en mode Simple, un seul écran rappelle les raccourcis. Clique sur **Jouer** ou sur **Ouvrir le menu**.
 
+## Utiliser seulement la DLL
+
+Tu préfères ton Minecraft habituel, sans passer par le lanceur ? Télécharge [Velyx-Injector.exe](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx-Injector.exe) et [Velyx.dll](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.dll) dans le même dossier. Ouvre le jeu, puis clique sur **Injecter**. L’injecteur ne fait rien d’autre.
+
+- **Injecter dès que Minecraft s’ouvre** laisse l’injecteur surveiller le jeu à ta place.
+- **Changer…**, ou un glisser-déposer sur la fenêtre, choisit une autre DLL.
+- Dans un script, `Velyx-Injector.exe --inject --wait 60` attend le jeu, injecte et se ferme.
+
+La DLL contient ses polices, ses traductions et ses données de compatibilité. Elle fonctionne donc seule, y compris avec un autre injecteur. Au premier chargement, elle les range dans `%APPDATA%\Velyx\assets`.
+
 ## Préparer deux instances
 
 1. Dans **Comptes**, ajoute deux noms, par exemple *Principal* et *Secondaire*. Utilise **Modifier** pour associer le premier à ton instance existante. Pour le second, clique sur **+ Instance**, vérifie l’installation et valide.
@@ -74,7 +84,7 @@ En jeu, **Inser** ouvre le menu par défaut, **Ctrl + K** lance la recherche et 
 
 ## Animations Java
 
-Dans **Modules → Animations Java**, clique sur **Importer le pack**, ou ouvre `Velyx-Java.mcpack` avec Minecraft. Une fois l’import terminé, va dans **Paramètres → Ressources globales → Mes packs**. Active **Velyx · Java Motion** et place-le au-dessus des autres packs qui modifient les mains. Recommence pour chaque utilisateur. Ce pack de ressources original modifie le balancement en marchant et le mouvement de la main et de l’objet tenu à la première personne. Il fonctionne indépendamment du client. Désactive-le dans les ressources globales pour revenir aux mouvements habituels.
+Dans **Modules → Animations Java**, clique sur **Importer le pack**. Le pack est déjà dans le lanceur, il n’y a rien à télécharger. Une fois l’import terminé, va dans **Paramètres → Ressources globales → Mes packs**. Active **Velyx · Java Motion** et place-le au-dessus des autres packs qui modifient les mains. Recommence pour chaque utilisateur. Ce pack de ressources original modifie le balancement en marchant et le mouvement de la main et de l’objet tenu à la première personne. Il fonctionne indépendamment du client. Désactive-le dans les ressources globales pour revenir aux mouvements habituels.
 
 **Activer le viseur et le sprint** puis **Enregistrer** applique deux réglages du client. Le viseur donne un repère visuel après le clic gauche. Sa durée est réglable et indépendante du délai d’attaque réel. L’élargissement du champ de vision au sprint dépend de la compatibilité du jeu. En mode Avancé, ces raccourcis se trouvent dans **Modules → Profil**. Pour annuler les effets, décoche l’indicateur dans le viseur et désactive **FOV dynamique (Java)**.
 

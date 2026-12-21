@@ -1,4 +1,8 @@
-"""Verify the exact binaries and optional packs before publishing them."""
+"""Verify the exact binaries and gather what a release contains, nothing else.
+
+A release holds the launcher, the client DLL, the injector, the licences and the
+checksums. The resource and shader packs live inside the launcher.
+"""
 
 import hashlib
 import json
@@ -19,17 +23,6 @@ def verify_pe(file):
     if data[:2] != b"MZ" or data[pe:pe + 6] != b"PE\0\0\x64\x86":
         raise ValueError(f"{file} is not a Windows x64 executable")
     return data
-
-
-def verify_pack(file, folder, extra=None):
-    expected = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()}
-    expected.update(extra or {})
-    with zipfile.ZipFile(file) as archive:
-        if sorted(archive.namelist()) != sorted(expected):
-            raise ValueError(f"Unexpected files in {file}")
-        for name, source in expected.items():
-            if archive.read(name) != source.read_bytes():
-                raise ValueError(f"Stale {name} in {file}")
 
 
 def notices(output, target):
@@ -62,25 +55,20 @@ def notices(output, target):
         archive.writestr("Rust-dependencies.txt", "\n".join(summary) + "\n")
 
 
-def package(binary_dir, packs, dist, target="x86_64-pc-windows-msvc"):
+def package(binary_dir, dist, target="x86_64-pc-windows-msvc"):
     version = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(encoding="utf-8"), re.M)[1]
     if f"VERSION {version}\n" not in (ROOT / "CMakeLists.txt").read_text(encoding="utf-8"):
         raise ValueError("Cargo and CMake versions differ")
-    exe = binary_dir / "Velyx.exe"
+    launcher = binary_dir / "Velyx.exe"
     client = binary_dir / "Velyx.dll"
-    java = packs / "Velyx-Java.mcpack"
-    soleil = packs / "Velyx-Soleil.zip"
-    aurore = packs / "Velyx-Aurore.zip"
-    if verify_pe(client) not in verify_pe(exe):
+    injector = binary_dir / "Velyx-Injector.exe"
+    if verify_pe(client) not in verify_pe(launcher):
         raise ValueError("Launcher does not include the matching client")
-    verify_pack(java, ROOT / "packs/velyx-java",
-                {"pack_icon.png": ROOT / "assets/icon_with_background.png"})
-    verify_pack(soleil, ROOT / "packs/soleil")
-    verify_pack(aurore, ROOT / "packs/aurore")
+    verify_pe(injector)
     dist.mkdir(exist_ok=True, parents=True)
     if any(dist.iterdir()):
         raise ValueError("Use an empty output directory")
-    for path in (exe, client, java, soleil, aurore):
+    for path in (launcher, client, injector):
         shutil.copyfile(path, dist / path.name)
     notices(dist / "Licenses.zip", target)
     hashes = []
@@ -92,4 +80,4 @@ def package(binary_dir, packs, dist, target="x86_64-pc-windows-msvc"):
 
 
 if __name__ == "__main__":
-    package(*(Path(arg) for arg in sys.argv[1:4]), *sys.argv[4:])
+    package(*(Path(arg) for arg in sys.argv[1:3]), *sys.argv[3:])

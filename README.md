@@ -6,7 +6,7 @@
 
 **A Minecraft Bedrock launcher for Windows x64, with a customisable in-game client.**
 
-[Download Velyx.exe](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe) · [French guide](docs/DEMARRAGE.md) · [Interactive demo](https://wyze3306.github.io/Velyx/#launcher) · [Release notes](https://github.com/Wyze3306/Velyx/releases/latest)
+[Download Velyx.exe](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe) · [Injector](#client-only) · [French guide](docs/DEMARRAGE.md) · [Interactive demo](https://wyze3306.github.io/Velyx/#launcher) · [Release notes](https://github.com/Wyze3306/Velyx/releases/latest)
 
 [![Build](https://github.com/Wyze3306/Velyx/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/Wyze3306/Velyx/actions/workflows/build.yml)
 [![License](https://img.shields.io/badge/license-GPL--3.0-7051DE)](LICENSE)
@@ -32,6 +32,12 @@ New installations start in English. You can choose French on the welcome screen 
 | Battery saver | 60 FPS | 15 FPS | 30 FPS |
 
 Battery saver also caps the game at 40 FPS on battery. A minimised window skips Velyx overlay rendering while retaining the frame limiter. Actual performance varies by hardware and world. Change your choices in **Settings → Choose my profile**. Existing instances keep their profiles until you choose **Manage → Use my profile → Save**.
+
+### Client only
+
+Prefer your usual Minecraft install, without the launcher? Download [Velyx-Injector.exe](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx-Injector.exe) and [Velyx.dll](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.dll) into the same folder. Open the game, then select **Inject**. The injector does nothing else. The DLL carries its own fonts, translations and compatibility data, and works with other injectors too.
+
+Turn on **Inject as soon as Minecraft opens** to leave it running. For scripts, `Velyx-Injector.exe --inject --wait 60` waits for the game, injects and exits.
 
 ## Make it yours
 

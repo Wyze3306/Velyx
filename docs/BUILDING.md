@@ -12,7 +12,7 @@ rustup target add x86_64-pc-windows-gnu
 ./build.sh
 ```
 
-The standalone launcher is `build/bin/Velyx.exe`. Set `CMAKE_BUILD_PARALLEL_LEVEL=4` on a memory-constrained machine. Use `VELYX_PACK_126=OFF ./build.sh` to skip downloading compatibility data. Cargo still needs the locked crates available in its local cache to work offline.
+The standalone launcher is `build/bin/Velyx.exe`. `build/bin/Velyx.dll` and `build/bin/Velyx-Injector.exe` form the client-only download: the DLL embeds its fonts, translations and compatibility data and unpacks them into `%APPDATA%\Velyx\assets` when no `assets` folder sits beside it. Set `CMAKE_BUILD_PARALLEL_LEVEL=4` on a memory-constrained machine. Use `VELYX_PACK_126=OFF ./build.sh` to skip downloading compatibility data. Cargo still needs the locked crates available in its local cache to work offline.
 
 ## Windows
 
@@ -43,10 +43,10 @@ On Windows, run the following after building with `VELYX_TESTS=ON`.
 
 ```powershell
 ./tools/test-windows.ps1
-python tools/package_release.py build/bin/Release build dist
+python tools/package_release.py build/bin/Release dist
 ```
 
-The script compiles the game fixture, runs the Windows tests including the process benchmark, exports the three packs, checks the native registry and runs a Direct2D pixel test on the WARP software device. The latter prints a skip reason on unsupported devices. Set `VELYX_EXPORT_JAVA_PACK`, `VELYX_EXPORT_SHADER` and `VELYX_EXPORT_AURORE` to file paths to export the samples when running Cargo tests separately. The packager needs an empty destination. It checks both PE headers, matches the embedded client to the DLL, verifies each pack against its source, and writes license notices and SHA-256 sums.
+The script compiles the game fixture, runs the Windows tests including the process benchmark, checks the native registry and runs a Direct2D pixel test on the WARP software device. The latter prints a skip reason on unsupported devices. Then `tools/test-injection.ps1` starts a small Direct3D window named after the game, injects the DLL with the real injector, reads the client’s log to check that it started and drew, and makes sure a second injection is refused. The packager needs an empty destination. It checks the three PE headers, matches the embedded client to the DLL, and writes the licence notices and SHA-256 sums. A release holds `Velyx.exe`, `Velyx.dll`, `Velyx-Injector.exe`, `Licenses.zip` and `SHA256SUMS.txt`, nothing else.
 
 The group test starts three short-lived copies of the fixture in temporary directories, checks their PIDs and account bindings, rejects duplicate launches and waits for shutdown. Two start together and a third goes through the secondary launcher protocol using the test user. The fixture checks rejected identities, concurrent process lifetimes and version-independent selection. No secondary logon or Xbox authentication occurs in CI. The resource pack test writes the standalone import next to the fixture when the export variable is set. The registry test loads real modules into a separate test process. It covers 64 module lifecycles, 24 HUD layouts, manual test reports, profile changes, Unicode paths, privacy controls, safe mode and listener lifetimes without starting a game. After an intentional registry or translation change, review the exported defaults, run `python tests/check_catalog.py build/modules.json --write`, rebuild and commit the updated Rust and website catalogs. The demo reads the same labels and IDs as the launcher.
 

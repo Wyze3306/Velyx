@@ -35,12 +35,12 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
 
-      - name: Test release binaries, shader import and profile catalog
+      - name: Test release binaries, injection, shader import and profile catalog
         shell: pwsh
         run: ./tools/test-windows.ps1
 
       - name: Check assets and generate checksums
-        run: python tools/package_release.py build/bin/Release build dist
+        run: python tools/package_release.py build/bin/Release dist
 
       - name: Publish
         shell: pwsh

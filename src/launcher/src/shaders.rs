@@ -740,9 +740,6 @@ mod tests {
             doc["modules"]["screen_filters"]["settings"]["nightShift"],
             0.1
         );
-        if let Some(output) = std::env::var_os("VELYX_EXPORT_SHADER") {
-            crate::model::write(Path::new(&output), &bytes)?;
-        }
         Ok(())
     }
     #[test]
@@ -756,7 +753,7 @@ mod tests {
     }
 
     #[test]
-    fn aurore_release_zip_matches_built_in_and_profile() -> Result<()> {
+    fn aurore_zip_matches_built_in_and_profile() -> Result<()> {
         let bytes = zip_files(&[
             (
                 "shaders/final.vsh",
@@ -792,9 +789,6 @@ mod tests {
             .as_str()
             .unwrap();
         assert_eq!(JavaShader::from_json(value), Some(shader));
-        if let Some(output) = std::env::var_os("VELYX_EXPORT_AURORE") {
-            crate::model::write(Path::new(&output), &bytes)?;
-        }
         Ok(())
     }
 
