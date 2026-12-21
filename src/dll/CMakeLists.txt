@@ -62,7 +62,7 @@ if (VELYX_TESTS)
     endforeach ()
 
     # A window that draws like the game, for the injector to work on.
-    add_executable(velyx_injection_target WIN32 "${CMAKE_SOURCE_DIR}/tests/injection_target.cpp")
+    add_executable(velyx_injection_target "${CMAKE_SOURCE_DIR}/tests/injection_target.cpp")
     target_link_libraries(velyx_injection_target PRIVATE d3d11 dxgi)
     if (NOT MSVC)
         target_link_options(velyx_injection_target PRIVATE -static)

@@ -532,122 +532,125 @@ impl Picker {
             "Drop a ZIP, .fsh, or .glsl file on the Modules page. Up to 8 color passes are supported. Dynamic shadows, reflections, and depth effects are unavailable.",
             "Dépose un ZIP, un .fsh ou un .glsl dans Modules. Jusqu’à 8 passes de couleur. Les ombres dynamiques, les reflets et la profondeur restent incompatibles.",
         );
+        // A plain column inside the menu, whose own layout would justify the text.
         ui.menu_button(t("Java Shaders", "Shaders Java"), |ui| {
-            ui.set_width(384.);
-            ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
-            ui.spacing_mut().interact_size.y = 34.;
-            if let Some(shader) = &self.proposed {
-                ui.strong(&shader.name);
-                ui.label(dim(ui, partial_hint));
-                ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(384.);
+                ui.spacing_mut().item_spacing = egui::vec2(8., 8.);
+                ui.spacing_mut().interact_size.y = 34.;
+                if let Some(shader) = &self.proposed {
+                    ui.strong(&shader.name);
+                    ui.label(dim(ui, partial_hint));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .button(t("Import final colors only", "Couleurs finales seules"))
+                            .clicked()
+                        {
+                            result = Some(apply(doc, self.proposed.take().as_ref()));
+                        }
+                        if ui.button(t("Cancel", "Annuler")).clicked() {
+                            self.proposed = None;
+                            result = Some(Ok(t("Profile unchanged.", "Profil inchangé.").into()));
+                        }
+                    });
+                    ui.separator();
+                }
+                let row = &doc["modules"]["screen_filters"];
+                let encoded = row["settings"]["javaShader"].as_str().unwrap_or_default();
+                // The profile can change outside this menu. Compare the stored
+                // string before decoding a new 29 KiB table or generating textures.
+                let decoded = self
+                    .decoded
+                    .take()
+                    .filter(|(src, _)| src == encoded)
+                    .or_else(|| {
+                        self.images = None;
+                        JavaShader::from_json(encoded).map(|shader| (encoded.to_owned(), shader))
+                    });
+                if let Some((source, mut shader)) = decoded {
+                    ui.horizontal(|ui| {
+                        ui.strong(&shader.name);
+                        let details = if shader.passes > 1 {
+                            crate::trf!("{} passes combined", "{} passes regroupées", shader.passes)
+                        } else if !shader.lut.is_empty() {
+                            t("Color curve", "Courbe de couleur").into()
+                        } else {
+                            t("Colors", "Couleurs").into()
+                        };
+                        ui.label(dim(ui, details).small());
+                    });
+                    if row["enabled"] != true {
+                        ui.label(t(
+                            "Screen filters are off.",
+                            "Le module Filtres d’écran est désactivé.",
+                        ));
+                    }
+                    ui.spacing_mut().slider_width = 192.;
+                    let changed = ui
+                        .add(
+                            egui::Slider::new(&mut shader.intensity, 0..=100)
+                                .suffix(t("%", " %"))
+                                .text(t("Intensity", "Intensité")),
+                        )
+                        .changed();
+                    let mut source = source;
+                    if changed {
+                        let update = apply(doc, Some(&shader));
+                        if update.is_ok() {
+                            source = doc["modules"]["screen_filters"]["settings"]["javaShader"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned();
+                        } else {
+                            result = Some(update);
+                            return;
+                        }
+                        result = Some(update);
+                        self.images = None;
+                    }
+                    self.preview(ui, &shader);
+                    self.decoded = Some((source, shader));
+                } else {
+                    ui.strong(t("Original colors", "Couleurs du jeu"));
+                    ui.label(dim(ui, intro));
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
                     if ui
-                        .button(t("Import final colors only", "Couleurs finales seules"))
+                        .button("Soleil")
+                        .on_hover_text(t("Warm tones", "Teintes chaudes"))
                         .clicked()
                     {
-                        result = Some(apply(doc, self.proposed.take().as_ref()));
-                    }
-                    if ui.button(t("Cancel", "Annuler")).clicked() {
                         self.proposed = None;
-                        result = Some(Ok(t("Profile unchanged.", "Profil inchangé.").into()));
+                        result = Some(parse("Soleil", SOLEIL).and_then(|s| apply(doc, Some(&s))));
+                    }
+                    if ui
+                        .button("Aurore")
+                        .on_hover_text(t(
+                            "Cool blue shadows and peach highlights",
+                            "Ombres bleutées et lumière pêche",
+                        ))
+                        .clicked()
+                    {
+                        result = Some(self.start(ui, None));
+                    }
+                    if ui.button(t("Import…", "Importer…")).clicked() {
+                        match choose() {
+                            Ok(Some(file)) => result = Some(self.start(ui, Some(file))),
+                            Ok(None) => {}
+                            Err(e) => result = Some(Err(e)),
+                        }
+                    }
+                    if doc["modules"]["screen_filters"]["settings"]["javaShader"]
+                        .as_str()
+                        .is_some_and(|s| !s.is_empty())
+                        && ui.button(t("Remove", "Retirer")).clicked()
+                    {
+                        result = Some(apply(doc, None));
                     }
                 });
-                ui.separator();
-            }
-            let row = &doc["modules"]["screen_filters"];
-            let encoded = row["settings"]["javaShader"].as_str().unwrap_or_default();
-            // The profile can change outside this menu. Compare the stored
-            // string before decoding a new 29 KiB table or generating textures.
-            let decoded = self
-                .decoded
-                .take()
-                .filter(|(src, _)| src == encoded)
-                .or_else(|| {
-                    self.images = None;
-                    JavaShader::from_json(encoded).map(|shader| (encoded.to_owned(), shader))
-                });
-            if let Some((source, mut shader)) = decoded {
-                ui.horizontal(|ui| {
-                    ui.strong(&shader.name);
-                    let details = if shader.passes > 1 {
-                        crate::trf!("{} passes combined", "{} passes regroupées", shader.passes)
-                    } else if !shader.lut.is_empty() {
-                        t("Color curve", "Courbe de couleur").into()
-                    } else {
-                        t("Colors", "Couleurs").into()
-                    };
-                    ui.label(dim(ui, details).small());
-                });
-                if row["enabled"] != true {
-                    ui.label(t(
-                        "Screen filters are off.",
-                        "Le module Filtres d’écran est désactivé.",
-                    ));
-                }
-                ui.spacing_mut().slider_width = 192.;
-                let changed = ui
-                    .add(
-                        egui::Slider::new(&mut shader.intensity, 0..=100)
-                            .suffix(t("%", " %"))
-                            .text(t("Intensity", "Intensité")),
-                    )
-                    .changed();
-                let mut source = source;
-                if changed {
-                    let update = apply(doc, Some(&shader));
-                    if update.is_ok() {
-                        source = doc["modules"]["screen_filters"]["settings"]["javaShader"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned();
-                    } else {
-                        result = Some(update);
-                        return;
-                    }
-                    result = Some(update);
-                    self.images = None;
-                }
-                self.preview(ui, &shader);
-                self.decoded = Some((source, shader));
-            } else {
-                ui.strong(t("Original colors", "Couleurs du jeu"));
-                ui.label(dim(ui, intro));
-            }
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button("Soleil")
-                    .on_hover_text(t("Warm tones", "Teintes chaudes"))
-                    .clicked()
-                {
-                    self.proposed = None;
-                    result = Some(parse("Soleil", SOLEIL).and_then(|s| apply(doc, Some(&s))));
-                }
-                if ui
-                    .button("Aurore")
-                    .on_hover_text(t(
-                        "Cool blue shadows and peach highlights",
-                        "Ombres bleutées et lumière pêche",
-                    ))
-                    .clicked()
-                {
-                    result = Some(self.start(ui, None));
-                }
-                if ui.button(t("Import…", "Importer…")).clicked() {
-                    match choose() {
-                        Ok(Some(file)) => result = Some(self.start(ui, Some(file))),
-                        Ok(None) => {}
-                        Err(e) => result = Some(Err(e)),
-                    }
-                }
-                if doc["modules"]["screen_filters"]["settings"]["javaShader"]
-                    .as_str()
-                    .is_some_and(|s| !s.is_empty())
-                    && ui.button(t("Remove", "Retirer")).clicked()
-                {
-                    result = Some(apply(doc, None));
-                }
-            });
-            ui.label(dim(ui, formats).small());
+                ui.label(dim(ui, formats).small());
+            })
         });
         result
     }

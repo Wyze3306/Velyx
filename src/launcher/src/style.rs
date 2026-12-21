@@ -167,6 +167,15 @@ pub fn set_theme(ctx: &Context, dark: bool) {
     v.window_fill = c.panel;
     v.extreme_bg_color = c.panel;
     v.faint_bg_color = c.bg;
+    v.window_stroke = Stroke::new(1_f32, c.line);
+    v.window_corner_radius = 14.into();
+    v.menu_corner_radius = 12.into();
+    v.popup_shadow = Shadow {
+        offset: [0, 6],
+        blur: 18,
+        spread: 0,
+        color: Color32::from_black_alpha(if dark { 90 } else { 32 }),
+    };
     v.override_text_color = Some(c.text);
     v.selection.bg_fill = c.selected;
     v.selection.stroke = Stroke::new(1.7_f32, c.accent);
@@ -180,12 +189,15 @@ pub fn set_theme(ctx: &Context, dark: bool) {
     v.widgets.hovered.bg_fill = c.selected;
     v.widgets.hovered.bg_stroke = Stroke::new(1_f32, c.accent);
     v.widgets.hovered.fg_stroke = Stroke::new(2_f32, c.accent);
+    v.widgets.active.weak_bg_fill = c.selected;
     v.widgets.active.bg_fill = c.selected;
     v.widgets.active.fg_stroke = Stroke::new(2_f32, c.text);
+    v.widgets.open = v.widgets.hovered;
     for widget in [
         &mut v.widgets.inactive,
         &mut v.widgets.hovered,
         &mut v.widgets.active,
+        &mut v.widgets.open,
     ] {
         widget.corner_radius = 9.into();
     }
@@ -202,6 +214,7 @@ pub fn set_theme(ctx: &Context, dark: bool) {
     style.spacing.item_spacing = vec2(10., 9.);
     style.spacing.interact_size.y = 31.;
     style.spacing.button_padding = vec2(12., 6.);
+    style.spacing.menu_margin = Margin::same(10);
     style.spacing.slider_width = 122.;
     ctx.set_style(style);
 }
@@ -465,4 +478,374 @@ fn launcher_palette_survives_system_theme_at_first_frame() {
             });
         }
     }
+}
+
+/// Pages without an entry in `nav`, drawn with the same row and line weight.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Glyph {
+    Servers,
+    Worlds,
+    Stats,
+}
+
+pub fn nav_page(ui: &mut Ui, glyph: Glyph, label: &str, active: bool) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 44.), Sense::click());
+    let colors = colors(ui);
+    if active || response.hovered() {
+        let fill = if active { colors.selected } else { colors.line };
+        ui.painter().rect_filled(r, 9, fill);
+    }
+    let c = if active { colors.accent } else { colors.text };
+    let o = r.left_center() + vec2(24., 0.);
+    draw_glyph(ui.painter(), glyph, o, Stroke::new(1.65_f32, c));
+    ui.painter().text(
+        o + vec2(22., 0.),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(15.),
+        c,
+    );
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Centred on `o`, 18 points wide.
+pub fn draw_glyph(p: &Painter, glyph: Glyph, o: Pos2, stroke: Stroke) {
+    let at = |x, y| o + vec2(x, y);
+    match glyph {
+        Glyph::Servers => {
+            for y in [-4.6, 4.6] {
+                p.rect_stroke(
+                    Rect::from_center_size(at(0., y), vec2(18., 7.4)),
+                    2,
+                    stroke,
+                    StrokeKind::Middle,
+                );
+                p.circle_filled(at(-5., y), 1.3, stroke.color);
+                p.line_segment([at(0.5, y), at(5.5, y)], stroke);
+            }
+        }
+        Glyph::Worlds => {
+            p.circle_stroke(o, 8.8, stroke);
+            p.add(Shape::ellipse_stroke(o, vec2(3.9, 8.8), stroke));
+            p.line_segment([at(-8.8, 0.), at(8.8, 0.)], stroke);
+        }
+        Glyph::Stats => {
+            for (x, top) in [(-6.4, 1.), (0., -8.), (6.4, -3.5)] {
+                p.rect_stroke(
+                    Rect::from_min_max(at(x - 2., top), at(x + 2., 8.4)),
+                    1,
+                    stroke,
+                    StrokeKind::Middle,
+                );
+            }
+        }
+    }
+}
+
+/// One line of text, cut with an ellipsis when it does not fit.
+pub fn elided(
+    ui: &Ui,
+    text: &str,
+    size: f32,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<Galley> {
+    let mut job =
+        text::LayoutJob::simple_singleline(text.to_owned(), FontId::proportional(size), color);
+    job.wrap = text::TextWrapping::truncate_at_width(width.max(0.));
+    ui.fonts(|f| f.layout_job(job))
+}
+
+fn luminance(c: Color32) -> f32 {
+    let channel = |v: u8| {
+        let v = f32::from(v) / 255.;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(c.r()) + 0.7152 * channel(c.g()) + 0.0722 * channel(c.b())
+}
+
+pub fn contrast(a: Color32, b: Color32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// Keep the hue of a colour chosen by someone else and move it towards the
+/// text colour until it can be read on this background.
+pub fn legible(color: Color32, background: Color32, text: Color32) -> Color32 {
+    let mix = |t: f32| {
+        let lerp = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t) as u8;
+        Color32::from_rgb(
+            lerp(color.r(), text.r()),
+            lerp(color.g(), text.g()),
+            lerp(color.b(), text.b()),
+        )
+    };
+    (0..=10)
+        .map(|i| mix(i as f32 / 10.))
+        .find(|c| contrast(*c, background) >= 4.5)
+        .unwrap_or(text)
+}
+
+/// `live` is unknown until the first answer.
+pub fn server_tile(ui: &mut Ui, live: Option<bool>) {
+    let (r, _) = ui.allocate_exact_size(vec2(46., 50.), Sense::hover());
+    let c = colors(ui);
+    let r = Rect::from_center_size(r.center(), vec2(46., 46.));
+    ui.painter().rect_filled(r, 12, c.selected);
+    draw_glyph(
+        ui.painter(),
+        Glyph::Servers,
+        r.center(),
+        Stroke::new(1.65_f32, c.accent),
+    );
+    if let Some(live) = live {
+        let at = r.right_bottom() - vec2(5., 5.);
+        ui.painter().circle_filled(at, 7., c.panel);
+        ui.painter()
+            .circle_filled(at, 4.5, if live { c.accent } else { c.muted });
+    }
+}
+
+/// Four bars and the round trip in milliseconds.
+pub fn signal(ui: &mut Ui, latency: std::time::Duration) {
+    let ms = latency.as_millis().max(1);
+    let (r, response) = ui.allocate_exact_size(vec2(62., 40.), Sense::hover());
+    let c = colors(ui);
+    let level = match ms {
+        0..60 => 4,
+        60..120 => 3,
+        120..220 => 2,
+        _ => 1,
+    };
+    let base = r.center_top() + vec2(-11., 19.);
+    for i in 0..4 {
+        let height = 5. + 4. * i as f32;
+        ui.painter().rect_filled(
+            Rect::from_min_size(base + vec2(6. * i as f32, -height), vec2(4., height)),
+            1,
+            if i < level { c.accent } else { c.line },
+        );
+    }
+    ui.painter().text(
+        r.center_top() + vec2(0., 31.),
+        Align2::CENTER_CENTER,
+        format!("{ms} ms"),
+        FontId::proportional(12.5),
+        c.muted,
+    );
+    response.on_hover_text(match level {
+        4 => t("Excellent connection", "Excellente connexion"),
+        3 => t("Good connection", "Bonne connexion"),
+        2 => t("Average connection", "Connexion moyenne"),
+        _ => t("Slow connection", "Connexion lente"),
+    });
+}
+
+pub enum Mark {
+    /// A server, answering or not.
+    Dot(bool),
+    Glyph(Glyph),
+}
+
+/// A compact card for the home page, with an optional Play button. Returns
+/// the response of the card, then the one of the button.
+pub fn shortcut(
+    ui: &mut Ui,
+    width: f32,
+    mark: Mark,
+    title: &str,
+    text: &str,
+    play: bool,
+) -> (Response, Option<Response>) {
+    let c = colors(ui);
+    let (r, card) = ui.allocate_exact_size(vec2(width, 62.), Sense::click());
+    card.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            format!("{title}, {text}"),
+        )
+    });
+    let p = ui.painter();
+    let outline = if card.hovered() || card.has_focus() {
+        c.accent
+    } else {
+        c.line
+    };
+    p.rect(
+        r,
+        15,
+        c.panel,
+        Stroke::new(1_f32, outline),
+        StrokeKind::Inside,
+    );
+    let at = r.left_center() + vec2(23., 0.);
+    match mark {
+        Mark::Dot(live) => {
+            p.circle_filled(at, 4.5, if live { c.accent } else { c.muted });
+        }
+        Mark::Glyph(glyph) => draw_glyph(p, glyph, at, Stroke::new(1.65_f32, c.accent)),
+    }
+    let left = r.left() + 42.;
+    let room = r.right() - left - if play { 52. } else { 14. };
+    let name = elided(ui, title, 15., c.text, room);
+    let info = elided(ui, text, 12.5, c.muted, room);
+    p.galley(pos2(left, r.center().y - 19.), name, c.text);
+    p.galley(pos2(left, r.center().y + 2.), info, c.muted);
+    let button = play.then(|| {
+        let center = r.right_center() - vec2(29., 0.);
+        let button = ui
+            .interact(
+                Rect::from_center_size(center, vec2(36., 36.)),
+                card.id.with("play"),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        button.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                ui.is_enabled(),
+                format!("{} {title}", t("Join", "Rejoindre")),
+            )
+        });
+        let hot = button.hovered() || button.has_focus();
+        let p = ui.painter();
+        p.circle_filled(center, 16., if hot { c.accent } else { c.selected });
+        p.add(Shape::convex_polygon(
+            vec![
+                center + vec2(-3.6, -5.4),
+                center + vec2(5.8, 0.),
+                center + vec2(-3.6, 5.4),
+            ],
+            if hot { c.on_accent } else { c.accent },
+            Stroke::NONE,
+        ));
+        button
+    });
+    (card.on_hover_cursor(CursorIcon::PointingHand), button)
+}
+
+#[test]
+fn colours_from_servers_stay_readable_on_both_themes() {
+    for dark in [false, true] {
+        let c = palette(dark);
+        for color in [
+            Color32::BLACK,
+            Color32::WHITE,
+            Color32::YELLOW,
+            rgb(0x0000aa),
+            rgb(0x55ffff),
+        ] {
+            assert!(contrast(legible(color, c.panel, c.text), c.panel) >= 4.5);
+        }
+        assert_eq!(legible(c.text, c.panel, c.text), c.text);
+    }
+    assert!((contrast(Color32::BLACK, Color32::WHITE) - 21.).abs() < 0.01);
+}
+
+/// A small landscape that stays the same for one world.
+pub fn world_tile(ui: &mut Ui, id: &str) {
+    const N: usize = 12;
+    let (r, _) = ui.allocate_exact_size(vec2(46., 50.), Sense::hover());
+    if !ui.is_rect_visible(r) {
+        return;
+    }
+    let r = Rect::from_center_size(r.center(), vec2(46., 46.));
+    let seed = id.bytes().fold(0x811c_9dc5_u32, |a, b| {
+        (a ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    let pick = |shift: u32, n: u32| (seed >> shift) % n;
+    let (sky, far, near) = [
+        (0x9d9afa, 0x7962bf, 0x514599),
+        (0x8fc9ff, 0x62b796, 0x3b8a6d),
+        (0xffc7ba, 0xd295c6, 0x8e78cf),
+        (0xbfe3f2, 0xe9c98f, 0xc79a5b),
+        (0x4a4390, 0x5c4ba2, 0x272450),
+    ][pick(3, 5) as usize];
+    let (sun_x, sun_y) = (2 + pick(7, 8) as usize, 1 + pick(11, 3) as usize);
+    let (a, b) = (pick(13, 60) as f32 / 10., pick(19, 60) as f32 / 10.);
+    let cell = r.width() / N as f32;
+    let p = ui.painter();
+    // One picture with rounded corners: rows are inset where the corner is.
+    for y in 0..N {
+        for x in 0..N {
+            let edge = |v: usize| v.min(N - 1 - v);
+            if edge(x) + edge(y) < 2 {
+                continue;
+            }
+            let hill = 6.4 + (x as f32 * 0.7 + a).sin() * 1.6;
+            let ground = 8.6 + (x as f32 * 0.55 + b).sin() * 1.5;
+            let color = if y as f32 >= ground {
+                near
+            } else if y as f32 >= hill {
+                far
+            } else if (sun_x..sun_x + 2).contains(&x) && (sun_y..sun_y + 2).contains(&y) {
+                0xfff7ce
+            } else {
+                sky
+            };
+            let min = r.min + vec2(x as f32, y as f32) * cell;
+            // Overlap by a hair, otherwise the seams show at some scales.
+            p.rect_filled(
+                Rect::from_min_size(min, Vec2::splat(cell + 0.3)),
+                0,
+                rgb(color),
+            );
+        }
+    }
+}
+
+/// The magnifying glass next to the logo.
+pub fn search(ui: &mut Ui) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(34., 34.), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            ui.is_enabled(),
+            t("Quick search", "Recherche rapide"),
+        )
+    });
+    let c = colors(ui);
+    let hot = response.hovered() || response.has_focus();
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(r, 9, c.selected);
+    }
+    let stroke = Stroke::new(1.65_f32, if hot { c.accent } else { c.muted });
+    let o = r.center();
+    p.circle_stroke(o - vec2(1.5, 1.5), 5.4, stroke);
+    p.line_segment([o + vec2(2.6, 2.6), o + vec2(7., 7.)], stroke);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A text field as wide as its container, with a hint that cannot be mistaken
+/// for a value.
+pub fn field(ui: &mut Ui, value: &mut String, limit: usize, hint: &str) -> Response {
+    let hint = dim(ui, hint);
+    ui.add(
+        TextEdit::singleline(value)
+            .char_limit(limit)
+            .margin(Margin::symmetric(11, 9))
+            .desired_width(f32::INFINITY)
+            .hint_text(hint),
+    )
+}
+
+/// A page or a list with nothing in it yet.
+pub fn blank(ui: &mut Ui, glyph: Glyph, title: &str, text: &str) {
+    ui.add_space(30.);
+    ui.vertical_centered(|ui| {
+        let (r, _) = ui.allocate_exact_size(vec2(46., 46.), Sense::hover());
+        let c = colors(ui);
+        ui.painter().rect_filled(r, 12, c.selected);
+        let stroke = Stroke::new(1.65_f32, c.accent);
+        draw_glyph(ui.painter(), glyph, r.center(), stroke);
+        ui.add_space(4.);
+        ui.heading(title);
+        ui.label(dim(ui, text));
+    });
 }

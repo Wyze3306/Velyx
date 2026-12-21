@@ -757,7 +757,9 @@ mod standalone {
 #[cfg(not(bundled))]
 pub use standalone::*;
 
-pub fn start(root: &Path, i: &Instance) -> Result<Option<std::process::Child>> {
+/// A GDK game reads a `minecraft://` link from its command line, the way Windows
+/// passes one to the registered copy. It only does so while starting.
+pub fn start(root: &Path, i: &Instance, link: Option<&str>) -> Result<Option<std::process::Child>> {
     ensure!(
         cfg!(windows),
         crate::i18n::t(
@@ -767,12 +769,13 @@ pub fn start(root: &Path, i: &Instance) -> Result<Option<std::process::Child>> {
     );
     match i.kind {
         Kind::Uwp => {
+            ensure!(link.is_none(), "UWP");
             activate(i)?;
             Ok(None)
         }
         Kind::Gdk => {
             let folder = i.dir(root);
-            let child=Command::new(folder.join(GAME)).current_dir(&folder).spawn()
+            let child=Command::new(folder.join(GAME)).args(link).current_dir(&folder).spawn()
                 .context(crate::i18n::t("Could not launch Minecraft directly. Check your licence and Gaming Services.", "Démarrage direct de Minecraft impossible. Vérifie la licence et Gaming Services."))?;
             Ok(Some(child))
         }
