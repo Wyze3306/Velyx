@@ -10,6 +10,7 @@ use crate::{
     servers::{self, Games, Servers},
     style::*,
     welcome::{self, Preferences},
+    worlds::{self, Worlds},
 };
 use anyhow::{Context as _, Result, ensure};
 use eframe::egui::*;
@@ -22,6 +23,7 @@ use std::time::{Duration, Instant};
 enum Page {
     Home,
     Servers,
+    Worlds,
     Accounts,
     Modules,
     Patcher,
@@ -66,6 +68,7 @@ pub struct Launcher {
     confirm: Option<String>,
     welcome: Option<Preferences>,
     servers: Servers,
+    worlds: Worlds,
 }
 
 impl Launcher {
@@ -74,6 +77,7 @@ impl Launcher {
         let mut app = Self {
             ctx: ctx.clone(),
             servers: Servers::new(&root),
+            worlds: Worlds::new(&root),
             root,
             scene: panorama(ctx, library.dark),
             patcher: None,
@@ -139,6 +143,7 @@ impl Launcher {
         }
         self.set_status(Ok(match job {
             Job::Launch(_) | Job::Join(..) | Job::Sessions => t("Launching…", "Démarrage…"),
+            Job::Worlds(_) => t("Preparing…", "Préparation…"),
             Job::Discover => t("Looking for installed versions…", "Recherche des versions…"),
             Job::Install { .. } => t("Preparing files…", "Préparation des fichiers…"),
         }
@@ -177,6 +182,7 @@ impl Launcher {
                         self.account.clear();
                     }
                     self.set_status(result);
+                    self.worlds.stale();
                     self.scan();
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -220,6 +226,9 @@ impl Launcher {
         }
         let stopped = self.active.keys().any(|id| !active.contains_key(id));
         self.active = active;
+        if stopped {
+            self.worlds.stale();
+        }
         if self.task.is_none()
             && (stopped || (!self.active.is_empty() && self.last_save.elapsed().as_secs() >= 60))
         {
@@ -269,6 +278,9 @@ impl Launcher {
         self.status.clear();
         self.error = false;
         self.servers.close_dialogs();
+        if page == Page::Worlds {
+            self.worlds.stale();
+        }
         if page == Page::Create
             && !self.account.is_empty()
             && self
@@ -398,6 +410,7 @@ impl Launcher {
                     || page == Page::Home && matches!(self.page, Page::Create | Page::Detail);
                 let row = match page {
                     Page::Servers => nav_page(ui, Glyph::Servers, label, active),
+                    Page::Worlds => nav_page(ui, Glyph::Worlds, label, active),
                     Page::Accounts => nav(ui, 1, label, active),
                     Page::Modules => nav(ui, 2, label, active),
                     Page::Patcher => nav(ui, 3, label, active),
@@ -502,6 +515,7 @@ impl Launcher {
         let mut list = vec![
             (Page::Home, t("Home", "Accueil")),
             (Page::Servers, t("Servers", "Serveurs")),
+            (Page::Worlds, t("Worlds", "Mondes")),
             (Page::Modules, "Modules"),
             (Page::Accounts, t("Accounts", "Comptes")),
             (Page::Patcher, "Patcher"),
@@ -1857,6 +1871,9 @@ impl eframe::App for Launcher {
             0
         };
         self.servers.tick(ctx, shown);
+        if self.page == Page::Worlds {
+            self.worlds.tick(ctx, &self.library, true);
+        }
         let interval = if self.active.is_empty() && self.task.is_none() {
             3000
         } else {
@@ -1940,6 +1957,15 @@ impl eframe::App for Launcher {
                         };
                         let event = self.servers.show(ui, &games);
                         self.on_servers(event);
+                    }
+                    Page::Worlds => {
+                        let playing = !self.active.is_empty();
+                        match self.worlds.show(ui, &self.library, playing) {
+                            None => {}
+                            Some(worlds::Event::Run(task)) => self.job(Job::Worlds(task)),
+                            Some(worlds::Event::Status(result)) => self.set_status(result),
+                            Some(worlds::Event::Create) => self.navigate(Page::Create),
+                        }
                     }
                     Page::Accounts => self.accounts(ui),
                     Page::Modules => self.modules(ui),

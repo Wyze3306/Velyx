@@ -21,6 +21,7 @@ mod style;
 mod tuning;
 mod welcome;
 mod when;
+mod worlds;
 
 #[cfg(not(windows))]
 use anyhow::Context;

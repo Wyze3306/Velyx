@@ -21,6 +21,7 @@ pub enum Job {
     Launch(Vec<String>),
     /// Start one instance and let the game join this server.
     Join(String, crate::servers::Server),
+    Worlds(crate::worlds::Task),
     Sessions,
 }
 pub enum Update {
@@ -35,7 +36,11 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
     };
     let installed = matches!(job, Job::Install { .. });
     let result = match job {
-        Job::Sessions => crate::sessions::launch(&root, &mut lib, progress),
+        Job::Sessions => {
+            let own = [lib.session_instance.clone()];
+            let notes = crate::worlds::before_launch(&root, &lib, &own, progress);
+            crate::sessions::launch(&root, &mut lib, progress).map(|ok| report(ok, notes))
+        }
         Job::Discover => {
             let list = platform::sources(&root);
             let count = list.len();
@@ -59,10 +64,22 @@ pub fn run(root: PathBuf, mut lib: Library, job: Job, tx: Sender<Update>) {
             replace,
             account,
         } => install(&root, &mut lib, source, &name, replace, &account, progress),
-        Job::Launch(ids) => launch(&root, &mut lib, ids, progress),
+        Job::Launch(ids) => {
+            let notes = crate::worlds::before_launch(&root, &lib, &ids, progress);
+            launch(&root, &mut lib, ids, progress).map(|ok| report(ok, notes))
+        }
         Job::Join(id, server) => join(&root, &mut lib, id, &server, progress),
+        Job::Worlds(task) => crate::worlds::run(&root, &lib, task, progress),
     };
     let _ = tx.send(Update::Done(Box::new(lib), result, installed));
+}
+
+fn report(mut text: String, notes: Vec<String>) -> String {
+    for note in notes {
+        text.push('\n');
+        text.push_str(&note);
+    }
+    text
 }
 
 fn join(
@@ -78,12 +95,16 @@ fn join(
         .find(|i| i.id == id)
         .context(t("Unknown instance", "Instance inconnue"))?;
     let link = crate::servers::check(i, server)?;
+    let notes = crate::worlds::before_launch(root, lib, std::slice::from_ref(&id), progress);
     launch_with(root, lib, vec![id], Some(&link), progress)?;
     // The game confirms its start, never the connection. Do not claim more.
-    Ok(crate::trf!(
-        "Minecraft is opening {}. If it stays on the home screen, copy the address from the Servers page.",
-        "Minecraft ouvre {}. S’il reste sur l’accueil, copie l’adresse depuis la page Serveurs.",
-        server.name
+    Ok(report(
+        crate::trf!(
+            "Minecraft is opening {}. If it stays on the home screen, copy the address from the Servers page.",
+            "Minecraft ouvre {}. S’il reste sur l’accueil, copie l’adresse depuis la page Serveurs.",
+            server.name
+        ),
+        notes,
     ))
 }
 

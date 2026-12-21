@@ -7,14 +7,21 @@ use anyhow::{Context, Result, ensure};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// GDK games keep one folder per account here, next to `Shared`.
+pub(crate) fn users(preview: bool) -> Result<PathBuf> {
+    let base = PathBuf::from(
+        std::env::var_os("APPDATA").context(t("APPDATA is missing", "APPDATA manquant"))?,
+    );
+    Ok(base.join(if preview {
+        "Minecraft Bedrock Preview/Users"
+    } else {
+        "Minecraft Bedrock/Users"
+    }))
+}
+
 fn path(i: &Instance) -> Result<PathBuf> {
     if i.kind == Kind::Gdk {
-        let base = PathBuf::from(
-            std::env::var_os("APPDATA").context(t("APPDATA is missing", "APPDATA manquant"))?,
-        );
-        return Ok(
-            base.join("Minecraft Bedrock/Users/Shared/games/com.mojang/minecraftpe/options.txt")
-        );
+        return Ok(users(false)?.join("Shared/games/com.mojang/minecraftpe/options.txt"));
     }
     let local = std::env::var_os("LOCALAPPDATA")
         .context(t("LOCALAPPDATA is missing", "LOCALAPPDATA manquant"))?;
