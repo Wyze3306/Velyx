@@ -1006,6 +1006,11 @@ public:
 
 }
 
+bool placingHud() {
+    const Module* editor = modules().find("hud_editor");
+    return editor && editor->enabled();
+}
+
 void registerHudModules(ModuleManager& manager) {
     manager.add<FpsHud>();
     manager.add<CpsHud>();

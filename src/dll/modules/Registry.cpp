@@ -22,12 +22,15 @@ void registerBuiltInModules(ModuleManager& manager) {
     manager.add<Onboarding>();
 
     registerHudModules(manager);
+    registerOverlayModules(manager);
     registerClientModules(manager);
     registerMovementModules(manager);
     registerCombatModules(manager);
+    registerHitFeedback(manager);
     registerRenderModules(manager);
     registerPerformanceModules(manager);
     registerUtilityModules(manager);
+    registerChatModules(manager);
 }
 
 }

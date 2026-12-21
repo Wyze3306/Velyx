@@ -152,6 +152,27 @@ const STEPS: &[(&str, &CStr)] = &[
         c"Check a test shortcut in a private world only.",
     ),
     ("coord_tools", c"Copy your position and compare it locally."),
+    (
+        "debug_overlay",
+        c"Press F3 and compare one line with its own module.",
+    ),
+    ("mouse_strokes", c"Draw a circle with the mouse, then stop."),
+    ("goal", c"Add one to your count and restart the client."),
+    ("break_reminder", c"Check the card in the HUD editor."),
+    (
+        "combo_counter",
+        c"Land three hits on a mob, then wait for the end.",
+    ),
+    (
+        "hit_sound",
+        c"Play the preview, then hit a mob in a test world.",
+    ),
+    (
+        "death_waypoint",
+        c"Die in a test world and check the marker.",
+    ),
+    ("chat_mentions", c"Have a friend say your name in private."),
+    ("chat_log", c"Receive a line of chat and open today's file."),
 ];
 
 fn step(id: &str) -> &'static CStr {

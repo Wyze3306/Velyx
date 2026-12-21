@@ -11,6 +11,8 @@
 #include "dll/config/ProfileManager.hpp"
 #include "dll/feature/Services.hpp"
 #include "dll/module/ModuleManager.hpp"
+#include "dll/sdk/Actor.hpp"
+#include "dll/ui/Notifications.hpp"
 
 using namespace velyx;
 namespace {
@@ -242,6 +244,192 @@ void checkCameraEvents(ModuleManager& registry) {
     require(!benchmark->enabled(), "benchmark did not complete");
 }
 
+std::string readText(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+}
+
+void passTime(float seconds) {
+    FrameEvent frame;
+    frame.deltaSeconds = seconds;
+    events().emit(frame);
+}
+
+void checkCombo(ModuleManager& registry) {
+    auto* module = registry.find("combo_counter");
+    const auto* hud = dynamic_cast<HudModule*>(module);
+    require(hud && module->inert(), "combo without an attack hook");
+    module->setEnabled(true);
+    Actor first, second;
+    first.address = 1;
+    second.address = 2;
+    const auto hit = [](Actor& target, float damage = 0.f, bool mine = true) {
+        ActorHurtEvent event;
+        event.actor = &target;
+        event.damage = damage;
+        event.byPlayer = mine;
+        events().emit(event);
+        passTime(0.5f);
+    };
+    hit(first);
+    hit(first, 4.f, false);
+    hit(first, 4.f);
+    require(!hud->relevantNow(), "combo counted damage twice or somebody else's hit");
+    hit(first);
+    require(hud->relevantNow(), "combo of two");
+    hit(second);
+    require(!hud->relevantNow(), "combo survived a change of target");
+    hit(second);
+    HurtEvent hurt;
+    events().emit(hurt);
+    require(!hud->relevantNow(), "combo survived a hit taken");
+    hit(second);
+    hit(second);
+    passTime(3.f);
+    require(!hud->relevantNow(), "combo did not expire");
+    module->setEnabled(false);
+}
+
+void checkChat(ModuleManager& registry) {
+    const auto* centre = registry.get<Notifications>();
+    auto* mentions = registry.find("chat_mentions");
+    auto* log = registry.find("chat_log");
+    require(mentions->inert() && log->inert(), "chat modules without a chat hook");
+    const auto say = [](std::string sender, std::string message) {
+        ChatReceiveEvent event;
+        event.sender = std::move(sender);
+        event.message = std::move(message);
+        events().emit(event);
+        return event.message;
+    };
+
+    mentions->settings.set("name", std::string("Zoé"));
+    mentions->settings.set("words", std::string("diamond"));
+    mentions->settings.set("sound", false);
+    mentions->setEnabled(true);
+    log->setEnabled(true);
+    const auto before = centre->history().size();
+    require(say("Ana", "§ahi zoé!") == "§ahi §ezoé§r§a!", "name not highlighted");
+    require(say("Ana", "zoés") == "zoés" && say("Zoé", "a diamond") == "a diamond",
+            "partial word or own message highlighted");
+    require(say("Ana", "a diamond").find("§e") != std::string::npos, "custom word");
+    passTime(0.1f);
+    require(centre->history().size() == before + 1, "one alert per frame");
+    require(centre->history().back().title.find("Ana") != std::string::npos &&
+            centre->history().back().body == "a diamond", "alert content");
+    say("Ana", "zoé?");
+    passTime(0.1f);
+    require(centre->history().size() == before + 1, "alert cooldown");
+    mentions->settings.set("highlight", false);
+    passTime(5.f);
+    require(say("Ana", "zoé") == "zoé", "highlight setting");
+
+    auto* stream = registry.find("streamer_mode");
+    stream->settings.set("extraWords", std::string("secret"));
+    say("Bob", "/login hunter2");
+    passTime(0.1f);
+    stream->setEnabled(true);
+    say("Ana", "zoé, a secret");
+    passTime(0.1f);
+    say("Ana", "zoé, private");
+    passTime(5.f);
+    require(centre->history().back().body.empty(), "chat shown on a stream");
+    stream->setEnabled(false);
+    passTime(0.1f);
+    say("Ana", "§lbye");
+    log->setEnabled(false);
+    mentions->setEnabled(false);
+
+    std::string text;
+    size_t files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(Paths::root() / "chat")) {
+        text += readText(entry.path());
+        ++files;
+    }
+    // Two only when the test runs across midnight.
+    require(files == 1 || files == 2, "one chat file a day");
+    require(text.find("] Ana: hi zoé!\n") != std::string::npos &&
+            text.find("] Ana: bye\n") != std::string::npos, "chat log content");
+    for (const char* hidden : {"§", "hunter2", "secret", "private"}) {
+        require(text.find(hidden) == std::string::npos, "private line in the chat log");
+    }
+}
+
+void checkDeathWaypoint(ModuleManager& registry) {
+    auto* module = registry.find("death_waypoint");
+    require(module->inert(), "death waypoint without a player");
+    module->settings.set("keep", 2);
+    module->setEnabled(true);
+    const auto* centre = registry.get<Notifications>();
+    const auto before = centre->history().size();
+    DeathEvent death;
+    events().emit(death);
+    require(centre->history().size() == before, "death at an unknown place");
+    for (int i = 1; i <= 3; ++i) {
+        death.position = {i * 100.f + 0.9f, 64.f, -0.5f};
+        events().emit(death);
+    }
+    require(centre->history().back().body.starts_with("300 64 -1"), "death coordinates");
+    const auto file = Paths::waypoints() / "waypoints.json";
+    const auto count = [&] {
+        const std::string text = readText(file);
+        size_t found = 0;
+        for (size_t at = 0; (at = text.find("\"death\"", at)) != std::string::npos; ++at) ++found;
+        return found;
+    };
+    require(count() == 2, "deaths kept");
+    module->settings.find("forget")->action();
+    require(count() == 0, "deaths forgotten");
+    module->setEnabled(false);
+}
+
+void checkGoalAndBreak(ModuleManager& registry) {
+    auto* goal = registry.find("goal");
+    goal->settings.set("title", std::string("Wins"));
+    goal->settings.set("target", std::string("2"));
+    goal->setEnabled(true);
+    passTime(0.1f);
+    const auto* centre = registry.get<Notifications>();
+    const auto before = centre->history().size();
+    const auto press = [](int key) {
+        KeyEvent event;
+        event.key = key;
+        event.down = true;
+        events().emit(event);
+        passTime(0.1f);
+        return event.isCancelled();
+    };
+    press(VK_ADD);
+    require(centre->history().size() == before, "goal announced early");
+    press(VK_ADD);
+    require(centre->history().size() == before + 1 && centre->history().back().body == "Wins",
+            "goal reached");
+    press(VK_ADD);
+    press(VK_SUBTRACT);
+    require(centre->history().size() == before + 1, "goal announced twice");
+    const auto saved = nlohmann::json::parse(readText(Paths::stats() / "goals.json"));
+    require(saved.at("Wins") == 2, "goal count saved");
+    goal->settings.find("reset")->action();
+    passTime(0.1f);
+    require(nlohmann::json::parse(readText(Paths::stats() / "goals.json")).at("Wins") == 0,
+            "goal reset");
+    goal->setEnabled(false);
+
+    auto* rest = registry.find("break_reminder");
+    rest->setEnabled(true);
+    passTime(0.1f);
+    require(!dynamic_cast<HudModule*>(rest)->relevantNow() && !press(VK_F9),
+            "break reminder took a key while hidden");
+    rest->setEnabled(false);
+
+    auto* editor = registry.find("hud_editor");
+    editor->setEnabled(true, false);
+    for (const char* id : {"combo_counter", "break_reminder"}) {
+        require(dynamic_cast<HudModule*>(registry.find(id))->relevantNow(), "no sample to place");
+    }
+    editor->setEnabled(false, false);
+}
+
 }
 
 int main(int argc, char** argv) try {
@@ -409,6 +597,11 @@ int main(int argc, char** argv) try {
     require(pm.switchTo("Global") && fps->enabled() && fps->settings.value<float>("scale") == 2.f,
             "safe mode overwrote the profile");
     checkCameraEvents(registry);
+    registry.find("notifications")->setEnabled(true);
+    checkCombo(registry);
+    checkChat(registry);
+    checkDeathWaypoint(registry);
+    checkGoalAndBreak(registry);
     checkEveryModule(registry);
     checkColourPass(registry);
     checkVerification(registry);
