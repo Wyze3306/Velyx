@@ -456,6 +456,9 @@ fn back_up(
         automatic,
     };
     index.commit(|i| {
+        // The name was free, so an entry that still has it lost its file. Left
+        // there, it would get the new file deleted in its place.
+        i.backups.retain(|b| b.file != backup.file);
         i.backups.push(backup.clone());
         Ok(())
     })?;
@@ -463,22 +466,30 @@ fn back_up(
 }
 
 /// Delete the oldest automatic backups of one world. A file that Velyx did
-/// not write, or that has changed since, is left alone.
+/// not write, or that has changed since, is left alone. One the player deleted
+/// does not count among those to keep.
 fn prune(root: &Path, key: &str, keep: u32) -> Result<()> {
     let mut index = index(root);
-    let mut list: Vec<_> = index
-        .data
-        .backups
-        .iter()
-        .filter(|b| b.automatic && b.world == key)
-        .cloned()
-        .collect();
+    let mut list = Vec::new();
+    let mut gone = HashSet::new();
+    // The latest first, so it also wins over another one of the same instant.
+    for b in index.data.backups.iter().rev() {
+        if b.automatic
+            && b.world == key
+            && let Ok(path) = path_of(root, b)
+        {
+            if path.try_exists()? {
+                list.push(b.clone());
+            } else {
+                gone.insert(b.file.clone());
+            }
+        }
+    }
     list.sort_by_key(|b| std::cmp::Reverse(b.created_ms));
     let old = list.split_off(
         list.len()
             .min(keep.clamp(*KEEP.start(), *KEEP.end()) as usize),
     );
-    let mut gone = HashSet::new();
     for backup in old {
         if remove(root, &backup)? {
             gone.insert(backup.file);
@@ -1794,6 +1805,36 @@ mod tests {
         assert_eq!(again.len(), 1);
         assert!(folder(&root).join(&again[0].file).exists());
         assert!(before_launch(&root, &lib, &["a".into()], |_| {}).is_empty());
+    }
+
+    #[test]
+    fn a_backup_deleted_by_hand_never_costs_another_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let world = make_world(&temp.path().join("minecraftWorlds"), "w", "World");
+        let root = temp.path().join("velyx");
+        let exists = |b: &Backup| folder(&root).join(&b.file).exists();
+        // Within one second, the next backup takes the name that became free.
+        let again = (0..50)
+            .find_map(|_| {
+                let lost = save(&root, &world, true);
+                fs::remove_file(folder(&root).join(&lost.file)).unwrap();
+                let next = save(&root, &world, true);
+                let same = next.file == lost.file;
+                prune(&root, &world.key, 1).unwrap();
+                assert!(exists(&next));
+                assert_eq!(index(&root).data.backups, std::slice::from_ref(&next));
+                same.then_some(next)
+            })
+            .expect("two backups in the same second");
+
+        let lost: Vec<_> = (0..3).map(|_| save(&root, &world, true)).collect();
+        let last = save(&root, &world, true);
+        for b in &lost {
+            fs::remove_file(folder(&root).join(&b.file)).unwrap();
+        }
+        prune(&root, &world.key, 2).unwrap();
+        assert!(exists(&again) && exists(&last));
+        assert_eq!(index(&root).data.backups, [again, last]);
     }
 
     #[test]
