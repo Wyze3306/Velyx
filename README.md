@@ -19,9 +19,9 @@
 
 New installations start in English. You can choose French on the welcome screen or switch later in **Settings → Launcher language**. The language of new in-game profiles has its own setting. Existing profiles keep their names and preferences.
 
-1. Install and sign in to a licensed copy of Minecraft Bedrock on Windows. Back up your worlds before changing game versions.
+1. You need a Microsoft account that owns Minecraft for Windows. Velyx starts from the copy on your computer, or [downloads the version you pick](#any-version-of-the-game). Back up your worlds before changing game versions.
 2. Open **Velyx.exe**. The matching client is included. Choose a play style and a performance priority, or select **Skip**.
-3. Select **Continue**, check the detected installation, then choose **Create instance → Play**. Leave **Load Velyx in game** on to use your profile.
+3. Select **Continue**, check the detected version or choose **Download a version**, then **Create instance → Play**. Leave **Load Velyx in game** on to use your profile.
 
 ![First launch, with a choice of play style and performance priority](docs/images/en/welcome.png)
 
@@ -34,6 +34,17 @@ New installations start in English. You can choose French on the welcome screen 
 | Battery saver | 60 FPS | 15 FPS | 30 FPS |
 
 Battery saver also caps the game at 40 FPS on battery. A minimised window skips Velyx overlay rendering while retaining the frame limiter. Actual performance varies by hardware and world. Change your choices in **Settings → Choose my profile**. Existing instances keep their profiles until you choose **Manage → Use my profile → Save**.
+
+### Any version of the game
+
+In **New instance**, open **Download a version** and pick one. The list covers every Xbox / GDK release since 1.21.120, and the Preview versions behind a switch. Versions covered by Velyx are marked. In **Advanced** mode, **Manage → Change version** does the same for an existing instance.
+
+![New instance page with a version to download and an example account](docs/images/en/download.png)
+
+- Microsoft only gives the key to the game files to an account that bought Minecraft. **Sign in** opens Microsoft’s own window. Velyx never sees your password.
+- A version is about 2 GB. Allow 6 GB of free space. You can cancel or close Velyx at any time, and the download continues from there the next time.
+- The files come from Microsoft’s Xbox servers. Velyx checks the package while unpacking it, then Microsoft’s signature on the game itself.
+- Each instance keeps its own files. You can remove a downloaded version without losing the instances made from it.
 
 ### Client only
 
@@ -102,7 +113,7 @@ For Xbox / GDK, set up each Windows user in **Accounts → Multiple Xbox account
 
 - The bundled [compatibility data](assets/signatures/README.md) covers `1.26.44.3`, `1.26.45.1`, `1.26.50.27` and `1.26.51.1`. Other builds can be selected. **[Bedrock 1.26.52](https://github.com/Wyze3306/Velyx/issues/1) and newer versions still need in-game verification.** Automatic perspective currently lacks player state data.
 - **Diagnostics → Test modules** shows blocked features and exports a local checklist for your build. Automated registry tests cover configuration and lifecycles. Rendering, controls and Xbox sessions need live testing.
-- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. It contacts a server for its player count only if you added it to **Servers**, while the list is on screen. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default. The optional `chat_log` module saves the chat you receive to `chat` in the client's folder, on your computer only.
+- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. The version list comes from [GdkLinks](https://github.com/MinecraftBedrockArchiver/GdkLinks) when you open it. Your Microsoft account is only used to download a version, and stays encrypted in your Windows profile. It contacts a server for its player count only if you added it to **Servers**, while the list is on screen. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default. The optional `chat_log` module saves the chat you receive to `chat` in the client's folder, on your computer only.
 - Check server rules before using combat overlays. Entity markers, hitboxes and tracers can reveal players behind walls. The legacy PvP profile can enable these features. The new Duel preset leaves them off. The reach meter only measures distance.
 
 ## Development
@@ -111,6 +122,6 @@ For Xbox / GDK, set up each Windows user in **Accounts → Multiple Xbox account
 
 Rust powers the desktop UI, launch and profile logic, frame pacing, HUD calculations, animation, shader translation and client services. The in-game client still uses C++23 for native integration, DirectX rendering, input, and parts of its UI and modules.
 
-[GPL-3.0](LICENSE) · [Rust dependencies](Cargo.lock) · MinHook (BSD-2-Clause) · nlohmann/json (MIT). Flarial served as a reference. No Flarial code is included.
+[GPL-3.0](LICENSE) · [Rust dependencies](Cargo.lock) · [LeviLauncher](src/gdk/NOTICE.md) (GPL-3.0, sign-in and unpacking of downloaded versions) · MinHook (BSD-2-Clause) · nlohmann/json (MIT). Flarial served as a reference. No Flarial code is included.
 
 Minecraft is a trademark of Mojang AB. Velyx is independent of Mojang and Microsoft.

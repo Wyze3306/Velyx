@@ -1,6 +1,6 @@
 # Démarrer avec Velyx
 
-Velyx utilise une installation de Minecraft Bedrock pour Windows x64 à laquelle tu as déjà accès. Sauvegarde tes mondes avant un changement de version. Pour le premier essai, utilise un monde de test.
+Il te faut un compte Microsoft qui possède Minecraft pour Windows. Velyx part du jeu installé sur ton ordinateur ou [télécharge la version de ton choix](#télécharger-une-version). Sauvegarde tes mondes avant un changement de version. Pour le premier essai, utilise un monde de test.
 
 [Voir les choix d’interface et les mesures de performance](EXPERIENCE.md)
 
@@ -13,7 +13,7 @@ Sur une nouvelle installation, clique sur **Français** en haut à droite du pre
 1. Télécharge [Velyx.exe pour Windows x64](https://github.com/Wyze3306/Velyx/releases/latest/download/Velyx.exe). Le client est inclus. Ouvre le lanceur et garde le mode **Simple**.
 2. Choisis **Aventure** pour te repérer dans le monde, **Duel** pour afficher le viseur, les touches et les clics, ou **Minimal** pour garder seulement le compteur de FPS à l’écran.
 3. Choisis **Fluidité** pour jouer sur une fenêtre, **Plusieurs fenêtres** pour limiter les parties en arrière-plan ou **Autonomie** pour économiser la batterie. Les plafonds de FPS sont détaillés [plus bas](#choisir-tes-réglages).
-4. Clique sur **Continuer**. Tu peux revenir à l’étape précédente avec **Modifier mon profil**. Vérifie la version détectée puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête. Laisse **Charger Velyx en jeu** activé pour utiliser ton profil.
+4. Clique sur **Continuer**. Tu peux revenir à l’étape précédente avec **Modifier mon profil**. Vérifie la version détectée ou choisis **Télécharger une version**, puis clique sur **Créer l’instance**. Le bouton **Jouer** apparaît quand la copie est prête. Laisse **Charger Velyx en jeu** activé pour utiliser ton profil.
 
 ![Les deux questions du premier lancement](images/welcome.png)
 
@@ -21,9 +21,23 @@ Tu peux choisir **Passer** et créer une instance depuis **Accueil**. Pour refai
 
 Au clavier, utilise **Tab** pour changer de groupe, les **flèches** pour sélectionner une carte et **Entrée** pour valider le bouton actif.
 
-Si Velyx ne trouve pas le jeu, choisis **Parcourir…** et sélectionne `Minecraft.Windows.exe`. Tu peux aussi coller le chemin du dossier contenant cet exécutable et cliquer sur **Utiliser**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
+Si Velyx ne trouve pas le jeu, il te propose de le télécharger. Pour un jeu déjà présent, ouvre **Installée sur ce PC**, choisis **Parcourir…** et sélectionne `Minecraft.Windows.exe`. Tu peux aussi coller le chemin du dossier contenant cet exécutable et cliquer sur **Utiliser**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
 
 Le mode **Simple** et le **Mode sombre** se règlent en bas à gauche. Velyx retient tes préférences. Au premier lancement du client en mode Simple, un seul écran rappelle les raccourcis. Clique sur **Jouer** ou sur **Ouvrir le menu**.
+
+## Télécharger une version
+
+![Nouvelle instance avec une version à télécharger et un compte d’exemple](images/download.png)
+
+1. Dans **Nouvelle instance**, ouvre **Télécharger une version** et choisis-la dans la liste. Elle contient les versions Xbox / GDK depuis la 1.21.120. L’interrupteur **Preview** affiche les versions en avance. Celles que Velyx prend en charge sont indiquées.
+2. Clique sur **Se connecter** et choisis le compte Microsoft qui a acheté Minecraft. La fenêtre appartient à Microsoft : Velyx ne voit jamais ton mot de passe.
+3. Clique sur **Télécharger et créer l’instance**. Une version pèse environ 2 Go. Prévois 6 Go d’espace libre.
+
+Tu peux cliquer sur **Annuler** ou fermer Velyx pendant le téléchargement. Il reprend où il en était la prochaine fois. Pour changer la version d’une instance, passe en mode **Avancé** et ouvre **Gérer → Changer de version**. Sauvegarde tes mondes avant.
+
+Si Microsoft refuse la licence, vérifie que c’est bien le compte qui a acheté le jeu. Un compte est limité à 10 appareils : **Voir mes appareils** ouvre la page où retirer ceux que tu n’utilises plus.
+
+Les versions téléchargées sont dans `%APPDATA%\Velyx\versions`. Tu peux les supprimer depuis la même page : tes instances gardent leurs propres fichiers. Le compte choisi reste dans `%APPDATA%\Velyx\microsoft-account`, chiffré pour ton utilisateur Windows.
 
 ## Découvrir l’accueil
 
