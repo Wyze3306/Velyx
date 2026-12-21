@@ -7,10 +7,12 @@ use crate::{
     options::{self, Preset},
     patcher::Patcher,
     platform,
+    quick::{Item, Palette as Quick},
     servers::{self, Games, Servers},
     stats::Stats,
     style::*,
     welcome::{self, Preferences},
+    when,
     worlds::{self, Worlds},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -33,6 +35,17 @@ enum Page {
     Create,
     Detail,
 }
+
+#[derive(Clone)]
+enum Command {
+    Page(Page),
+    Launch(String),
+    Join(String, servers::Server),
+    Theme,
+}
+
+/// Favourite servers shown on the home page.
+const HOME_SERVERS: usize = 2;
 
 pub struct Launcher {
     ctx: Context,
@@ -72,6 +85,7 @@ pub struct Launcher {
     servers: Servers,
     worlds: Worlds,
     stats: Stats,
+    quick: Quick,
 }
 
 impl Launcher {
@@ -82,6 +96,7 @@ impl Launcher {
             servers: Servers::new(&root),
             worlds: Worlds::new(&root),
             stats: Stats::new(&root),
+            quick: Quick::default(),
             root,
             scene: panorama(ctx, library.dark),
             patcher: None,
@@ -406,6 +421,17 @@ impl Launcher {
         ui.horizontal(|ui| {
             icon(ui, self.mark.id());
             ui.label(RichText::new("Velyx").size(27.).strong());
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if search(ui)
+                    .on_hover_text(t(
+                        "Quick search   ·   Ctrl + K",
+                        "Recherche rapide   ·   Ctrl + K",
+                    ))
+                    .clicked()
+                {
+                    self.quick.toggle();
+                }
+            });
         });
         let pages = self.pages();
         // Below the smallest comfortable height, rows move closer together
@@ -492,17 +518,8 @@ impl Launcher {
             ui.separator();
             ui.horizontal(|ui| {
                 let mut dark = self.library.dark;
-                if toggle(ui, &mut dark, t("Dark mode", "Mode sombre")).changed()
-                    && self.commit(
-                        |lib| {
-                            lib.dark = dark;
-                            Ok(())
-                        },
-                        "",
-                    )
-                {
-                    set_theme(ui.ctx(), dark);
-                    self.scene = panorama(ui.ctx(), dark);
+                if toggle(ui, &mut dark, t("Dark mode", "Mode sombre")).changed() {
+                    self.theme(dark);
                 }
                 ui.label(t("Dark mode", "Mode sombre"));
             });
@@ -538,6 +555,82 @@ impl Launcher {
         list
     }
 
+    fn theme(&mut self, dark: bool) {
+        if self.commit(
+            |lib| {
+                lib.dark = dark;
+                Ok(())
+            },
+            "",
+        ) {
+            set_theme(&self.ctx, dark);
+            self.scene = panorama(&self.ctx, dark);
+        }
+    }
+
+    fn commands(&self) -> Vec<Item<Command>> {
+        let item = |label: String, kind, value| Item { label, kind, value };
+        let mut list = Vec::new();
+        let mut games: Vec<_> = self
+            .library
+            .instances
+            .iter()
+            .filter(|i| !i.archived && !self.active.contains_key(&i.id))
+            .collect();
+        games.sort_by_key(|i| std::cmp::Reverse(i.last_played_ms));
+        for i in games {
+            list.push(item(
+                crate::trf!("Play {}", "Jouer à {}", i.name),
+                t("Instance", "Instance"),
+                Command::Launch(i.id.clone()),
+            ));
+        }
+        let games = Games {
+            library: &self.library,
+            active: &self.active,
+        };
+        if let Some((i, servers)) = self.servers.joinable(&games) {
+            for s in servers {
+                list.push(item(
+                    crate::trf!("Join {}", "Rejoindre {}", s.name),
+                    t("Server", "Serveur"),
+                    Command::Join(i.id.clone(), s.clone()),
+                ));
+            }
+        }
+        for (page, label) in self.pages() {
+            list.push(item(label.into(), "Page", Command::Page(page)));
+        }
+        list.push(item(
+            t("New instance", "Nouvelle instance").into(),
+            "Page",
+            Command::Page(Page::Create),
+        ));
+        list.push(item(
+            if self.library.dark {
+                t("Switch to light mode", "Passer en mode clair")
+            } else {
+                t("Switch to dark mode", "Passer en mode sombre")
+            }
+            .into(),
+            t("Setting", "Réglage"),
+            Command::Theme,
+        ));
+        list
+    }
+
+    fn execute(&mut self, command: Command) {
+        if !matches!(command, Command::Theme) && self.protect_changes() {
+            return;
+        }
+        match command {
+            Command::Page(page) => self.navigate(page),
+            Command::Launch(id) => self.job(Job::Launch(vec![id])),
+            Command::Join(instance, server) => self.job(Job::Join(instance, server)),
+            Command::Theme => self.theme(!self.library.dark),
+        }
+    }
+
     fn on_servers(&mut self, event: Option<servers::Event>) {
         match event {
             None => {}
@@ -547,6 +640,63 @@ impl Launcher {
             Some(servers::Event::Status(result)) => self.set_status(result),
             Some(servers::Event::Create) => self.navigate(Page::Create),
             Some(servers::Event::Page) => self.navigate(Page::Servers),
+        }
+    }
+
+    /// Two favourite servers and the last backup, under the banner.
+    fn shortcuts(&mut self, ui: &mut Ui) {
+        let shown = self.servers.list().len().min(HOME_SERVERS);
+        let tiles = shown.max(1) as f32 + 1.;
+        let gap = ui.spacing().item_spacing.x;
+        let width = (ui.available_width() - gap * (tiles - 1.)) / tiles;
+        let mut event = None;
+        let mut page = None;
+        ui.horizontal(|ui| {
+            if shown == 0 {
+                let (tile, _) = shortcut(
+                    ui,
+                    width,
+                    Mark::Glyph(Glyph::Servers),
+                    t("Favourite servers", "Serveurs favoris"),
+                    t(
+                        "Add one to join it in a click",
+                        "Ajoute-en un pour le rejoindre en un clic",
+                    ),
+                    false,
+                );
+                if tile.clicked() {
+                    page = Some(Page::Servers);
+                }
+            } else {
+                let games = Games {
+                    library: &self.library,
+                    active: &self.active,
+                };
+                event = self.servers.tiles(ui, shown, width, &games);
+            }
+            let latest = self.worlds.latest();
+            let (title, text) = match latest {
+                Some((_, at)) => (
+                    t("Last backup", "Dernière sauvegarde"),
+                    worlds::capital(&when::describe(at)),
+                ),
+                None => (
+                    t("My worlds", "Mes mondes"),
+                    t("No backup yet", "Aucune sauvegarde").into(),
+                ),
+            };
+            let (mut tile, _) =
+                shortcut(ui, width, Mark::Glyph(Glyph::Worlds), title, &text, false);
+            if let Some((name, _)) = latest {
+                tile = tile.on_hover_text(name);
+            }
+            if tile.clicked() {
+                page = Some(Page::Worlds);
+            }
+        });
+        self.on_servers(event);
+        if let Some(page) = page {
+            self.navigate(page);
         }
     }
 
@@ -591,19 +741,73 @@ impl Launcher {
                 (_, n) => crate::trf!("{n} games running", "{n} parties en cours"),
             }
         };
+        // The last game played, or the only one, is one large button away.
+        let next = self
+            .library
+            .instances
+            .iter()
+            .filter(|i| !i.archived && (count == 1 || i.last_played_ms > 0))
+            .max_by_key(|i| i.last_played_ms)
+            .filter(|_| self.active.is_empty())
+            .map(|i| {
+                let played = (i.last_played_ms > 0).then(|| {
+                    let when = when::describe(i.last_played_ms);
+                    crate::trf!("{}   ·   played {when}", "{}   ·   joué {when}", i.name)
+                });
+                (i.id.clone(), i.name.clone(), played)
+            });
+        let banner = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 154.));
+        // The text stops where the landscape begins.
+        let room = banner.width() * 0.4;
+        let subtitle = match &next {
+            Some((_, name, Some(played))) => {
+                let line = |text: &str, width| elided(ui, text, 15., Color32::WHITE, width);
+                if line(played, f32::INFINITY).size().x <= room {
+                    played.clone()
+                } else {
+                    let short = line(name, room);
+                    short.rows.first().map_or_else(String::new, |r| r.text())
+                }
+            }
+            _ => subtitle,
+        };
         horizon(
             ui,
             &self.scene,
             if count == 0 {
                 t("Welcome to Velyx", "Bienvenue sur Velyx")
-            } else if single && self.active.is_empty() {
-                t("Ready to play", "Tout est prêt pour jouer")
+            } else if next.is_some() {
+                t("Ready to play", "Prêt à jouer")
             } else {
                 t("My instances", "Mes instances")
             },
             &subtitle,
         );
-        ui.add_space(10.);
+        if let Some((id, name, played)) = &next {
+            let area =
+                Rect::from_min_max(banner.max - vec2(250., 78.), banner.max - vec2(24., 24.));
+            // A child, so the rows below keep starting under the banner.
+            let mut over = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(area)
+                    .layout(Layout::right_to_left(Align::Max)),
+            );
+            over.spacing_mut().button_padding = vec2(26., 14.);
+            over.style_mut()
+                .text_styles
+                .insert(TextStyle::Button, FontId::proportional(17.));
+            let play = primary(&mut over, t("▶    Play", "▶    Jouer"));
+            if play
+                .on_hover_text(played.as_ref().unwrap_or(name))
+                .clicked()
+            {
+                self.job(Job::Launch(vec![id.clone()]));
+            }
+        }
+        if count > 0 {
+            self.shortcuts(ui);
+        }
+        ui.add_space(4.);
         let has_archived = self.library.instances.iter().any(|i| i.archived);
         if !has_archived {
             self.archive = false;
@@ -866,7 +1070,7 @@ impl Launcher {
                                     ui.label(RichText::new(text).color(colors(ui).accent)).on_hover_text(hint);
                                     status_dot(ui,colors(ui).accent);
                                 } else {
-                                    let play = if has_selection {
+                                    let play = if has_selection || next.is_some() {
                                         ui.add_sized([100., 44.], Button::new(t("Play", "Jouer")))
                                     } else {
                                         primary(ui, t("  ▶    Play  ", "  ▶    Jouer  "))
@@ -1878,14 +2082,15 @@ impl Launcher {
 impl eframe::App for Launcher {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.receive();
-        let shown = if self.page == Page::Servers {
-            usize::MAX
-        } else {
-            0
+        let home = self.page == Page::Home && self.welcome.is_none();
+        let shown = match self.page {
+            Page::Servers => usize::MAX,
+            Page::Home if home => HOME_SERVERS,
+            _ => 0,
         };
         self.servers.tick(ctx, shown);
-        if self.page == Page::Worlds {
-            self.worlds.tick(ctx, &self.library, true);
+        if home || self.page == Page::Worlds {
+            self.worlds.tick(ctx, &self.library, !home);
         }
         if self.page == Page::Stats {
             let playing = !self.active.is_empty();
@@ -1910,6 +2115,16 @@ impl eframe::App for Launcher {
         if let Some(choices) = self.welcome {
             self.setup(ctx, choices);
             return;
+        }
+        let shortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
+        if ctx.input_mut(|i| i.consume_shortcut(&shortcut)) && !busy {
+            self.quick.toggle();
+        }
+        if self.quick.is_open()
+            && !busy
+            && let Some(command) = self.quick.show(ctx, self.commands())
+        {
+            self.execute(command);
         }
         SidePanel::left("sidebar")
             .exact_width(206.)

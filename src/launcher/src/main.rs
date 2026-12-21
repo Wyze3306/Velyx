@@ -13,6 +13,7 @@ mod options;
 mod patcher;
 mod ping;
 mod platform;
+mod quick;
 mod servers;
 mod sessions;
 mod shaders;
