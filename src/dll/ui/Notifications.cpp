@@ -7,7 +7,9 @@
 #include "dll/feature/Services.hpp"
 #include "core/Log.hpp"
 #include "dll/render/Renderer.hpp"
+#include "dll/ui/Icons.hpp"
 #include "dll/ui/Theme.hpp"
+#include "dll/module/ModuleManager.hpp"
 #include "dll/ui/InterfaceCore.hpp"
 
 namespace velyx {
@@ -31,14 +33,14 @@ Color colorFor(NotificationKind kind, const Theme& active) {
     return active.liveAccent();
 }
 
-const char* glyphFor(NotificationKind kind) {
+Icon iconFor(NotificationKind kind) {
     switch (kind) {
-        case NotificationKind::Success: return "✓";
-        case NotificationKind::Warning: return "!";
-        case NotificationKind::Error:   return "✕";
+        case NotificationKind::Success: return Icon::Check;
+        case NotificationKind::Warning: return Icon::Alert;
+        case NotificationKind::Error:   return Icon::Cross;
         case NotificationKind::Info:    break;
     }
-    return "i";
+    return Icon::Info;
 }
 
 }
@@ -65,7 +67,8 @@ Notifications::Notifications()
     settings.toggle("onModule", "Module toggled", false);
     settings.toggle("onTheme", "Theme changed", false);
 
-    always(&Notifications::onRender);
+    // After the menu, so that what a button there answers can be read.
+    always(&Notifications::onRender, EventPriority::Last);
     always(&Notifications::onProfileChange);
     always(&Notifications::onModuleToggle);
     always(&Notifications::onThemeChange);
@@ -110,9 +113,10 @@ void Notifications::error(std::string title, std::string body) {
 }
 
 void Notifications::onProfileChange(ProfileChangeEvent& event) {
-    if (!settings.value<bool>("onProfile", true)) return;
+    // The first one is the start of the session, not a change.
+    if (event.previous.empty() || !settings.value<bool>("onProfile", true)) return;
 
-    push(NotificationKind::Info, "Profile « " + event.current + " »",
+    push(NotificationKind::Info, std::string(tr("Profile « ")) + event.current + " »",
          event.automatic ? "Picked automatically for this server." : "");
 }
 
@@ -125,7 +129,7 @@ void Notifications::onModuleToggle(ModuleToggleEvent& event) {
 
 void Notifications::onThemeChange(ThemeChangeEvent& event) {
     if (!settings.value<bool>("onTheme", false)) return;
-    push(NotificationKind::Info, "Theme « " + event.name + " »", "", 2.5f);
+    push(NotificationKind::Info, std::string(tr("Theme « ")) + event.name + " »", "", 2.5f);
 }
 
 void Notifications::onRender(RenderTopEvent& event) {
@@ -138,7 +142,9 @@ void Notifications::onRender(RenderTopEvent& event) {
     const std::string corner = settings.value<std::string>("corner", "Top right");
 
     const bool right = corner.find("right") != std::string::npos;
-    const bool bottom = corner.find("Bottom") != std::string::npos;
+    // The menu keeps its way out in the top corner: a message must not sit on it.
+    const Module* menu = modules().find("clickgui");
+    const bool bottom = corner.find("Bottom") != std::string::npos || (menu && menu->enabled());
 
     FontSpec titleSpec;
     titleSpec.family = active.fontFamily;
@@ -151,8 +157,6 @@ void Notifications::onRender(RenderTopEvent& event) {
     bodySpec.weight = FontWeight::Regular;
     bodySpec.wrap = true;
 
-    FontSpec badgeSpec = titleSpec;
-    badgeSpec.align = TextAlign::Center;
     const long long now = nowMs();
     float offset = 0.f;
 
@@ -198,7 +202,7 @@ void Notifications::onRender(RenderTopEvent& event) {
         const Rect badge{card.left + 14.f, card.center().y - 11.f, card.left + 36.f,
                          card.center().y + 11.f};
         renderer.fillRounded(badge, accent.fade(0.18f), active.radius * 0.7f);
-        renderer.text(glyphFor(notification.kind), badge, accent, badgeSpec);
+        drawIcon(renderer, iconFor(notification.kind), badge.center(), accent, 0.85f);
 
         const Rect textArea{card.left + 46.f, card.top + 8.f, card.right - 12.f, card.bottom - 8.f};
 

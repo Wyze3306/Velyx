@@ -24,6 +24,15 @@ public:
     // The look of the client is the client's, not a profile's: the theme and the
     // interfaces' own settings stay the same whichever profile is active.
     std::string theme = "Velyx";
+
+    // The launcher writes its light or dark choice before each start. The two Velyx
+    // themes follow it until the player picks a look in game.
+    bool followLauncher = true;
+    bool launcherDark = true;
+    [[nodiscard]] std::string wantedTheme() const;
+    void chooseTheme(std::string name);
+    void matchLauncher();
+
     bool simpleMode = true;
     nlohmann::json interfaceState = nlohmann::json::object();
 

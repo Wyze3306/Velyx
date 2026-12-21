@@ -98,6 +98,8 @@ void Renderer::onDeviceLost() {
     resourceContext_ = nullptr;
     blurSnapshot_.reset();
     for (auto& image : images_) image.reset();
+    for (auto& scene : scenes_) scene.reset();
+    logo_.reset();
     gfx::velyx_render_cache_clear(previewKeys_.get());
     context_ = nullptr;
 }
@@ -548,6 +550,94 @@ void Renderer::drawImageRounded(ID2D1Bitmap1* bitmap, const Rect& destination, f
 
     pushClipRounded(destination, radius);
     drawImage(bitmap, destination, alpha);
+    popClip();
+}
+
+bool Renderer::drawLogo(const std::filesystem::path& path, const Rect& destination,
+                        const Color& color) {
+    if (!context_ || logoMissing_) return false;
+
+    if (logoShape_.empty()) {
+        logoMissing_ = true;
+        ensureWic();
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> converter;
+        UINT width = 0, height = 0;
+        if (!wic_ ||
+            FAILED(wic_->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                   WICDecodeMetadataCacheOnDemand, decoder.put())) ||
+            FAILED(decoder->GetFrame(0, frame.put())) ||
+            FAILED(wic_->CreateFormatConverter(converter.put())) ||
+            FAILED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA,
+                                         WICBitmapDitherTypeNone, nullptr, 0.f,
+                                         WICBitmapPaletteTypeMedianCut)) ||
+            FAILED(converter->GetSize(&width, &height)) || !width || !height ||
+            width > 4096 || height > 4096) {
+            return false;
+        }
+        std::vector<std::uint8_t> pixels(static_cast<size_t>(width) * height * 4u);
+        if (FAILED(converter->CopyPixels(nullptr, width * 4u, static_cast<UINT>(pixels.size()),
+                                         pixels.data()))) {
+            return false;
+        }
+        logoShape_.resize(kLogoSide * kLogoSide);
+        if (!gfx::velyx_logo_mask(pixels.data(), width, height, kLogoSide, logoShape_.data())) {
+            logoShape_.clear();
+            return false;
+        }
+        logoMissing_ = false;
+    }
+
+    const std::uint32_t tint = color.withAlpha(1.f).toArgb();
+    if (!logo_ || logoColor_ != tint) {
+        std::vector<std::uint32_t> pixels(logoShape_.size());
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            const std::uint32_t alpha = logoShape_[i];
+            const auto channel = [&](int shift) { return ((tint >> shift & 255u) * alpha / 255u) << shift; };
+            pixels[i] = alpha << 24 | channel(16) | channel(8) | channel(0);
+        }
+        const auto properties = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        logo_.reset();
+        if (FAILED(context_->CreateBitmap(D2D1::SizeU(kLogoSide, kLogoSide), pixels.data(),
+                                          kLogoSide * 4u, properties, logo_.put()))) {
+            return false;
+        }
+        logoColor_ = tint;
+    }
+    drawImage(logo_.get(), destination, color.a);
+    return true;
+}
+
+void Renderer::menuScene(const Rect& rect, bool dark, float radius) {
+    if (!context_ || rect.width() <= 0.f || rect.height() <= 0.f) return;
+    auto& scene = scenes_[dark];
+    if (!scene) {
+        std::array<std::uint32_t, gfx::kSceneWidth * gfx::kSceneHeight> pixels{};
+        gfx::velyx_menu_scene(dark, pixels.data());
+        const auto properties = D2D1::BitmapProperties1(
+            D2D1_BITMAP_OPTIONS_NONE,
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+        if (FAILED(context_->CreateBitmap(D2D1::SizeU(gfx::kSceneWidth, gfx::kSceneHeight),
+                                          pixels.data(), gfx::kSceneWidth * 4u, properties,
+                                          scene.put()))) {
+            return;
+        }
+    }
+    // Square pixels whatever the banner's shape. The rows with the sun and the trees
+    // are the ones kept when it is wide.
+    const float width = static_cast<float>(gfx::kSceneWidth);
+    const float height = std::min(static_cast<float>(gfx::kSceneHeight),
+                                  width * rect.height() / rect.width());
+    const float top = std::min(8.f, static_cast<float>(gfx::kSceneHeight) - height);
+    const D2D1_RECT_F source{0.f, top, width, top + height};
+    const D2D1_RECT_F target = toD2D(rect);
+    ++stats_.drawCalls;
+    pushClipRounded(rect, radius);
+    context_->DrawBitmap(scene.get(), &target, opacity(),
+                         D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, &source);
     popClip();
 }
 

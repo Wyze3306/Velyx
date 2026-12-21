@@ -35,14 +35,17 @@ private:
     void onKey(KeyEvent& event);
     void onChar(CharEvent& event);
 
-    void drawHeader(const Rect& rect);
+    void drawHeader(const Rect& rect, const Rect& banner);
+    void drawStatusLine(const Rect& rect, const Color& color);
     void drawSidebar(const Rect& rect);
     float drawCategoryBar(const Rect& rect);
     void setSimpleMode(bool simple);
     void drawModuleGrid(const Rect& rect);
     void drawSettings(const Rect& rect);
-    void drawFooter(const Rect& rect);
+    void openHudEditor();
+    [[nodiscard]] std::string_view moduleHint(const Module& module) const;
 
+    // MenuPages.cpp
     void drawThemesPage(const Rect& rect);
     void drawProfilesPage(const Rect& rect);
     void drawKeybindsPage(const Rect& rect);

@@ -15,6 +15,7 @@
 #include "dll/ui/AnimationCore.hpp"
 #include "dll/ui/InterfaceCore.hpp"
 #include "dll/ui/ClickGui.hpp"
+#include "dll/ui/Icons.hpp"
 #include "dll/ui/Theme.hpp"
 #include "dll/ui/Ui.hpp"
 
@@ -260,8 +261,8 @@ void HudEditor::drawSelection(Renderer& renderer, HudModule& element) {
 
     const bool locked = locked_.count(element.id()) > 0;
 
-    if (gui.iconButton(UiId("hud_gear"), Rect{x, bar.top + 4.f, x + 28.f, bar.bottom - 4.f}, "⚙",
-                       active.textMuted)) {
+    if (gui.iconButton(UiId("hud_gear"), Rect{x, bar.top + 4.f, x + 28.f, bar.bottom - 4.f}, Icon::Sliders,
+                       active.textMuted, 0.8f)) {
         if (auto* menu = dynamic_cast<ClickGui*>(modules().find("clickgui"))) {
             menu->openSettings(element);
             menu->setEnabled(true);
@@ -272,8 +273,8 @@ void HudEditor::drawSelection(Renderer& renderer, HudModule& element) {
     x += 28.f;
 
     if (gui.iconButton(UiId("hud_lock"), Rect{x, bar.top + 4.f, x + 28.f, bar.bottom - 4.f},
-                       locked ? "⯀" : "⯁",
-                       locked ? active.liveAccent() : active.textMuted)) {
+                       locked ? Icon::Lock : Icon::Unlock,
+                       locked ? active.liveAccent() : active.textMuted, 0.8f)) {
         if (locked) {
             locked_.erase(element.id());
         } else {
@@ -330,7 +331,7 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
     if (gui.iconButton(UiId("grid_down"),
                        Rect{stepper.left + 3.f, stepper.top + 3.f, stepper.left + 27.f,
                             stepper.bottom - 3.f},
-                       "−", active.textMuted)) {
+                       Icon::Minus, active.textMuted, 0.8f)) {
         settings.set("gridSize", SettingValue{std::max(2, size / 2)});
     }
 
@@ -341,7 +342,7 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
     if (gui.iconButton(UiId("grid_up"),
                        Rect{stepper.right - 27.f, stepper.top + 3.f, stepper.right - 3.f,
                             stepper.bottom - 3.f},
-                       "+", active.textMuted)) {
+                       Icon::Plus, active.textMuted, 0.8f)) {
         settings.set("gridSize", SettingValue{std::min(64, size * 2)});
     }
 
@@ -352,9 +353,11 @@ void HudEditor::drawBottomBar(Renderer& renderer, Vec2 screenSize) {
         setEnabled(false);
     }
 
-    gui.text("Drag to move · Shift + arrows to nudge · Esc to leave",
-             Rect{bar.left - 60.f, bar.top - 26.f, bar.right + 60.f, bar.top - 6.f},
-             active.textDim, 11.f, FontWeight::Regular, TextAlign::Center);
+    // On its own plate: the game behind it can be any colour.
+    const Rect hint{bar.left + 60.f, bar.top - 38.f, bar.right - 60.f, bar.top - 10.f};
+    renderer.fillRounded(hint, active.background.withAlpha(0.9f), hint.height() * 0.5f);
+    gui.text("Drag to move · Shift + arrows to nudge · Esc to leave", hint, active.textMuted, 12.f,
+             FontWeight::Medium, TextAlign::Center);
 }
 
 void HudEditor::onRender(RenderTopEvent& event) {
@@ -378,8 +381,10 @@ void HudEditor::onRender(RenderTopEvent& event) {
     renderer.pushOpacity(fade_);
 
     if (settings.value<bool>("dimGame", true)) {
+        // Dark in both modes: a pale veil would hide the elements being placed.
+        const Color veil = active.isLight() ? palette::kMidnight : active.backgroundDeep;
         renderer.fillRect(Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y),
-                          active.backgroundDeep.withAlpha(0.35f));
+                          veil.withAlpha(0.35f));
     }
 
     drawGrid(renderer, event.screenSize);

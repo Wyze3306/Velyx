@@ -109,6 +109,13 @@ Color Color::darken(float amount) const {
     return fromHsv(h, s, clamp(v - amount, 0.f, 1.f), a);
 }
 
+Color Color::readableForeground() const {
+    if (!light()) return {1.f, 1.f, 1.f, a};
+    float h, s, v;
+    toHsv(h, s, v);
+    return fromHsv(h, std::min(0.65f, s * 2.f), 0.28f, a);
+}
+
 Color rainbow(float speed, float saturation, float value, float offset) {
     using namespace std::chrono;
     const auto now = duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();

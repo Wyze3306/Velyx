@@ -204,6 +204,7 @@ fn start_one(
     language: &str,
     timeout: u32,
     simple: bool,
+    dark: bool,
 ) -> Result<String> {
     let folder = i.dir(root);
     files::managed(&folder)?;
@@ -216,7 +217,7 @@ fn start_one(
     );
     platform::register(root, i, false)?;
     if i.inject_velyx {
-        files::setup_client(root, i, language, simple)?;
+        files::setup_client(root, i, language, simple, dark)?;
         platform::prepare(root, i)?;
     }
     let mut child = platform::start(root, i)?;
@@ -297,6 +298,7 @@ pub(crate) fn launch(
     let language = &library.language;
     let timeout = library.launch_timeout;
     let simple = !library.advanced;
+    let dark = library.dark;
     loop {
         let group: Vec<_> = selected.by_ref().take(4).collect();
         if group.is_empty() {
@@ -317,7 +319,7 @@ pub(crate) fn launch(
                 .map(|i| {
                     scope.spawn(move || {
                         let before = i.last_played_ms;
-                        let result = start_one(root, i, language, timeout, simple);
+                        let result = start_one(root, i, language, timeout, simple, dark);
                         (i, before, result)
                     })
                 })

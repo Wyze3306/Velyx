@@ -394,7 +394,13 @@ pub fn seed_client(root: &Path, i: &Instance) -> Result<()> {
     Ok(())
 }
 
-pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> Result<()> {
+pub fn setup_client(
+    root: &Path,
+    i: &Instance,
+    language: &str,
+    simple: bool,
+    dark: bool,
+) -> Result<()> {
     seed_client(root, i)?;
     let file = i.client(root).join("config/client.json");
     let mut config = read::<Value>(&file)?.unwrap_or_else(|| json!({}));
@@ -406,6 +412,7 @@ pub fn setup_client(root: &Path, i: &Instance, language: &str, simple: bool) -> 
     }
     config["formatVersion"] = json!(1);
     config["simpleMode"] = json!(simple);
+    config["launcherDark"] = json!(dark);
     if i.guided && config["onboardingCompleted"].is_null() {
         config["onboardingCompleted"] = json!(true);
     }
@@ -508,11 +515,12 @@ mod tests {
         write(&root.join("profiles/A/profile.json"), b"{}").unwrap();
         for id in ["a", "b", "a"] {
             let i = Instance::new(id.into(), id.into(), String::new(), Kind::Gdk);
-            setup_client(root, &i, "fr", id == "a").unwrap();
+            setup_client(root, &i, "fr", id == "a", id == "b").unwrap();
             let config = read::<Value>(&i.client(root).join("config/client.json"))
                 .unwrap()
                 .unwrap();
             assert_eq!(config["simpleMode"], id == "a");
+            assert_eq!(config["launcherDark"], id == "b");
             let file = i.client(root).join("profiles/A/profile.json");
             if id == "a" {
                 fs::write(file, b"local").unwrap();

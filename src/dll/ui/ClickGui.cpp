@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cstring>
 #include <filesystem>
 #include <format>
 #include <span>
@@ -12,24 +11,12 @@
 #include <velyx/Version.hpp>
 
 #include "core/Lang.hpp"
-#include "core/Paths.hpp"
 #include "core/Strings.hpp"
 #include "dll/Velyx.hpp"
 #include "dll/config/ClientConfig.hpp"
 #include "dll/config/ProfileManager.hpp"
-#include "dll/hook/HookManager.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
-#include "dll/feature/Clipboard.hpp"
-#include "dll/feature/Clips.hpp"
-#include "dll/feature/CrashReporter.hpp"
-#include "dll/feature/Playtime.hpp"
-#include "dll/feature/Screenshot.hpp"
-#include "dll/feature/Updates.hpp"
-#include "dll/feature/Services.hpp"
-#include "dll/memory/Signatures.hpp"
 #include "dll/module/ModuleManager.hpp"
-#include "dll/ui/Notifications.hpp"
-#include "dll/ui/ModuleVerification.hpp"
 #include "dll/ui/Theme.hpp"
 #include "dll/ui/Ui.hpp"
 
@@ -80,13 +67,24 @@ const Essential* essentialFor(const Module& module) {
 struct PageItem {
     const char* label;
     int page;
+    Icon icon;
+    bool simple;
+    const char* hint;
 };
 
-const PageItem kPages[] = {
-    {"Modules", 0}, {"Themes", 1}, {"Profiles", 2}, {"History", 5},
-    {"Screenshots", 6}, {"Keybinds", 3}, {"Diagnostics", 4},
+// The HUD editor is a screen of its own, listed here because that is where people
+// look for it.
+constexpr int kHudEditorRow = -1;
+constexpr PageItem kPages[] = {
+    {"Modules", 0, Icon::Modules, true, ""},
+    {"HUD editor", kHudEditorRow, Icon::Hud, true, ""},
+    {"Themes", 1, Icon::Theme, true, "The look of the menu, shared by all your profiles."},
+    {"Profiles", 2, Icon::Profile, false, "One set of modules for each way you play."},
+    {"Screenshots", 6, Icon::Camera, false, "Filed by server and by date."},
+    {"History", 5, Icon::History, false, "Your playtime and your matches, kept on this computer."},
+    {"Keybinds", 3, Icon::Keyboard, false, "Every keybind in the client, in one place."},
+    {"Diagnostics", 4, Icon::Diagnostics, true, "What works on your version of the game."},
 };
-constexpr PageItem kSimplePages[] = {{"Modules", 0}, {"Themes", 1}, {"Diagnostics", 4}};
 
 // ModuleCategory order is shared with the Rust filter table.
 static_assert(static_cast<int>(ModuleCategory::Movement) == 0 &&
@@ -176,7 +174,7 @@ void ClickGui::onKey(KeyEvent& event) {
     }
 
     if (event.down && event.key == VK_ESCAPE && !ui().capturingText()) {
-        modules().requestEnabled(this, false);
+        if (!ui().dismissPopup()) modules().requestEnabled(this, false);
         event.cancel();
         return;
     }
@@ -298,8 +296,10 @@ void ClickGui::onRender(RenderTopEvent& event) {
 
     if (settings.value<bool>("dimBackground", true)) {
         const float amount = settings.value<float>("dimAmount", 0.45f) * appear;
+        // A pale veil would hide the game rather than dim it.
+        const Color veil = active.isLight() ? Color::rgb8(29, 24, 58) : active.backgroundDeep;
         renderer.fillRect(Rect::fromSize(0.f, 0.f, event.screenSize.x, event.screenSize.y),
-                          active.backgroundDeep.withAlpha(amount));
+                          veil.withAlpha(amount));
     }
 
     interface_core::Layout layout{};
@@ -314,9 +314,12 @@ void ClickGui::onRender(RenderTopEvent& event) {
     }
     gui.panel(window_, active.panelRadius, false);
 
-    drawHeader(layout.header);
     drawSidebar(layout.sidebar);
-    const Rect& content = layout.content;
+    const bool banner = nav_.page == Page::Modules && !nav_.details &&
+                        layout.banner.height() > 0.f;
+    drawHeader(layout.header, banner ? layout.banner : Rect{});
+    Rect content = layout.content;
+    if (banner) content.top = layout.banner.bottom + 6.f;
 
     switch (nav_.page) {
         case Page::Themes:
@@ -347,169 +350,175 @@ void ClickGui::onRender(RenderTopEvent& event) {
             break;
     }
 
-    drawFooter(layout.footer);
-
     renderer.popOpacity();
     if (open_.scale != 1.f) renderer.popTransform();
 
     gui.endFrame();
 }
 
-void ClickGui::drawHeader(const Rect& rect) {
+// The title of the page, or the landscape of the launcher's home page above the
+// module list, with the profile and the way out always in the same corner.
+void ClickGui::drawHeader(const Rect& rect, const Rect& banner) {
     Ui& gui = ui();
     Renderer& renderer = gui.renderer();
     const auto& active = theme();
+    const bool scenic = banner.height() > 0.f;
+    const float middle = rect.top + (scenic ? 46.f : rect.height() * 0.5f);
 
-    renderer.line({rect.left + 16.f, rect.bottom}, {rect.right - 16.f, rect.bottom},
-                  active.border.fade(0.6f), 1.f);
+    const Rect close{rect.right - 64.f, middle - 17.f, rect.right - 30.f, middle + 17.f};
+    const bool choosable = rect.width() > 430.f * active.fontScale;
+    const Rect profile{close.left - (scenic ? 146.f : 178.f), middle - 17.f, close.left - 10.f, middle + 17.f};
 
-    const Rect mark{rect.left + 18.f, rect.center().y - 13.f, rect.left + 44.f,
-                    rect.center().y + 13.f};
-
-    // Resolved once: the path never changes, and this runs every frame.
-    static const std::filesystem::path markFile = Velyx::get().asset("icon.png");
-
-    if (ID2D1Bitmap1* icon = renderer.image(markFile)) {
-        renderer.drawImage(icon, mark);
+    if (scenic) {
+        renderer.menuScene(banner, !active.isLight(), active.panelRadius);
+        const Rect text{banner.left + 26.f, banner.top, profile.left - 20.f, banner.bottom};
+        gui.text("Minecraft Bedrock", Rect{text.left, text.top + 14.f, text.right, text.top + 34.f},
+                 active.liveAccent(), 13.5f);
+        gui.text("Make the game yours",
+                 Rect{text.left - 1.f, text.top + 34.f, text.right, text.top + 70.f}, active.text,
+                 27.f);
+        drawStatusLine(Rect{text.left, text.top + 74.f, text.right, text.top + 94.f}, active.text);
+        renderer.fillRounded(close, active.surface.withAlpha(0.92f), active.radius);
     } else {
-        renderer.polyline({{mark.center().x - 8.f, mark.center().y - 8.f},
-                           {mark.center().x, mark.center().y + 8.f},
-                           {mark.center().x + 8.f, mark.center().y - 8.f}},
-                          active.liveAccent(), 2.4f);
+        const float right = (choosable ? profile.left : close.left) - 14.f;
+        Rect text{rect.left + 22.f, rect.top, right, rect.bottom};
+        const auto item = std::ranges::find(kPages, static_cast<int>(nav_.page), &PageItem::page);
+        const bool details = nav_.page == Page::Modules && nav_.details && selected_;
+        if (details) {
+            const Rect back{text.left - 4.f, middle - 16.f, text.left + 28.f, middle + 16.f};
+            if (gui.iconButton(UiId("settings_back"), back, Icon::Back, active.text)) {
+                navigate(Action::Back);
+            }
+            text.left += 38.f;
+        }
+        const std::string_view title = details ? std::string_view(selected_->name()) : item->label;
+        const std::string_view hint = details ? moduleHint(*selected_) : item->hint;
+        const bool twoLines = rect.height() >= 60.f && (!hint.empty() || nav_.page == Page::Modules);
+        gui.text(title, twoLines ? Rect{text.left, middle - 21.f, text.right, middle + 5.f} : text,
+                 active.text, 21.f);
+        if (const Rect line{text.left, middle + 5.f, text.right, middle + 24.f}; twoLines) {
+            if (hint.empty()) drawStatusLine(line, active.textMuted);
+            else gui.text(hint, line, active.textMuted, 12.5f, FontWeight::Medium);
+        }
     }
 
-    gui.text("VELYX", Rect{rect.left + 52.f, rect.top, rect.left + 160.f, rect.bottom}, active.text,
-             15.f, FontWeight::Bold);
-
-    static const std::vector<std::string> modes{"Simple", "Advanced"};
-    const float modeWidth = std::min(rect.width() - 172.f, 196.f * active.fontScale);
-    const Rect selector{rect.right - modeWidth - 64.f, rect.center().y - 17.f,
-                        rect.right - 64.f, rect.center().y + 17.f};
-    const int mode = gui.segmented(UiId("menu_mode"), selector, modes, config().simpleMode ? 0 : 1);
-    setSimpleMode(mode == 0);
-    if (config().simpleMode && selector.left - rect.left > 570.f * active.fontScale) {
-        gui.text("Switch to Advanced for all modules and settings.",
-                 Rect{rect.left + 130.f, rect.top, selector.left - 18.f, rect.bottom},
-                 active.textMuted, 12.f, FontWeight::Regular, TextAlign::Right);
+    if (choosable) {
+        std::string chosen = profiles().current().name;
+        if (gui.dropdown(UiId("profile_pick"), profile, chosen, profiles().names(), false) &&
+            profiles().switchTo(chosen)) {
+            config().activeProfile = chosen;
+            config().save();
+        }
     }
 
     // The way back to the game for anyone who would rather not remember which key it
     // was bound to.
-    const Rect close{rect.right - 48.f, rect.center().y - 15.f, rect.right - 18.f,
-                     rect.center().y + 15.f};
     if (gui.closeButton(UiId("close"), close)) setEnabled(false);
+}
+
+void ClickGui::drawStatusLine(const Rect& rect, const Color& color) {
+    if (modules().safeMode()) {
+        ui().text("Safe mode, after the client crashed twice", rect, theme().warning, 13.f);
+        return;
+    }
+    const auto count = std::ranges::count_if(modules().all(), [](const auto& module) {
+        return module->enabled() && !module->isInterfaceModule();
+    });
+    std::string line = std::format("{} {}", count, tr(count == 1 ? "active module" : "active modules"));
+    if (keybind().bound()) {
+        line += std::format("   ·   {} {}", describeKeybind(keybind()), tr("closes this menu"));
+    }
+    ui().text(line, rect, color, 13.f);
 }
 
 void ClickGui::drawSidebar(const Rect& rect) {
     Ui& gui = ui();
     Renderer& renderer = gui.renderer();
     const auto& active = theme();
-
-    renderer.fillRect(rect, active.backgroundDeep.fade(0.5f));
-    renderer.line({rect.right, rect.top}, {rect.right, rect.bottom}, active.border.fade(0.6f), 1.f);
-
     const bool simple = config().simpleMode;
-    const std::span<const PageItem> pages = simple ? std::span<const PageItem>(kSimplePages)
-                                                   : std::span<const PageItem>(kPages);
-    const float actionsTop = rect.bottom - (simple ? 48.f : 88.f);
-    const Rect nav{rect.left, rect.top, rect.right, actionsTop - 8.f};
-    const float navHeight = static_cast<float>(pages.size()) * 30.f;
-    const auto& all = profiles().all();
-    const float profileHeight = simple ? 36.f : 46.f;
-    const float contentHeight = 46.f + navHeight + static_cast<float>(all.size()) * profileHeight;
-    const float top = rect.top + gui.beginScroll(UiId("sidebar", simple), nav, contentHeight);
-    gui.pushModal(nav);
-    gui.text("PROFILES", Rect{rect.left + 20.f, top + 10.f, rect.right, top + 28.f},
-             active.textDim, 10.5f, FontWeight::Bold);
+    const bool narrow = rect.width() < 200.f;
+    const bool tall = rect.height() >= 540.f;
 
-    float y = top + 32.f;
-    std::string choice;
+    renderer.fillRoundedCorners(rect, active.surface, active.panelRadius, 0.f, 0.f,
+                                active.panelRadius);
+    renderer.line({rect.right, rect.top + 1.f}, {rect.right, rect.bottom - 1.f}, active.border, 1.f);
 
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Profile& profile = all[i];
-        const Rect row{rect.left + 10.f, y, rect.right - 10.f, y + profileHeight - 2.f};
-        y += profileHeight;
-        if (!row.intersects(nav)) continue;
+    const float edge = narrow ? 10.f : 16.f;
+    const float logo = narrow ? 28.f : 36.f;
+    const Rect mark{rect.left + edge + 2.f, rect.top + (tall ? 20.f : 12.f),
+                    rect.left + edge + 2.f + logo, rect.top + (tall ? 20.f : 12.f) + logo};
+    // Resolved once: the path never changes, and this runs every frame.
+    static const std::filesystem::path markFile = Velyx::get().asset("icon.png");
+    if (!renderer.drawLogo(markFile, mark, active.liveAccent())) {
+        renderer.polyline({{mark.center().x - 8.f, mark.center().y - 8.f},
+                           {mark.center().x, mark.center().y + 8.f},
+                           {mark.center().x + 8.f, mark.center().y - 8.f}},
+                          active.liveAccent(), 2.4f);
+    }
+    gui.text("Velyx", Rect{mark.right + 11.f, mark.top, rect.right - 6.f, mark.bottom}, active.text,
+             narrow ? 19.f : 24.f);
 
-        const bool current = profile.name == profiles().current().name;
-        const UiId id("profile_row", static_cast<int>(i));
-        const bool pressed = gui.hoverAndClick(id, row);
-        const float hover = gui.animate(id, gui.hovered(id));
-        const float on = gui.animate(UiId("profile_on", static_cast<int>(i)), current, 20.f);
+    // From the bottom up: the mode, then what fits above it.
+    static const std::vector<std::string> modes{"Simple", "Advanced"};
+    const Rect selector{rect.left + edge, rect.bottom - 52.f, rect.right - edge, rect.bottom - 16.f};
+    const int mode = gui.segmented(UiId("menu_mode"), selector, modes, simple ? 0 : 1);
+    float floor = selector.top - 12.f;
+    if (tall) {
+        gui.text("Interface mode", Rect{selector.left, selector.top - 24.f, selector.right,
+                                        selector.top - 5.f},
+                 active.textMuted, 12.f);
+        const float rule = selector.top - 33.f;
+        renderer.line({selector.left, rule}, {selector.right, rule}, active.border, 1.f);
 
-        if (hover > 0.01f || on > 0.01f) {
-            renderer.fillRounded(row, lerp(active.surfaceHover.fade(hover * 0.6f),
-                                           active.surface, on),
-                                 active.radius);
+        bool dark = !active.isLight();
+        const Rect row{selector.left, rule - 38.f, selector.right, rule - 8.f};
+        gui.text("Dark mode", Rect{row.left + Ui::kSwitchWidth + 10.f, row.top, row.right, row.bottom},
+                 active.text, 14.f);
+        if (gui.toggle(UiId("dark_mode"),
+                       Rect{row.left, row.top, row.left + Ui::kSwitchWidth, row.bottom}, dark)) {
+            const char* name = dark ? "Velyx" : "Velyx Light";
+            ThemeManager::get().apply(name);
+            config().chooseTheme(name);
         }
 
-        renderer.fillCircle({row.left + 14.f, row.center().y}, 3.f,
-                            lerp(active.border, active.liveAccent(), on));
-
-        gui.text(profile.name, Rect{row.left + 26.f, row.top + 6.f, row.right - 10.f,
-                                    simple ? row.bottom - 6.f : row.top + 24.f},
-                 lerp(active.textMuted, active.text, std::max(hover, on)), 13.5f,
-                 current ? FontWeight::SemiBold : FontWeight::Medium);
-
-        if (pressed && !current) choice = profile.name;
-        if (simple) continue;
-        const std::string_view hint = !profile.description.empty() ? std::string_view(profile.description)
-                                 : profile.isDefault          ? "Default profile"
-                                                              : "Manual profile";
-        gui.text(hint, Rect{row.left + 26.f, row.top + 22.f, row.right - 10.f, row.bottom - 4.f},
-                 active.textMuted, 11.5f, FontWeight::Regular);
+        const bool safe = modules().safeMode();
+        const float y = row.top - 18.f;
+        renderer.fillCircle({row.left + 5.f, y}, 4.f, safe ? active.warning : active.liveAccent());
+        gui.text(safe ? std::string(tr("Safe mode"))
+                      : std::format("{} FPS", static_cast<int>(Velyx::get().fps())),
+                 Rect{row.left + 20.f, y - 12.f, row.right, y + 12.f},
+                 safe ? active.warning : active.text, 14.f);
+        floor = y - 22.f;
     }
-    if (!choice.empty() && profiles().switchTo(choice)) config().save();
 
-    float navY = y + 14.f;
-
-    renderer.line({rect.left + 20.f, navY - 12.f}, {rect.right - 20.f, navY - 12.f},
-                  active.border.fade(0.5f), 1.f);
-
-    for (const PageItem& item : pages) {
-        const Rect row{rect.left + 10.f, navY, rect.right - 10.f, navY + 28.f};
-        navY += 30.f;
-
-        if (!row.intersects(nav)) continue;
-        const bool current = static_cast<int>(nav_.page) == item.page;
-        const UiId id("page_row", item.page);
-        const bool pressed = gui.hoverAndClick(id, row);
-        const float hover = gui.animate(id, gui.hovered(id));
-        const float on = gui.animate(UiId("page_on", item.page), current, 20.f);
-
-        if (hover > 0.01f || on > 0.01f) {
-            renderer.fillRounded(row, lerp(active.surfaceHover.fade(hover * 0.6f),
-                                           active.liveAccent().fade(0.12f), on),
-                                 active.radius);
+    const float rowHeight = tall ? 41.f : 34.f;
+    const float pitch = rowHeight + (tall ? 5.f : 2.f);
+    const auto shown = std::ranges::count_if(kPages, [&](const PageItem& page) {
+        return !simple || page.simple;
+    });
+    const Rect nav{rect.left, mark.bottom + (tall ? 22.f : 10.f), rect.right, floor};
+    if (nav.height() > 0.f) {
+        float y = nav.top + gui.beginScroll(UiId("sidebar", simple), nav,
+                                            static_cast<float>(shown) * pitch);
+        gui.pushModal(nav);
+        for (const PageItem& item : kPages) {
+            if (simple && !item.simple) continue;
+            const Rect row{rect.left + edge, y, rect.right - edge, y + rowHeight};
+            y += pitch;
+            if (!row.intersects(nav)) continue;
+            const bool current = static_cast<int>(nav_.page) == item.page;
+            if (!gui.navRow(UiId("page_row", item.page), row, item.icon, item.label, current)) continue;
+            if (item.page != kHudEditorRow) {
+                navigate(Action::Page, static_cast<uint32_t>(item.page));
+            } else {
+                openHudEditor();
+            }
         }
-
-        gui.text(item.label, Rect{row.left + 16.f, row.top, row.right - 10.f, row.bottom},
-                 lerp(lerp(active.textMuted, active.text, hover), active.liveAccent(), on),
-                 13.f, current ? FontWeight::SemiBold : FontWeight::Medium);
-
-        if (pressed) {
-            navigate(Action::Page, static_cast<uint32_t>(item.page));
-        }
+        gui.popModal();
+        gui.endScroll();
     }
 
-    gui.popModal();
-    gui.endScroll();
-
-    // The HUD editor is a screen of its own rather than a page of this one, so it gets
-    // a button here instead of a row in the list above.
-    if (gui.button(UiId("open_hud_editor"),
-                   Rect{rect.left + 12.f, actionsTop, rect.right - 12.f, actionsTop + 32.f},
-                   "HUD editor", true)) {
-        if (Module* editor = modules().find("hud_editor")) {
-            modules().requestEnabled(editor, true);
-            modules().requestEnabled(this, false);
-        }
-    }
-
-    const Rect create{rect.left + 12.f, rect.bottom - 48.f, rect.right - 12.f, rect.bottom - 16.f};
-    if (!simple && gui.button(UiId("new_profile"), create, "New profile")) {
-        profiles().create("New profile");
-    }
+    setSimpleMode(mode == 0);
 }
 
 // Reserve space for search before laying out the filters. Narrow windows and
@@ -522,8 +531,8 @@ float ClickGui::drawCategoryBar(const Rect& rect) {
                                                       : std::span<const FilterItem>(kFilters);
     const float left = rect.left + 20.f;
     const float right = rect.right - 20.f;
-    const float top = rect.top + 11.f;
-    const Rect search{std::max(left, right - 248.f), top, right, top + 32.f};
+    const float top = rect.top + 6.f;
+    const Rect search{std::max(left, right - 250.f), top, right, top + 34.f};
     const UiId searchId("search");
     if (nav_.focusSearch) {
         nav_.focusSearch = false;
@@ -531,10 +540,14 @@ float ClickGui::drawCategoryBar(const Rect& rect) {
     }
     gui.textField(searchId, search, search_,
                   simple ? "Search all modules" : "Search a module or a setting", 48);
+    if (search_.empty()) {
+        drawIcon(gui.renderer(), Icon::Search, {search.right - 18.f, search.center().y},
+                 active.textMuted, 0.85f);
+    }
 
     FontSpec spec;
     spec.family = active.fontFamily;
-    spec.size = 12.f * active.fontScale;
+    spec.size = 13.f * active.fontScale;
     spec.weight = FontWeight::SemiBold;
     spec.letterSpacing = active.letterSpacing;
     float x = left;
@@ -542,25 +555,24 @@ float ClickGui::drawCategoryBar(const Rect& rect) {
     float end = search.left - 10.f;
     for (const FilterItem& item : filters) {
         const float label = gui.renderer().measure(tr(item.label), spec).x;
-        const float width = std::min(right - left, label + (simple ? 26.f : 14.f));
+        const float width = std::min(right - left, label + (simple ? 28.f : 17.f));
         if (x + width > end) {
             x = left;
-            y += 38.f;
+            y += 36.f;
             end = right;
         }
-        const Rect chip{x, y, x + width, y + 30.f};
-        x += width + 4.f;
+        const Rect chip{x, y, x + width, y + 32.f};
+        x += width + 2.f;
         if (gui.chip(UiId("filter", item.filter), chip, item.label,
                      search_.empty() && static_cast<int>(nav_.filter) == item.filter)) {
             navigate(Action::Filter, static_cast<uint32_t>(item.filter));
         }
     }
-    return y + 42.f;
+    return y + 44.f;
 }
 
 void ClickGui::drawModuleGrid(const Rect& rect) {
     Ui& gui = ui();
-    Renderer& renderer = gui.renderer();
     const auto& active = theme();
 
     const auto& list = visibleModules();
@@ -596,51 +608,39 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
 
         const int index = static_cast<int>(strings::hash32(module->id()));
         const UiId id("card", index);
-        const Rect label{card.left, card.top, card.right - 74.f, card.bottom};
+        const Rect label{card.left, card.top, card.right - 92.f, card.bottom};
         const bool pressed = gui.hoverAndClick(id, label);
         const bool inside = view.contains(gui.mouse()) && card.contains(gui.mouse());
-        const float hover = gui.animate(id, inside);
-        const float on = gui.animate(UiId("card_on", index), module->enabled(), 18.f);
+        gui.card(card, gui.animate(id, inside));
 
-        renderer.fillRounded(card, lerp(active.surface, active.surfaceHover, hover),
-                             active.radius + 3.f);
-        renderer.strokeRounded(card, lerp(active.border.fade(0.8f), active.border, hover),
-                               active.radius + 3.f, active.borderWidth);
-
-        if (on > 0.01f) {
-            renderer.fillRounded(Rect{card.left, card.top + 14.f, card.left + 2.f,
-                                      card.bottom - 14.f},
-                                 active.liveAccent().fade(on), 1.f);
-        }
-
-        gui.text(module->name(), Rect{card.left + 16.f, card.center().y - 22.f, card.right - 78.f,
-                                      card.center().y - 2.f},
-                 simple ? active.text : lerp(active.textMuted, active.text, on), 14.f,
-                 FontWeight::SemiBold);
+        const float scale = std::max(1.f, active.fontScale);
+        const Rect text{card.left + 16.f, card.top + 11.f * scale, card.right - 98.f, card.bottom - 6.f};
+        gui.text(module->name(), Rect{text.left, text.top, text.right, text.top + 20.f * scale},
+                 active.text, 14.5f, FontWeight::SemiBold);
 
         // A module that cannot act says so where it is switched on, rather than
         // letting the switch look like it did something.
         const std::string blocked = module->inertReason();
-        const Rect line{card.left + 16.f, card.center().y, card.right - 78.f, card.bottom - 8.f};
-
-        if (blocked.empty()) {
-            const auto* quick = simple ? essentialFor(*module) : nullptr;
-            gui.text(quick ? quick->hint : std::string_view(module->description()), line,
-                     active.textMuted, simple ? 12.5f : 11.5f, FontWeight::Regular);
+        const auto* quick = simple ? essentialFor(*module) : nullptr;
+        const Rect line{text.left, text.top + 22.f * scale, text.right, text.bottom};
+        if (!blocked.empty()) {
+            gui.paragraph(blocked, line, active.warning, 12.f, FontWeight::Medium);
         } else {
-            gui.text(blocked, line, active.warning.fade(0.9f), 11.5f, FontWeight::Medium);
+            gui.paragraph(quick ? quick->hint : std::string_view(module->description()), line,
+                          active.textMuted, 12.f, FontWeight::Medium);
         }
 
-        const Rect gear{card.right - 74.f, card.center().y - 14.f, card.right - 46.f,
-                        card.center().y + 14.f};
-        if (gui.iconButton(UiId("gear", index), gear, "⚙",
-                           active.textDim.fade(0.7f + hover * 0.3f)) || pressed) {
+        const Rect options{card.right - 92.f, card.center().y - 16.f, card.right - 62.f,
+                           card.center().y + 16.f};
+        if (gui.iconButton(UiId("gear", index), options, Icon::Sliders, active.textMuted, 0.85f) ||
+            pressed) {
             openSettings(*module);
         }
 
         bool enabled = module->enabled();
         if (gui.toggle(UiId("card_toggle", index),
-                       Rect{card.right - 46.f, card.top, card.right - 12.f, card.bottom}, enabled)) {
+                       Rect{card.right - 14.f - Ui::kSwitchWidth, card.center().y - 16.f,
+                            card.right - 14.f, card.center().y + 16.f}, enabled)) {
             module->setEnabled(enabled);
         }
     }
@@ -650,7 +650,7 @@ void ClickGui::drawModuleGrid(const Rect& rect) {
 
 float ClickGui::settingHeight(const Setting& setting) {
     switch (setting.type) {
-        case SettingType::Header:   return 34.f;
+        case SettingType::Header:   return 36.f;
         case SettingType::Slider:
         case SettingType::IntSlider: return 54.f;
         case SettingType::Toggle:    return setting.description.empty() ? 40.f : 52.f;
@@ -669,7 +669,7 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
 
     switch (setting.type) {
         case SettingType::Header:
-            gui.sectionHeader(setting.label, Rect{row.left + 6.f, row.top + 12.f, row.right, row.bottom});
+            gui.sectionHeader(setting.label, Rect{row.left + 10.f, row.top + 2.f, row.right, row.bottom});
             break;
 
         case SettingType::Toggle: {
@@ -706,7 +706,7 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
             gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 150.f, row.bottom},
                      active.text, 14.f);
             std::string value = std::get<std::string>(setting.value);
-            if (gui.dropdown(id, Rect{row.left + 160.f, row.center().y - 15.f, row.right - 10.f,
+            if (gui.dropdown(id, Rect{std::max(row.left + 160.f, row.right - 270.f), row.center().y - 15.f, row.right - 10.f,
                                       row.center().y + 15.f},
                              value, setting.options)) {
                 owner.settings.set(setting.id, SettingValue{value});
@@ -749,9 +749,10 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
         case SettingType::Position: {
             gui.text(setting.label, Rect{row.left + 10.f, row.top, row.left + 200.f, row.bottom},
                      active.text, 14.f);
-            gui.text("Move the element in the HUD editor",
-                     Rect{row.left + 200.f, row.top, row.right - 10.f, row.bottom},
-                     active.textMuted, 11.5f, FontWeight::Regular, TextAlign::Right);
+            if (gui.button(id, Rect{row.right - 190.f, row.center().y - 16.f, row.right - 10.f,
+                                    row.center().y + 16.f}, "Open the HUD editor")) {
+                openHudEditor();
+            }
             break;
         }
 
@@ -772,919 +773,161 @@ float ClickGui::drawSetting(const Rect& rect, Module& owner, Setting& setting, i
     return height;
 }
 
+void ClickGui::openHudEditor() {
+    Module* editor = modules().find("hud_editor");
+    if (!editor) return;
+    modules().requestEnabled(editor, true);
+    modules().requestEnabled(this, false);
+}
+
+std::string_view ClickGui::moduleHint(const Module& module) const {
+    const auto* quick = config().simpleMode ? essentialFor(module) : nullptr;
+    return quick ? quick->hint : std::string_view(module.description());
+}
+
+// One card per section, as on the launcher's settings page.
 void ClickGui::drawSettings(const Rect& rect) {
     Ui& gui = ui();
     const auto& active = theme();
-
-    if (!selected_) {
-        navigate(Action::Back);
-        return;
-    }
-
     Module& module = *selected_;
-    Renderer& renderer = gui.renderer();
     const bool simple = config().simpleMode;
     const Essential* quick = simple ? essentialFor(module) : nullptr;
 
-    const Rect header{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 76.f};
-
-    const Rect back{header.left, header.top + 2.f, header.left + 30.f, header.top + 32.f};
-    if (gui.iconButton(UiId("settings_back"), back, "‹", active.text)) {
-        navigate(Action::Back);
-        return;
-    }
-
-    const float labelRight = header.right - (simple ? 98.f : 240.f);
-    gui.text(module.name(), Rect{back.right + 12.f, header.top, labelRight,
-                                 header.top + 26.f},
-             active.text, 18.f, FontWeight::Bold);
-    const std::string blocked = module.inertReason();
-    const auto description = quick ? quick->hint : std::string_view(module.description());
-    gui.text(blocked.empty() ? description : std::string_view(blocked),
-             Rect{back.right + 12.f, header.top + 24.f, labelRight, header.top + 46.f},
-             blocked.empty() ? active.textDim : active.warning, 12.f, FontWeight::Regular);
-
-    if (module.permissions().any()) {
-        auto labels = module.permissions().describe();
-        for (auto& label : labels) label = tr(label);
-        gui.text(std::string(tr("Access: ")) + strings::join(labels, " · "),
-                 Rect{back.right + 12.f, header.top + 44.f, labelRight, header.bottom},
-                 active.warning.fade(0.85f), 10.5f, FontWeight::Medium);
-    }
-
-    const float starLeft = header.right - (simple ? 78.f : 210.f);
-    const Rect star{starLeft, header.top + 2.f, starLeft + 28.f, header.top + 30.f};
-    if (gui.iconButton(UiId("settings_fav"), star, module.favourite() ? "★" : "☆",
-                       module.favourite() ? active.liveAccent() : active.textDim)) {
-        module.setFavourite(!module.favourite());
-    }
-
-    Keybind bind = module.keybind();
-    const Rect keys{header.right - 176.f, header.top + 2.f, header.right - 48.f, header.top + 30.f};
-    if (!simple && gui.keybindField(UiId("module_keybind"), keys, bind)) {
-        module.keybind() = bind;
-    }
-
+    const Rect bar{rect.left + 20.f, rect.top + 2.f, rect.right - 20.f, rect.top + 54.f};
+    gui.card(bar);
     bool enabled = module.enabled();
     if (gui.toggle(UiId("selected_toggle"),
-                   Rect{header.right - 34.f, header.top + 2.f, header.right, header.top + 30.f},
+                   Rect{bar.left + 16.f, bar.top + 8.f, bar.left + 16.f + Ui::kSwitchWidth,
+                        bar.bottom - 8.f},
                    enabled)) {
         module.setEnabled(enabled);
     }
 
-    renderer.line({rect.left + 20.f, header.bottom}, {rect.right - 20.f, header.bottom},
-                  active.border.fade(0.6f), 1.f);
+    const Rect star{bar.right - 46.f, bar.center().y - 17.f, bar.right - 12.f, bar.center().y + 17.f};
+    if (gui.iconButton(UiId("settings_fav"), star,
+                       module.favourite() ? Icon::StarFilled : Icon::Star,
+                       module.favourite() ? active.liveAccent() : active.textMuted)) {
+        module.setFavourite(!module.favourite());
+    }
 
-    const Rect view{rect.left + 12.f, header.bottom + 8.f, rect.right - 12.f, rect.bottom - 8.f};
+    float right = star.left - 10.f;
+    if (!simple && bar.width() > 420.f) {
+        const Rect keys{right - 140.f, bar.center().y - 16.f, right, bar.center().y + 16.f};
+        Keybind bind = module.keybind();
+        if (gui.keybindField(UiId("module_keybind"), keys, bind)) module.keybind() = bind;
+        right = keys.left - 14.f;
+    }
 
-    if (simple) {
-        std::array<Setting*, 4> controls{};
-        size_t count = 0;
-        if (quick) {
-            for (const auto id : quick->controls) {
-                if (id.empty()) continue;
-                if (auto* setting = module.settings.find(id); setting && setting->visible()) {
-                    controls[count++] = setting;
-                }
+    // Why it cannot act yet comes first, then what it is allowed to read.
+    std::string state = module.inertReason();
+    Color colour = active.warning;
+    if (state.empty() && module.permissions().any()) {
+        auto labels = module.permissions().describe();
+        for (auto& label : labels) label = tr(label);
+        state = std::string(tr("Access: ")) + strings::join(labels, " · ");
+        colour = active.textMuted;
+    }
+    const Rect label{bar.left + 28.f + Ui::kSwitchWidth, bar.top, right, bar.bottom};
+    if (state.empty()) {
+        gui.text(enabled ? "On" : "Off", label, active.text, 14.f);
+    } else {
+        gui.text(state, label, colour, 12.5f);
+    }
+
+    const Rect view{rect.left + 20.f, bar.bottom + 12.f, rect.right - 12.f, rect.bottom - 8.f};
+    if (view.height() <= 0.f) return;
+
+    struct Row {
+        Setting* setting;
+        int index;
+    };
+    std::vector<Row> rows;
+    if (simple && quick) {
+        for (const auto id : quick->controls) {
+            if (id.empty()) continue;
+            if (auto* setting = module.settings.find(id); setting && setting->visible()) {
+                rows.push_back({setting, static_cast<int>(rows.size())});
             }
-        } else {
-            // Favourites and global search can also reach the rest of the catalogue.
-            for (Setting& setting : module.settings.list()) {
+        }
+    } else {
+        int index = -1;
+        for (Setting& setting : module.settings.list()) {
+            ++index;
+            if (!setting.visible()) continue;
+            if (simple) {
+                // Favourites and global search can also reach the rest of the catalogue.
                 if (setting.type != SettingType::Toggle && setting.type != SettingType::Slider &&
                     setting.type != SettingType::IntSlider) continue;
-                if (setting.advanced || !setting.visible()) continue;
-                controls[count++] = &setting;
-                if (count == controls.size()) break;
+                if (setting.advanced || rows.size() == 4) continue;
+            } else if (setting.advanced && !nav_.advanced) {
+                continue;
+            }
+            rows.push_back({&setting, index});
+        }
+        // A heading whose settings are all hidden has nothing to introduce.
+        for (size_t i = rows.size(); i-- > 0;) {
+            if (rows[i].setting->type == SettingType::Header &&
+                (i + 1 == rows.size() || rows[i + 1].setting->type == SettingType::Header)) {
+                rows.erase(rows.begin() + static_cast<std::ptrdiff_t>(i));
             }
         }
-        float height = 54.f;
-        for (size_t i = 0; i < count; ++i) height += settingHeight(*controls[i]);
-        const UiId id("quick_settings", static_cast<int>(strings::hash32(module.id())));
-        float y = view.top + gui.beginScroll(id, view, height);
-        gui.pushModal(view);
-        for (size_t i = 0; i < count; ++i) {
-            y += drawSetting({view.left, y, view.right - 8.f, view.bottom}, module,
-                             *controls[i], static_cast<int>(i));
+    }
+
+    constexpr float kGap = 12.f;
+    constexpr float kInset = 7.f;
+    float content = 44.f;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        const bool opens = i == 0 || rows[i].setting->type == SettingType::Header;
+        content += settingHeight(*rows[i].setting) + (opens ? kGap + kInset * 2.f : 0.f);
+    }
+
+    const UiId scroll(simple ? "quick_settings" : "settings_scroll",
+                      static_cast<int>(strings::hash32(module.id())));
+    float y = view.top + gui.beginScroll(scroll, view, content);
+    gui.pushModal(view);
+
+    for (size_t i = 0; i < rows.size();) {
+        size_t end = i + 1;
+        float height = settingHeight(*rows[i].setting);
+        while (end < rows.size() && rows[end].setting->type != SettingType::Header) {
+            height += settingHeight(*rows[end++].setting);
         }
-        if (gui.button(UiId("full_settings"),
-                       {view.left + 10.f, y + 8.f, view.left + 210.f, y + 40.f},
+        const Rect section{view.left, y, view.right - 8.f, y + height + kInset * 2.f};
+        if (section.intersects(view)) gui.card(section);
+        float rowTop = section.top + kInset;
+        for (; i < end; ++i) {
+            Setting& setting = *rows[i].setting;
+            const float size = settingHeight(setting);
+            // Keep focused editors and floating controls responsive outside the viewport.
+            if ((rowTop < view.bottom && rowTop + size > view.top) ||
+                setting.type == SettingType::Text || setting.type == SettingType::Keybind) {
+                drawSetting({section.left + 6.f, rowTop, section.right - 6.f, rowTop + size}, module,
+                            setting, rows[i].index);
+            }
+            rowTop += size;
+        }
+        y = section.bottom + kGap;
+    }
+
+    if (simple) {
+        if (gui.button(UiId("full_settings"), {view.left, y, view.left + 200.f, y + 34.f},
                        "All settings")) {
             setSimpleMode(false);
             navigate(Action::Advanced, 1);
         }
-        gui.popModal();
-        gui.endScroll();
-        return;
-    }
-
-    float contentHeight = 8.f;
-    for (const Setting& setting : module.settings.list()) {
-        if (!setting.visible()) continue;
-        if (setting.advanced && !nav_.advanced) continue;
-        contentHeight += settingHeight(setting);
-    }
-    contentHeight += 46.f;
-
-    const int moduleId = static_cast<int>(strings::hash32(module.id()));
-    const float offset = gui.beginScroll(UiId("settings_scroll", moduleId), view, contentHeight);
-    gui.pushModal(view);
-
-    float y = view.top + offset;
-    int index = 0;
-
-    for (Setting& setting : module.settings.list()) {
-        if (!setting.visible()) {
-            ++index;
-            continue;
-        }
-        if (setting.advanced && !nav_.advanced) {
-            ++index;
-            continue;
-        }
-
-        const float height = settingHeight(setting);
-        // Keep focused editors and floating controls responsive outside the viewport.
-        if ((y < view.bottom && y + height > view.top) || setting.type == SettingType::Text ||
-            setting.type == SettingType::Keybind || setting.type == SettingType::Color ||
-            setting.type == SettingType::Dropdown) {
-            drawSetting({view.left, y, view.right - 8.f, view.bottom}, module, setting, index);
-        }
-        y += height;
-        ++index;
-    }
-
-    const Rect actions{view.left + 8.f, y + 8.f, view.right - 16.f, y + 38.f};
-
-    const bool hasAdvanced = std::ranges::any_of(
-        module.settings.list(), [](const Setting& setting) { return setting.advanced; });
-
-    if (hasAdvanced) {
-        if (gui.button(UiId("advanced"),
-                       Rect{actions.left, actions.top, actions.left + 190.f, actions.bottom},
-                       nav_.advanced ? "Hide the advanced options"
-                                     : "Advanced options")) {
+    } else {
+        const bool hasAdvanced = std::ranges::any_of(module.settings.list(), &Setting::advanced);
+        if (hasAdvanced &&
+            gui.button(UiId("advanced"), {view.left, y, view.left + 230.f, y + 34.f},
+                       nav_.advanced ? "Hide the advanced options" : "Advanced options")) {
             navigate(Action::Advanced, !nav_.advanced);
         }
-    }
-
-    if (gui.button(UiId("reset"),
-                   Rect{actions.right - 150.f, actions.top, actions.right, actions.bottom},
-                   "Reset")) {
-        module.settings.resetAll();
-    }
-
-    gui.popModal();
-    gui.endScroll();
-}
-
-void ClickGui::drawThemesPage(const Rect& rect) {
-    Ui& gui = ui();
-    ThemeManager& manager = ThemeManager::get();
-    const auto& active = theme();
-
-    const Rect header{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 46.f};
-    gui.text("Themes", header, active.text, 17.f, FontWeight::Bold);
-    const bool simple = config().simpleMode;
-    gui.text(simple ? "Choose a look for all your profiles."
-                    : "Change the colours, the corners, the fonts and the animation.",
-             Rect{header.left, header.bottom - 10.f, header.right, header.bottom + 8.f},
-             active.textMuted, 12.f, FontWeight::Regular);
-
-    const Rect gallery{rect.left + 20.f, rect.top + 66.f, rect.right - 12.f,
-                       simple ? rect.bottom - 12.f : rect.top + 168.f};
-    const auto& all = manager.all();
-
-    const float minWidth = simple ? 202.f : 162.f;
-    const auto columns = static_cast<size_t>(std::max(1.f, gallery.width() / minWidth));
-    const float cardWidth = (gallery.width() + 4.f) / static_cast<float>(columns) - 12.f;
-    const float rows = static_cast<float>((all.size() + columns - 1) / columns);
-    const float scroll = gui.beginScroll(UiId("themes", simple), gallery, rows * 114.f - 12.f);
-    gui.pushModal(gallery);
-
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Theme& entry = all[i];
-        const float x = gallery.left + static_cast<float>(i % columns) * (cardWidth + 12.f);
-        const float y = gallery.top + scroll + static_cast<float>(i / columns) * 114.f;
-        const Rect card{x, y, x + cardWidth, y + 102.f};
-        if (!gallery.intersects(card)) continue;
-
-        const UiId id("theme_card", static_cast<int>(i));
-        const bool isCurrent = entry.name == manager.current().name;
-        const bool pressed = gui.hoverAndClick(id, card);
-        const float hover = gui.animate(id, gui.hovered(id));
-
-        gui.renderer().fillRounded(card, entry.background, entry.panelRadius);
-        gui.renderer().strokeRounded(card,
-                                     isCurrent ? active.liveAccent()
-                                               : entry.border.fade(0.6f + hover * 0.4f),
-                                     entry.panelRadius, isCurrent ? 2.f : 1.f);
-
-        gui.renderer().fillRounded(Rect{card.left + 12.f, card.top + 14.f, card.right - 12.f,
-                                        card.top + 34.f},
-                                   entry.surface, entry.radius);
-        gui.renderer().fillRounded(Rect{card.left + 12.f, card.top + 42.f, card.left + 60.f,
-                                        card.top + 58.f},
-                                   entry.accent, entry.radius * 0.7f);
-        gui.renderer().fillRounded(Rect{card.left + 66.f, card.top + 42.f, card.left + 100.f,
-                                        card.top + 58.f},
-                                   entry.accentDeep, entry.radius * 0.7f);
-
-        gui.text(entry.name, Rect{card.left + 12.f, card.bottom - 34.f, card.right - 12.f,
-                                  card.bottom - 12.f},
-                 entry.text, 13.f, FontWeight::SemiBold);
-
-        if (pressed) {
-            manager.apply(entry.name);
-            config().theme = entry.name;
-            config().save();
+        if (gui.button(UiId("reset"), {view.right - 158.f, y, view.right - 8.f, y + 34.f}, "Reset")) {
+            module.settings.resetAll();
         }
     }
     gui.popModal();
     gui.endScroll();
-    if (simple) return;
-
-    Theme draft = manager.current();
-    const Rect editor{rect.left + 20.f, gallery.bottom + 18.f, rect.right - 20.f, rect.bottom - 60.f};
-
-    const float contentHeight = 9.f * 44.f + 40.f;
-    const float offset = gui.beginScroll(UiId("theme_editor"), editor, contentHeight);
-
-    float y = editor.top + offset;
-    const auto row = [&](float height) {
-        const Rect result{editor.left, y, editor.right - 8.f, y + height};
-        y += height;
-        return result;
-    };
-
-    bool changed = false;
-    changed |= gui.colorRow(UiId("t_accent"), row(40.f), "Primary accent", draft.accent);
-    changed |= gui.colorRow(UiId("t_accent2"), row(40.f), "Secondary accent", draft.accentDeep);
-    changed |= gui.colorRow(UiId("t_bg"), row(40.f), "Background", draft.background);
-    changed |= gui.colorRow(UiId("t_surface"), row(40.f), "Surface", draft.surface);
-    changed |= gui.colorRow(UiId("t_text"), row(40.f), "Text", draft.text);
-    changed |= gui.sliderRow(UiId("t_radius"), row(52.f), "Panel corner radius", "", draft.panelRadius,
-                             0.f, 32.f, " px");
-    changed |= gui.sliderRow(UiId("t_scale"), row(52.f), "Text scale", "", draft.fontScale,
-                             0.7f, 1.6f, "x");
-    changed |= gui.sliderRow(UiId("t_motion"), row(52.f), "Animation speed",
-                             "0 turns animation off entirely.", draft.animationSpeed, 0.f,
-                             2.f, "x");
-    changed |= gui.toggleRow(UiId("t_blur"), row(44.f), "Background blur", "", draft.blur);
-    changed |= gui.toggleRow(UiId("t_rgb"), row(44.f), "RGB accent",
-                             "Cycles the accent hue.", draft.rgbAccent);
-
-    gui.endScroll();
-
-    if (changed) manager.mutableCurrent() = draft;
-
-    const Rect actions{rect.left + 20.f, rect.bottom - 48.f, rect.right - 20.f, rect.bottom - 14.f};
-
-    if (gui.button(UiId("theme_save"),
-                   Rect{actions.left, actions.top, actions.left + 190.f, actions.bottom},
-                   "Save as a new theme", true)) {
-        Theme copy = manager.current();
-        copy.name += " custom";
-
-        if (manager.save(copy)) {
-            config().theme = copy.name;
-            config().save();
-            Notifications::success("Theme saved", copy.name);
-        }
-    }
-
-    // The look of the interface travels on its own, without a profile: it is the same
-    // whichever one is active.
-    if (gui.button(UiId("theme_copy"),
-                   Rect{actions.left + 200.f, actions.top, actions.left + 340.f, actions.bottom},
-                   "Copy the theme")) {
-        if (clipboard::copy(manager.exportCode())) {
-            Notifications::success("Theme copied",
-                                   "Paste the code to share how the interface looks.");
-        } else {
-            Notifications::warning("Clipboard unavailable");
-        }
-    }
-
-    if (gui.button(UiId("theme_paste"),
-                   Rect{actions.left + 350.f, actions.top, actions.left + 490.f, actions.bottom},
-                   "Paste a theme")) {
-        std::string imported;
-        if (manager.importCode(clipboard::read(), &imported)) {
-            config().theme = imported;
-            config().save();
-            Notifications::success("Theme imported", imported);
-        } else {
-            Notifications::warning("No valid theme code on the clipboard");
-        }
-    }
-
-    if (gui.button(UiId("theme_reload"),
-                   Rect{actions.right - 120.f, actions.top, actions.right, actions.bottom},
-                   "Reload")) {
-        manager.load();
-        manager.apply(config().theme);
-    }
-}
-
-void ClickGui::drawProfilesPage(const Rect& rect) {
-    Ui& gui = ui();
-    ProfileManager& manager = profiles();
-    const auto& active = theme();
-
-    gui.text("Profiles", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
-             active.text, 17.f, FontWeight::Bold);
-    gui.text("A set of modules per context. The active profile follows what "
-             "you change; save it to freeze it.",
-             Rect{rect.left + 20.f, rect.top + 38.f, rect.right - 20.f, rect.top + 58.f},
-             active.textMuted, 12.5f, FontWeight::Regular);
-
-    const Rect list{rect.left + 20.f, rect.top + 70.f, rect.left + 380.f, rect.bottom - 120.f};
-    const auto& all = manager.all();
-
-    const float contentHeight = static_cast<float>(all.size()) * 58.f;
-    const float offset = gui.beginScroll(UiId("profile_list"), list, contentHeight);
-
-    float y = list.top + offset;
-    for (size_t i = 0; i < all.size(); ++i) {
-        const Profile& profile = all[i];
-        const Rect row{list.left, y, list.right - 8.f, y + 52.f};
-        y += 58.f;
-
-        const UiId id("profile_row", static_cast<int>(i));
-        const bool isCurrent = profile.name == manager.current().name;
-        const bool pressed = gui.hoverAndClick(id, row);
-        const float hover = gui.animate(id, gui.hovered(id));
-
-        gui.renderer().fillRounded(row,
-                                   isCurrent ? active.liveAccent().fade(0.14f)
-                                             : active.surface.fade(0.5f + hover * 0.4f),
-                                   active.radius);
-        if (isCurrent) {
-            gui.renderer().strokeRounded(row, active.liveAccent().fade(0.6f), active.radius, 1.f);
-        }
-
-        gui.text(profile.name, Rect{row.left + 14.f, row.top + 6.f, row.right - 20.f, row.top + 28.f},
-                 active.text, 13.5f, FontWeight::SemiBold);
-
-        const std::string subtitle = !profile.description.empty() ? profile.description
-                                     : profile.isDefault ? "Default profile"
-                                                         : "Manual profile";
-        gui.text(subtitle, Rect{row.left + 14.f, row.top + 26.f, row.right - 20.f, row.bottom - 4.f},
-                 active.textMuted, 11.5f, FontWeight::Regular);
-
-        if (pressed && !isCurrent) {
-            manager.switchTo(profile.name);
-            config().activeProfile = profile.name;
-            config().save();
-        }
-    }
-    gui.endScroll();
-
-    const Rect side{rect.left + 400.f, rect.top + 70.f, rect.right - 20.f, rect.bottom - 20.f};
-
-    gui.sectionHeader("New profile", Rect{side.left, side.top, side.right, side.top + 20.f});
-    gui.textField(UiId("new_profile"),
-                  Rect{side.left, side.top + 28.f, side.right - 110.f, side.top + 58.f},
-                  newProfileName_, "Profile name", 32);
-    if (gui.button(UiId("create_profile"),
-                   Rect{side.right - 100.f, side.top + 28.f, side.right, side.top + 58.f}, "Create",
-                   true)) {
-        if (!newProfileName_.empty()) {
-            manager.create(newProfileName_);
-            newProfileName_.clear();
-        }
-    }
-
-    gui.sectionHeader("Sharing", Rect{side.left, side.top + 78.f, side.right, side.top + 98.f});
-    gui.textField(UiId("share_code"),
-                  Rect{side.left, side.top + 106.f, side.right, side.top + 136.f}, profileCode_,
-                  "Paste a VELYX1:… code, or export the current profile", 4096);
-
-    if (gui.button(UiId("export_code"),
-                   Rect{side.left, side.top + 146.f, side.left + 150.f, side.top + 176.f},
-                   "Export")) {
-        profileCode_ = manager.exportCode();
-    }
-    if (gui.button(UiId("copy_code"),
-                   Rect{side.left + 160.f, side.top + 146.f, side.left + 310.f, side.top + 176.f},
-                   "Copy the code")) {
-        const std::string code = manager.exportCode();
-        profileCode_ = code;
-
-        if (clipboard::copy(code)) {
-            Notifications::success("Code copied", "Paste it to share your set-up.");
-        } else {
-            Notifications::warning("Clipboard unavailable", "The code stays in the field.");
-        }
-    }
-    if (gui.button(UiId("import_code"),
-                   Rect{side.left + 320.f, side.top + 146.f, side.left + 470.f, side.top + 176.f},
-                   "Import")) {
-        std::string imported;
-        if (manager.importCode(profileCode_, &imported)) profileCode_ = "Imported: " + imported;
-    }
-
-    gui.sectionHeader("History", Rect{side.left, side.top + 196.f, side.right, side.top + 216.f});
-
-    const auto versions = manager.versions(manager.current().name);
-    float versionY = side.top + 224.f;
-
-    for (size_t i = 0; i < versions.size() && i < 5; ++i) {
-        const Rect row{side.left, versionY, side.right, versionY + 30.f};
-        versionY += 34.f;
-
-        gui.text(versions[i].id + "  ·  " + versions[i].label,
-                 Rect{row.left, row.top, row.right - 110.f, row.bottom}, active.textMuted, 11.5f,
-                 FontWeight::Regular);
-
-        if (gui.button(UiId("restore", static_cast<int>(i)),
-                       Rect{row.right - 100.f, row.top, row.right, row.bottom}, "Restore")) {
-            manager.restore(manager.current().name, versions[i].id);
-        }
-    }
-
-    if (gui.button(UiId("snapshot"),
-                   Rect{side.left, versionY + 6.f, side.left + 190.f, versionY + 36.f},
-                   "Create a restore point")) {
-        manager.snapshot("manuel");
-        Notifications::success("Restore point created", manager.current().name);
-    }
-
-    if (gui.button(UiId("save_profile"),
-                   Rect{side.left + 200.f, versionY + 6.f, side.left + 350.f, versionY + 36.f},
-                   "Save the profile", true)) {
-        manager.saveCurrent();
-        Notifications::success("Profile saved", manager.current().name);
-    }
-}
-
-void ClickGui::drawKeybindsPage(const Rect& rect) {
-    Ui& gui = ui();
-    const auto& active = theme();
-
-    gui.text("Keybinds", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
-             active.text, 17.f, FontWeight::Bold);
-    gui.text("Every keybind in the client, in one place.",
-             Rect{rect.left + 20.f, rect.top + 38.f, rect.right - 20.f, rect.top + 58.f},
-             active.textMuted, 12.f, FontWeight::Regular);
-
-    const Rect view{rect.left + 20.f, rect.top + 70.f, rect.right - 20.f, rect.bottom - 16.f};
-
-    std::vector<Module*> bindable;
-    for (const auto& module : modules().all()) bindable.push_back(module.get());
-    std::ranges::sort(bindable, [](const Module* a, const Module* b) {
-
-        if (a->keybind().bound() != b->keybind().bound()) return a->keybind().bound();
-        return a->name() < b->name();
-    });
-
-    const float offset =
-        gui.beginScroll(UiId("keybinds"), view, static_cast<float>(bindable.size()) * 40.f);
-
-    float y = view.top + offset;
-    for (size_t i = 0; i < bindable.size(); ++i) {
-        Module* module = bindable[i];
-        const Rect row{view.left, y, view.right - 8.f, y + 34.f};
-        y += 40.f;
-
-        if (row.bottom < view.top - 20.f || row.top > view.bottom + 20.f) continue;
-
-        gui.text(module->name(), Rect{row.left + 6.f, row.top, row.left + 240.f, row.bottom},
-                 module->keybind().bound() ? active.text : active.textMuted, 13.5f);
-        gui.text(categoryLabel(module->category()),
-                 Rect{row.left + 250.f, row.top, row.left + 380.f, row.bottom}, active.textMuted,
-                 12.f, FontWeight::Regular);
-
-        Keybind bind = module->keybind();
-        if (gui.keybindField(UiId("kb", static_cast<int>(i)),
-                             Rect{row.right - 320.f, row.top, row.right - 140.f, row.bottom},
-                             bind)) {
-            module->keybind() = bind;
-        }
-
-        std::string mode = bind.mode == Keybind::Mode::Hold     ? "Hold"
-                           : bind.mode == Keybind::Mode::Once   ? "Press"
-                                                                : "Toggle";
-        if (gui.dropdown(UiId("kbmode", static_cast<int>(i)),
-                         Rect{row.right - 130.f, row.top, row.right, row.bottom}, mode,
-                         {"Toggle", "Hold", "Press"})) {
-            module->keybind().mode = mode == "Hold"    ? Keybind::Mode::Hold
-                                     : mode == "Press" ? Keybind::Mode::Once
-                                                           : Keybind::Mode::Toggle;
-        }
-    }
-
-    gui.endScroll();
-}
-
-void ClickGui::drawDiagnosticsPage(const Rect& rect) {
-    Ui& gui = ui();
-    const auto& active = theme();
-    const Signatures& signatures = Signatures::get();
-
-    static ModuleVerification tests;
-    if (tests.open) {
-        tests.draw(rect, signatures.gameVersion());
-        return;
-    }
-    if (gui.button(UiId("tests_open"), {rect.right - 190.f, rect.top + 12.f,
-                                        rect.right - 20.f, rect.top + 44.f},
-                   "Test modules", true)) {
-        tests.open = true;
-        return;
-    }
-
-    gui.text("Diagnostics", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
-             active.text, 17.f, FontWeight::Bold);
-
-    const auto missing = signatures.missing();
-    const bool healthy = missing.empty();
-
-    const Rect banner{rect.left + 20.f, rect.top + 54.f, rect.right - 20.f, rect.top + 100.f};
-    gui.renderer().fillRounded(banner,
-                               (healthy ? active.success : active.warning).fade(0.14f),
-                               active.radius);
-    gui.renderer().strokeRounded(banner, (healthy ? active.success : active.warning).fade(0.5f),
-                                 active.radius, 1.f);
-
-    gui.text(healthy ? "Every required signature resolved."
-                     : std::format("{} required signature(s) missing for this build of the game.",
-                                   missing.size()),
-             Rect{banner.left + 14.f, banner.top, banner.right - 14.f, banner.center().y + 2.f},
-             healthy ? active.success : active.warning, 13.f, FontWeight::SemiBold);
-
-    gui.text(std::format("Minecraft {}  ·  Velyx {}  ·  {} hooks",
-                         signatures.gameVersion(), version::kFull,
-                         HookManager::get().count()),
-             Rect{banner.left + 14.f, banner.center().y, banner.right - 14.f, banner.bottom - 6.f},
-             active.textMuted, 11.5f, FontWeight::Regular);
-
-    float top = rect.top + 112.f;
-
-    const auto& update = updates::status();
-
-    const Rect updateBanner{rect.left + 20.f, top, rect.right - 20.f, top + 74.f};
-    top = updateBanner.bottom + 12.f;
-
-    const Color updateColour = update.updateAvailable ? active.liveAccent() : active.textMuted;
-    gui.renderer().fillRounded(updateBanner, active.surface.fade(0.45f), active.radius);
-    gui.renderer().strokeRounded(updateBanner, updateColour.fade(0.5f), active.radius, 1.f);
-
-    const std::string headline =
-        update.checking      ? "Checking for updates…"
-        : !update.checked    ? "Updates not checked"
-        : !update.error.empty() ? "Check failed"
-        : update.updateAvailable
-            ? std::format("Version {} available", update.latest.tag)
-            : "Velyx is up to date";
-
-    gui.text(headline,
-             Rect{updateBanner.left + 14.f, updateBanner.top + 8.f, updateBanner.right - 250.f,
-                  updateBanner.top + 32.f},
-             update.updateAvailable ? active.liveAccent() : active.text, 13.f,
-             FontWeight::SemiBold);
-
-    const std::string detail =
-        !update.error.empty()
-            ? update.error
-            : std::format("Installed version {} · channel {}", version::kFull,
-                          config().updateChannel);
-
-    gui.text(detail,
-             Rect{updateBanner.left + 14.f, updateBanner.top + 32.f, updateBanner.right - 250.f,
-                  updateBanner.bottom - 8.f},
-             active.textMuted, 11.5f, FontWeight::Regular);
-
-    std::string channel = config().updateChannel;
-    if (gui.dropdown(UiId("update_channel"),
-                     Rect{updateBanner.right - 240.f, updateBanner.top + 10.f,
-                          updateBanner.right - 130.f, updateBanner.top + 40.f},
-                     channel, {"stable", "beta", "nightly"})) {
-        config().updateChannel = channel;
-        config().save();
-        updates::check(channel);
-    }
-
-    if (gui.button(UiId("update_check"),
-                   Rect{updateBanner.right - 120.f, updateBanner.top + 10.f,
-                        updateBanner.right - 14.f, updateBanner.top + 40.f},
-                   "Check", false, !update.checking)) {
-        updates::check(config().updateChannel);
-    }
-
-    if (update.updateAvailable &&
-        gui.button(UiId("update_open"),
-                   Rect{updateBanner.right - 240.f, updateBanner.top + 44.f,
-                        updateBanner.right - 14.f, updateBanner.bottom - 8.f},
-                   "See what changed", true)) {
-        updates::openReleasePage();
-    }
-
-    if (const auto report = crash::lastReport()) {
-        const Rect crashBanner{rect.left + 20.f, top, rect.right - 20.f, top + 74.f};
-        top = crashBanner.bottom + 12.f;
-
-        gui.renderer().fillRounded(crashBanner, active.danger.fade(0.12f), active.radius);
-        gui.renderer().strokeRounded(crashBanner, active.danger.fade(0.5f), active.radius, 1.f);
-
-        gui.text(std::format("Last crash: {} ({})", report->exception, report->when),
-                 Rect{crashBanner.left + 14.f, crashBanner.top + 8.f, crashBanner.right - 130.f,
-                      crashBanner.top + 30.f},
-                 active.danger, 13.f, FontWeight::SemiBold);
-
-        gui.text(report->insideVelyx
-                     ? std::format("Likely origin: the « {} » module. Safe mode will switch it "
-                                   "will switch it off after the next crash.", report->suspect)
-                     : "Origin outside Velyx: the game, the graphics driver or other injected software.",
-                 Rect{crashBanner.left + 14.f, crashBanner.top + 30.f, crashBanner.right - 130.f,
-                      crashBanner.bottom - 8.f},
-                 active.textMuted, 11.5f, FontWeight::Regular);
-
-        if (gui.button(UiId("crash_open"),
-                       Rect{crashBanner.right - 118.f, crashBanner.top + 10.f,
-                            crashBanner.right - 14.f, crashBanner.top + 40.f},
-                       "Open")) {
-            screenshot::revealInExplorer(report->file);
-        }
-        if (gui.button(UiId("crash_clear"),
-                       Rect{crashBanner.right - 118.f, crashBanner.top + 44.f,
-                            crashBanner.right - 14.f, crashBanner.bottom - 8.f},
-                       "Clear")) {
-            crash::clearReports();
-        }
-    }
-
-    const Rect view{rect.left + 20.f, top, rect.right - 20.f, rect.bottom - 16.f};
-    const auto all = signatures.all();
-
-    const float offset =
-        gui.beginScroll(UiId("sig_list"), view, static_cast<float>(all.size()) * 26.f);
-
-    float y = view.top + offset;
-    for (const SignatureResult& result : all) {
-        const Rect row{view.left, y, view.right - 8.f, y + 22.f};
-        y += 26.f;
-
-        if (row.bottom < view.top - 20.f || row.top > view.bottom + 20.f) continue;
-
-        const Color colour = result.resolved      ? active.success
-                             : result.spec.required ? active.danger
-                                                    : active.textMuted;
-
-        gui.renderer().fillCircle({row.left + 6.f, row.center().y}, 3.f, colour);
-        gui.text(result.spec.name, Rect{row.left + 18.f, row.top, row.right - 220.f, row.bottom},
-                 active.text, 12.5f, FontWeight::Regular);
-        gui.text(result.spec.owner.empty() ? "—" : result.spec.owner,
-                 Rect{row.right - 210.f, row.top, row.right - 90.f, row.bottom}, active.textMuted,
-                 11.5f, FontWeight::Regular);
-        gui.text(result.resolved ? std::format("{:#x}", result.address) : "unresolved",
-                 Rect{row.right - 80.f, row.top, row.right, row.bottom}, colour, 11.f,
-                 FontWeight::Medium, TextAlign::Right);
-    }
-
-    gui.endScroll();
-}
-
-void ClickGui::drawHistoryPage(const Rect& rect) {
-    Ui& gui = ui();
-    Renderer& renderer = gui.renderer();
-    const auto& active = theme();
-    const Playtime& tracker = Playtime::get();
-
-    gui.text("History", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
-             active.text, 17.f, FontWeight::Bold);
-
-    const std::array<std::pair<const char*, long long>, 3> totals{{
-        {"Today", tracker.today()},
-        {"Last 7 days", tracker.thisWeek()},
-        {"Total", tracker.total()},
-    }};
-
-    float cardX = rect.left + 20.f;
-    for (const auto& [label, seconds] : totals) {
-        const Rect card{cardX, rect.top + 50.f, cardX + 168.f, rect.top + 112.f};
-        cardX += 180.f;
-
-        renderer.fillRounded(card, active.surface.fade(0.6f), active.radius);
-        gui.text(label, Rect{card.left + 14.f, card.top + 8.f, card.right - 14.f, card.top + 28.f},
-                 active.textMuted, 11.f, FontWeight::Medium);
-        gui.text(strings::formatDuration(seconds, false),
-                 Rect{card.left + 14.f, card.top + 26.f, card.right - 14.f, card.bottom - 8.f},
-                 active.liveAccent(), 18.f, FontWeight::Bold);
-    }
-
-    const Rect chart{rect.left + 20.f, rect.top + 124.f, rect.right - 20.f, rect.top + 216.f};
-    renderer.fillRounded(chart, active.surface.fade(0.35f), active.radius);
-
-    const auto days = tracker.lastDays(14);
-    const long long peak = std::max<long long>(1, tracker.busiestDaySeconds());
-
-    const float barWidth = (chart.width() - 24.f) / static_cast<float>(days.size());
-    for (size_t i = 0; i < days.size(); ++i) {
-        const float ratio = static_cast<float>(days[i].seconds) / static_cast<float>(peak);
-        const float height = std::max(2.f, (chart.height() - 30.f) * ratio);
-
-        const Rect bar{chart.left + 12.f + static_cast<float>(i) * barWidth + 3.f,
-                       chart.bottom - 20.f - height,
-                       chart.left + 12.f + static_cast<float>(i + 1) * barWidth - 3.f,
-                       chart.bottom - 20.f};
-
-        renderer.fillGradient(bar, active.liveAccentDeep(), active.liveAccent(), 90.f, 3.f);
-
-        if (i % 2 == 0) {
-            gui.text(days[i].date.substr(8), Rect{bar.left - 6.f, chart.bottom - 20.f,
-                                                  bar.right + 6.f, chart.bottom - 2.f},
-                     active.textMuted, 10.f, FontWeight::Regular, TextAlign::Center);
-        }
-    }
-
-    gui.sectionHeader("Matches", Rect{rect.left + 20.f, rect.top + 228.f, rect.right - 20.f,
-                                      rect.top + 248.f});
-
-    const auto matches = Playtime::matches(120);
-    const Rect view{rect.left + 20.f, rect.top + 254.f, rect.right - 20.f, rect.bottom - 16.f};
-
-    if (matches.empty()) {
-        gui.text("No matches recorded yet.", view, active.textMuted, 12.5f,
-                 FontWeight::Regular, TextAlign::Center);
-        return;
-    }
-
-    const float offset =
-        gui.beginScroll(UiId("match_list"), view, static_cast<float>(matches.size()) * 44.f);
-
-    float y = view.top + offset;
-    for (size_t i = 0; i < matches.size(); ++i) {
-        const MatchRecord& match = matches[i];
-        const Rect row{view.left, y, view.right - 8.f, y + 38.f};
-        y += 44.f;
-
-        if (row.bottom < view.top - 20.f || row.top > view.bottom + 20.f) continue;
-
-        const UiId id("match", static_cast<int>(i));
-        const float hover = gui.animate(id, row.contains(gui.mouse()));
-        if (hover > 0.01f) {
-            renderer.fillRounded(row, active.surfaceHover.fade(hover * 0.5f), active.radius);
-        }
-
-        const std::string server =
-            match.server.empty() ? "Solo" : Privacy::get().maskAddress(match.server);
-
-        gui.text(server, Rect{row.left + 12.f, row.top, row.left + 260.f, row.bottom}, active.text,
-                 13.f, FontWeight::Medium);
-        gui.text(strings::formatDuration(match.seconds),
-                 Rect{row.left + 270.f, row.top, row.left + 360.f, row.bottom}, active.textMuted,
-                 12.f, FontWeight::Regular);
-        gui.text(std::format("{} / {}", match.kills, match.deaths),
-                 Rect{row.left + 370.f, row.top, row.left + 440.f, row.bottom}, active.textMuted,
-                 12.f, FontWeight::Regular);
-        gui.text(std::format("{} FPS", static_cast<int>(match.averageFps)),
-                 Rect{row.right - 160.f, row.top, row.right - 80.f, row.bottom},
-                 active.liveAccent().fade(0.85f), 12.f, FontWeight::Medium, TextAlign::Right);
-        gui.text(std::format("{} blocks", strings::formatThousands(
-                                             static_cast<long long>(match.blocks))),
-                 Rect{row.right - 70.f, row.top, row.right, row.bottom}, active.textMuted, 11.f,
-                 FontWeight::Regular, TextAlign::Right);
-    }
-
-    gui.endScroll();
-}
-
-
-void ClickGui::drawCapturesPage(const Rect& rect) {
-    Ui& gui = ui();
-    Renderer& renderer = gui.renderer();
-    const auto& active = theme();
-
-    gui.text("Screenshots", Rect{rect.left + 20.f, rect.top + 14.f, rect.right - 20.f, rect.top + 42.f},
-             active.text, 17.f, FontWeight::Bold);
-
-    const auto shots = screenshot::gallery(60);
-    const auto markers = Clips::get().recent(12);
-
-    gui.text(std::format("{} screenshot(s) · {} marker(s)", shots.size(), markers.size()),
-             Rect{rect.left + 20.f, rect.top + 38.f, rect.right - 20.f, rect.top + 58.f},
-             active.textMuted, 12.f);
-
-    if (gui.button(UiId("open_shots_folder"),
-                   Rect{rect.right - 190.f, rect.top + 16.f, rect.right - 20.f, rect.top + 46.f},
-                   "Open the folder")) {
-        screenshot::revealInExplorer(Paths::screenshots());
-    }
-
-    const Rect gallery{rect.left + 20.f, rect.top + 70.f, rect.right - 250.f, rect.bottom - 16.f};
-
-    if (shots.empty()) {
-        gui.text("No screenshots yet. Capture mode files them by server "
-                 "and by date.",
-                 gallery, active.textMuted, 12.5f, FontWeight::Regular, TextAlign::Center);
-    } else {
-        constexpr int kGalleryColumns = 3;
-        const float cellWidth = (gallery.width() - 12.f * (kGalleryColumns - 1)) / kGalleryColumns;
-        const float cellHeight = cellWidth * 0.62f;
-        const int rows = (static_cast<int>(shots.size()) + kGalleryColumns - 1) / kGalleryColumns;
-
-        const float offset = gui.beginScroll(UiId("shot_grid"), gallery,
-                                             static_cast<float>(rows) * (cellHeight + 34.f));
-
-        for (size_t i = 0; i < shots.size(); ++i) {
-            const int column = static_cast<int>(i) % kGalleryColumns;
-            const int row = static_cast<int>(i) / kGalleryColumns;
-
-            const float x = gallery.left + static_cast<float>(column) * (cellWidth + 12.f);
-            const float y = gallery.top + offset + static_cast<float>(row) * (cellHeight + 34.f);
-
-            const Rect cell{x, y, x + cellWidth, y + cellHeight};
-            if (cell.bottom < gallery.top - 40.f || cell.top > gallery.bottom + 40.f) continue;
-
-            const UiId id("shot", static_cast<int>(i));
-            const float hover = gui.animate(id, cell.contains(gui.mouse()));
-
-            renderer.fillRounded(cell, active.surface.fade(0.6f), active.radius);
-
-            if (ID2D1Bitmap1* bitmap = renderer.image(shots[i].path)) {
-                renderer.drawImageRounded(bitmap, cell.inflated(-2.f), active.radius,
-                                          0.85f + hover * 0.15f);
-            } else {
-                gui.text("no preview", cell, active.textMuted, 11.f, FontWeight::Regular,
-                         TextAlign::Center);
-            }
-
-            renderer.strokeRounded(cell, active.border.fade(0.4f + hover * 0.6f), active.radius,
-                                   active.borderWidth);
-
-            gui.text(shots[i].server + "  ·  " + shots[i].day,
-                     Rect{cell.left + 2.f, cell.bottom + 4.f, cell.right, cell.bottom + 24.f},
-                     active.textMuted, 11.f, FontWeight::Regular);
-
-            if (cell.contains(gui.mouse()) && gui.clicked()) {
-                screenshot::revealInExplorer(shots[i].path);
-            }
-        }
-
-        gui.endScroll();
-    }
-
-    const Rect side{rect.right - 230.f, rect.top + 70.f, rect.right - 20.f, rect.bottom - 16.f};
-    gui.sectionHeader("Markers", Rect{side.left, side.top, side.right, side.top + 20.f});
-
-    if (markers.empty()) {
-        gui.text("Drop a marker in game to find a moment in a recording.",
-                 Rect{side.left, side.top + 28.f, side.right, side.top + 90.f}, active.textMuted,
-                 11.5f, FontWeight::Regular);
-        return;
-    }
-
-    float y = side.top + 28.f;
-    for (size_t i = 0; i < markers.size(); ++i) {
-        const Rect row{side.left, y, side.right, y + 34.f};
-        y += 38.f;
-        if (row.bottom > side.bottom - 44.f) break;
-
-        renderer.fillRounded(row, active.surface.fade(0.45f), active.radius);
-        gui.text(strings::formatDuration(markers[i].sessionSeconds),
-                 Rect{row.left + 10.f, row.top, row.left + 90.f, row.bottom}, active.liveAccent(),
-                 12.f, FontWeight::SemiBold);
-        gui.text(markers[i].server.empty() ? "Solo"
-                                           : Privacy::get().maskAddress(markers[i].server),
-                 Rect{row.left + 92.f, row.top, row.right - 8.f, row.bottom}, active.textMuted,
-                 11.f, FontWeight::Regular);
-    }
-
-    if (gui.button(UiId("clear_markers"),
-                   Rect{side.left, side.bottom - 38.f, side.right, side.bottom - 8.f},
-                   "Clear the markers")) {
-        Clips::get().clear();
-    }
-}
-
-void ClickGui::drawFooter(const Rect& rect) {
-    Ui& gui = ui();
-    Renderer& renderer = gui.renderer();
-    const auto& active = theme();
-
-    renderer.fillRoundedCorners(rect, active.backgroundDeep.fade(0.4f), 0.f, 0.f,
-                                active.panelRadius, active.panelRadius);
-    renderer.line({rect.left, rect.top}, {rect.right, rect.top}, active.border.fade(0.7f), 1.f);
-
-    const Rect status{rect.left + 20.f, rect.top, rect.right - 112.f, rect.bottom};
-    if (modules().safeMode()) {
-        gui.text("Safe mode, after the client crashed twice", status, active.warning, 12.f);
-    } else if (config().simpleMode) {
-        gui.text(std::format("{}   ·   {}", tr("Profile"), profiles().current().name),
-                 status, active.textMuted, 12.f);
-    } else {
-        const auto count = std::ranges::count_if(modules().all(), [](const auto& module) {
-            return module->enabled() && !module->isInterfaceModule();
-        });
-        gui.text(std::format("Velyx {}   ·   {} {}   ·   {}", version::kString, count,
-                             tr("active modules"), profiles().current().name),
-                 status, active.textMuted, 12.f, FontWeight::Regular);
-    }
-
-    gui.text(std::format("{} FPS", static_cast<int>(Velyx::get().fps())),
-             Rect{rect.right - 180.f, rect.top, rect.right - 20.f, rect.bottom},
-             active.liveAccent(), 11.5f, FontWeight::SemiBold, TextAlign::Right);
 }
 
 }

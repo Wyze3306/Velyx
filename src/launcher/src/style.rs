@@ -20,30 +20,18 @@ fn rgb(hex: u32) -> Color32 {
 }
 
 pub fn palette(dark: bool) -> Palette {
-    if dark {
-        Palette {
-            bg: rgb(0x19182e),
-            panel: rgb(0x24213d),
-            line: rgb(0x393654),
-            text: rgb(0xf6f3ff),
-            muted: rgb(0xbcb8d6),
-            accent: rgb(0xbca6ff),
-            warn: rgb(0xffc28a),
-            selected: rgb(0x423565),
-            on_accent: rgb(0x241948),
-        }
-    } else {
-        Palette {
-            bg: rgb(0xf6f5fe),
-            panel: Color32::WHITE,
-            line: rgb(0xe4e1f3),
-            text: rgb(0x252144),
-            muted: rgb(0x67637f),
-            accent: rgb(0x6242da),
-            warn: rgb(0x9c4613),
-            selected: rgb(0xede8ff),
-            on_accent: Color32::WHITE,
-        }
+    use velyx_client_core::palette::{DARK, LIGHT};
+    let c = if dark { DARK } else { LIGHT };
+    Palette {
+        bg: rgb(c.bg),
+        panel: rgb(c.panel),
+        line: rgb(c.line),
+        text: rgb(c.text),
+        muted: rgb(c.muted),
+        accent: rgb(c.accent),
+        warn: rgb(c.warn),
+        selected: rgb(c.selected),
+        on_accent: rgb(c.on_accent),
     }
 }
 
@@ -259,10 +247,22 @@ pub fn texture(ctx: &Context) -> TextureHandle {
     let image = image::load_from_memory(include_bytes!("../../../assets/icon.png"))
         .unwrap()
         .into_rgba8();
+    const SIDE: usize = 96;
+    let mask = velyx_client_core::palette::logo_mask(
+        image.as_raw(),
+        image.width() as usize,
+        image.height() as usize,
+        SIDE,
+    )
+    .unwrap();
+    let mut shape = ColorImage::new([SIDE, SIDE], Color32::TRANSPARENT);
+    for (pixel, alpha) in shape.pixels.iter_mut().zip(mask) {
+        *pixel = Color32::from_white_alpha(alpha);
+    }
     ctx.load_texture(
         "Velyx",
-        ColorImage::from_rgba_unmultiplied([256, 256], image.as_raw()),
-        TextureOptions::LINEAR,
+        shape,
+        TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear)),
     )
 }
 
@@ -412,114 +412,11 @@ pub fn panorama(ctx: &Context, dark: bool) -> TextureHandle {
 }
 
 pub fn panorama_pixels(dark: bool) -> ColorImage {
-    const W: usize = 240;
-    const H: usize = 44;
-    let mut scene = ColorImage::new([W, H], Color32::TRANSPARENT);
-    let shade = |day, night| rgb(if dark { night } else { day });
-    let mix = |a: Color32, b: Color32, t: f32| {
-        let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t.clamp(0., 1.)) as u8;
-        Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
-    };
-    let top = shade(0x9d9afa, 0x231e5b);
-    let horizon = shade(0xffc7ba, 0xb06ba7);
-    let sun = shade(0xfff7ce, 0xffeff2);
-    for y in 0..H {
-        for x in 0..W {
-            let d = ((x as f32 - 176.).powi(2) + (y as f32 - 16.).powi(2)).sqrt();
-            let sky = mix(top, horizon, y as f32 / 26.);
-            scene[(x, y)] = if d < 7. {
-                sun
-            } else {
-                mix(
-                    sky,
-                    shade(0xffdfae, 0xf3cbff),
-                    (1. - d / 31.).max(0.).powi(2),
-                )
-            };
-        }
+    use velyx_client_core::palette::{SCENE_HEIGHT, SCENE_WIDTH, scene};
+    ColorImage {
+        size: [SCENE_WIDTH, SCENE_HEIGHT],
+        pixels: scene(dark).into_iter().map(rgb).collect(),
     }
-    for i in 0..23 {
-        let x = 97 + (i * 37 + 3) % 140;
-        let y = 2 + (i * i + 3 * i) % 17;
-        let c = mix(scene[(x, y)], Color32::WHITE, 0.8);
-        scene[(x, y)] = c;
-        if i % 5 == 1 {
-            for (dx, dy) in [(0, 1), (1, 0), (2, 1), (1, 2)] {
-                scene[(x + dx - 1, y + dy - 1)] = c;
-            }
-        }
-    }
-    for (x, y) in [(112, 11), (153, 6), (189, 14), (215, 4), (136, 15)] {
-        for (start, width, height) in [(0, 24, 1), (3, 17, 2), (6, 6, 3), (10, 6, 4)] {
-            for j in 0..height {
-                for k in 0..width {
-                    let p = (x + start + k, y - j);
-                    scene[p] = mix(
-                        scene[p],
-                        shade(0xffefe3, 0xceacfa),
-                        if dark { 0.17 } else { 0.45 },
-                    );
-                }
-            }
-        }
-    }
-    // Terraces, pine silhouettes and a band of reflected sky in the valley.
-    for x in 0..W {
-        let t = (x / 2 * 2) as f32;
-        let ridge =
-            25. + (t * 0.18).sin() * 3. + (t * 0.39).cos() * 1.7 - ((t - 145.) * 0.1).cos() * 3.;
-        let hills = 31. + (t * 0.084).sin() * 5. + (t * 0.22).sin() * 2.2;
-        for y in ridge as usize..H {
-            let c = if y >= 32 {
-                if (x + 3 * y) % 19 < 8 && x.abs_diff(176) < y - 21 {
-                    shade(0xffdebf, 0xe7a1dd)
-                } else {
-                    shade(0xc0adf5, 0x7458a3)
-                }
-            } else if y >= hills as usize {
-                shade(0x8e78cf, 0x493782)
-            } else {
-                shade(0xd295c6, 0x805595)
-            };
-            scene[(x, y)] = c;
-        }
-    }
-    for (i, color) in [shade(0x7962bf, 0x3e3376), shade(0x514599, 0x272450)]
-        .iter()
-        .enumerate()
-    {
-        for x in 99..W {
-            let t = (x / 3 * 3) as f32;
-            let y = (36. + (t * 0.125).cos() * 4. + ((t - 176.) * 0.07).cos() * 6. + i as f32 * 4.)
-                as usize;
-            for k in y..H {
-                scene[(x, k)] = if k < y + 2 && i == 1 {
-                    shade(0x9576dd, 0x5c4ba2)
-                } else {
-                    *color
-                };
-            }
-            if ((x * 37 + 11 * i) % 17 < 3) && y < 39 && x < 237 {
-                let height = 5 + (x * 7 + 4 * i) % 10;
-                for k in 0..height {
-                    let w = (k / 3).min(3);
-                    for sx in x - w..=x + w {
-                        if k + 2 < height || sx == x {
-                            scene[(sx, y - height + k + 2)] = *color;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    let base = shade(0xece6ff, 0x322c5c);
-    for y in 0..H {
-        for x in 0..151 {
-            let t = ((x as f32 - 65.) / 86.).clamp(0., 1.);
-            scene[(x, y)] = mix(base, scene[(x, y)], t * t * (3. - 2. * t));
-        }
-    }
-    scene
 }
 
 pub fn horizon(ui: &mut Ui, scene: &TextureHandle, title: &str, subtitle: &str) {

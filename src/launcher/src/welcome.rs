@@ -574,7 +574,7 @@ mod tests {
         instance.profile = answers.install(root, &instance)?;
         assert_eq!(answers.install(root, &instance)?, instance.profile);
         instance.guided = true;
-        files::setup_client(root, &instance, "fr", true)?;
+        files::setup_client(root, &instance, "fr", true, false)?;
         let active =
             crate::model::read::<Value>(&instance.client(root).join("config/client.json"))?
                 .unwrap();

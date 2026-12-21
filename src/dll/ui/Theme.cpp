@@ -76,6 +76,7 @@ nlohmann::json serialize(const Theme& theme) {
     colors["danger"] = colorToJson(theme.danger);
     colors["warning"] = colorToJson(theme.warning);
     colors["success"] = colorToJson(theme.success);
+    colors["selected"] = colorToJson(theme.selected);
     colors["shadow"] = colorToJson(theme.shadowColor);
     colors["rgbAccent"] = theme.rgbAccent;
     colors["rgbSpeed"] = theme.rgbSpeed;
@@ -129,6 +130,7 @@ Theme deserialize(const nlohmann::json& json) {
         theme.danger = colorFromJson(c.value("danger", nlohmann::json{}), theme.danger);
         theme.warning = colorFromJson(c.value("warning", nlohmann::json{}), theme.warning);
         theme.success = colorFromJson(c.value("success", nlohmann::json{}), theme.success);
+        theme.selected = colorFromJson(c.value("selected", nlohmann::json{}), theme.selected);
         theme.shadowColor = colorFromJson(c.value("shadow", nlohmann::json{}), theme.shadowColor);
         theme.rgbAccent = c.value("rgbAccent", theme.rgbAccent);
         theme.rgbSpeed = c.value("rgbSpeed", theme.rgbSpeed);
@@ -216,6 +218,10 @@ Color Theme::liveAccentDeep() const {
     return rgbAccent ? animatedAccent(accent, rgbSpeed, true) : accentDeep;
 }
 
+Color Theme::selection() const {
+    return selected.a > 0.f && !rgbAccent ? selected : lerp(surface, liveAccent(), 0.2f);
+}
+
 float Theme::motion(float base) const {
     if (animationSpeed <= 0.001f) return 1e6f;
     return base * animationSpeed;
@@ -235,7 +241,7 @@ void ThemeManager::setLimits(ThemeLayer layer, ThemeLimits limits) {
 
 const Theme& ThemeManager::active() {
     auto& manager = get();
-    if (!manager.dirty_) return manager.effective_;
+    if (!manager.dirty_) return hud_ ? manager.overlay_ : manager.effective_;
 
     ThemeLimits limits;
     velyx_theme_limits(manager.limits_.data(), &limits);
@@ -247,8 +253,32 @@ const Theme& ThemeManager::active() {
     if (limits.noMotion) effective.animationSpeed = 0.f;
     if (limits.thickBorders) effective.borderWidth = std::max(2.f, effective.borderWidth);
     if (limits.textScale > 0.f) effective.fontScale = limits.textScale;
+
+    auto& overlay = manager.overlay_;
+    overlay = effective;
+    if (effective.isLight()) {
+        const Theme& dark = builtIns().front();
+        overlay.background = dark.background;
+        overlay.backgroundDeep = dark.backgroundDeep;
+        overlay.surface = dark.surface;
+        overlay.surfaceHover = dark.surfaceHover;
+        overlay.border = dark.border;
+        overlay.text = dark.text;
+        overlay.textMuted = dark.textMuted;
+        overlay.textDim = dark.textDim;
+        overlay.selected = dark.selected;
+        overlay.danger = dark.danger;
+        overlay.warning = dark.warning;
+        overlay.success = dark.success;
+        overlay.shadowColor = dark.shadowColor;
+        float h, s, v;
+        effective.accent.toHsv(h, s, v);
+        overlay.accent = Color::fromHsv(h, s * 0.52f, 1.f);
+        overlay.accentDeep = effective.accent;
+        overlay.accentGlow = overlay.accent.lighten(0.1f);
+    }
     manager.dirty_ = false;
-    return effective;
+    return hud_ ? overlay : effective;
 }
 
 bool ThemeManager::isBuiltIn(const std::string& name) {

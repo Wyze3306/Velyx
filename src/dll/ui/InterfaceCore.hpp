@@ -26,8 +26,9 @@ struct Entry {
     uint32_t category, essential, enabled, favourite;
 };
 
+// The banner is empty when the window is too small for it.
 struct Layout {
-    Rect window, header, footer, sidebar, content;
+    Rect window, sidebar, header, banner, content;
 };
 
 struct Grid {

@@ -157,7 +157,7 @@ void Velyx::bootstrap() {
     }
 
     ThemeManager::get().load();
-    ThemeManager::get().apply(settings.theme);
+    ThemeManager::get().apply(settings.wantedTheme());
 
     bindServices();
     bindPresence();
@@ -334,7 +334,10 @@ void Velyx::presentFrame(IDXGISwapChain* swapChain) {
             renderer_.colorMatrix(Rect::fromSize(0.f, 0.f, screenSize_.x, screenSize_.y),
                                   pass.matrix.data(), pass.lut, pass.revision);
         }
-        events().emit(render);
+        {
+            const ThemeManager::HudScope hud;
+            events().emit(render);
+        }
 
         RenderTopEvent top;
         top.renderer = &renderer_;

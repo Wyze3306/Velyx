@@ -30,6 +30,10 @@ struct Theme {
     Color warning = palette::kHoney;
     Color success = palette::kMint;
 
+    // Behind a selected row. Themes saved before it existed leave it transparent,
+    // which derives it from the accent.
+    Color selected = Color{0.f, 0.f, 0.f, 0.f};
+
     bool rgbAccent = false;
     float rgbSpeed = 1.f;
 
@@ -57,6 +61,11 @@ struct Theme {
     [[nodiscard]] Color liveAccentDeep() const;
 
     [[nodiscard]] Color onAccent() const { return liveAccent().readableForeground(); }
+    [[nodiscard]] Color selection() const;
+    [[nodiscard]] bool isLight() const { return background.light(); }
+
+    // Cards sit inside the panel, so their corners are a little tighter.
+    [[nodiscard]] float cardRadius() const { return panelRadius * 0.83f; }
 
     [[nodiscard]] float motion(float base = 12.f) const;
 
@@ -108,6 +117,17 @@ public:
 
     [[nodiscard]] static const Theme& active();
 
+    // HUD elements draw on their own dark cards, straight over the game. While one of
+    // these is alive a light theme lends them its accent and keeps the text readable.
+    // Render thread only.
+    class HudScope {
+    public:
+        HudScope() { hud_ = true; }
+        ~HudScope() { hud_ = false; }
+        HudScope(const HudScope&) = delete;
+        HudScope& operator=(const HudScope&) = delete;
+    };
+
 private:
     ThemeManager() = default;
 
@@ -116,6 +136,8 @@ private:
     std::vector<Theme> themes_;
     Theme current_;
     Theme effective_;
+    Theme overlay_;
+    inline static bool hud_ = false;
     std::array<ThemeLimits, 3> limits_{};
     bool dirty_ = true;
 };

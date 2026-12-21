@@ -83,6 +83,12 @@ public:
     void drawImageRounded(ID2D1Bitmap1* bitmap, const Rect& destination, float radius,
                           float alpha = 1.f);
 
+    // The logo in one colour, as the launcher draws it. False without its file.
+    bool drawLogo(const std::filesystem::path& path, const Rect& destination, const Color& color);
+
+    // The pixel-art landscape the launcher shows on its home page.
+    void menuScene(const Rect& rect, bool dark, float radius);
+
     void blurBehind(const Rect& rect, float sigma, float radius = 0.f);
 
     // The optional 17³ RGBA8 table is borrowed for this call. Increment
@@ -135,6 +141,14 @@ private:
     static constexpr size_t kMaxPreviews = 48;
     gfx::Cache previewKeys_{gfx::velyx_render_cache_new(kMaxPreviews), gfx::velyx_render_cache_drop};
     std::array<ComPtr<ID2D1Bitmap1>, kMaxPreviews> images_;
+
+    std::array<ComPtr<ID2D1Bitmap1>, 2> scenes_;
+
+    static constexpr UINT kLogoSide = 96;
+    std::vector<std::uint8_t> logoShape_;
+    ComPtr<ID2D1Bitmap1> logo_;
+    std::uint32_t logoColor_ = 0;
+    bool logoMissing_ = false;
 
     ComPtr<ID2D1Effect> blurEffect_;
     ComPtr<ID2D1Effect> cropEffect_;

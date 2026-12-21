@@ -16,6 +16,8 @@ constexpr std::array<const char*, 9> kAnchorLabels{
     "Bottom left", "Bottom centre", "Bottom right",
 };
 
+constexpr Color kHudBackground = palette::kMidnight.withAlpha(176.f / 255.f);
+
 }
 
 const char* anchorLabel(HudAnchor anchor) {
@@ -52,11 +54,11 @@ void HudModule::addLayoutSettings(Vec2 defaultPosition, HudAnchor defaultAnchor)
 
     settings.header("Appearance");
     settings.toggle("background", "Background", true);
-    settings.color("backgroundColor", "Background colour", Color::rgb8(11, 31, 23, 160));
+    settings.color("backgroundColor", "Background colour", kHudBackground);
     settings.slider("radius", "Corner radius", 8.f, 0.f, 24.f, "", "px");
     settings.slider("padding", "Padding", 6.f, 0.f, 24.f, "", "px");
     settings.toggle("border", "Border", false);
-    settings.color("borderColor", "Border colour", palette::kMint.withAlpha(0.6f));
+    settings.color("borderColor", "Border colour", palette::kLavender.withAlpha(0.6f));
     settings.toggle("shadow", "Drop shadow", true);
 
     settings.header("Text");
@@ -188,8 +190,7 @@ void HudModule::onRender(RenderEvent& event) {
     }
 
     if (settings.value<bool>("background", true)) {
-        renderer.fillRounded(lastBounds_, settings.value<Color>("backgroundColor",
-                                                               Color::rgb8(11, 31, 23, 160)),
+        renderer.fillRounded(lastBounds_, settings.value<Color>("backgroundColor", kHudBackground),
                              radius);
     }
 

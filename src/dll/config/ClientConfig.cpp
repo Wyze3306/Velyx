@@ -34,6 +34,7 @@ constexpr Binding bindings[]{
 void to_json(nlohmann::json& json, const ClientConfig& c) {
     json = {{"activeProfile", c.activeProfile}, {"language", c.language},
             {"updateChannel", c.updateChannel}, {"theme", c.theme},
+            {"followLauncher", c.followLauncher}, {"launcherDark", c.launcherDark},
             {"simpleMode", c.simpleMode}, {"interface", c.interfaceState},
             {"onboardingCompleted", c.onboardingCompleted}, {"telemetry", c.telemetry},
             {"cleanShutdown", c.cleanShutdown}, {"faulted", c.faulted},
@@ -59,6 +60,8 @@ void ClientConfig::load() {
     json.at("language").get_to(language);
     json.at("updateChannel").get_to(updateChannel);
     json.at("theme").get_to(theme);
+    json.at("followLauncher").get_to(followLauncher);
+    json.at("launcherDark").get_to(launcherDark);
     json.at("simpleMode").get_to(simpleMode);
     interfaceState = json.at("interface");
     json.at("onboardingCompleted").get_to(onboardingCompleted);
@@ -78,6 +81,23 @@ void ClientConfig::save() const {
     if (storeRequest(clientFile(), {{"op","saveConfig"}, {"values", *this}}) != true) {
         Log::error("Config", "could not write client.json");
     }
+}
+
+std::string ClientConfig::wantedTheme() const {
+    if (!followLauncher || (theme != "Velyx" && theme != "Velyx Light")) return theme;
+    return launcherDark ? "Velyx" : "Velyx Light";
+}
+
+void ClientConfig::chooseTheme(std::string name) {
+    theme = std::move(name);
+    followLauncher = false;
+    save();
+}
+
+void ClientConfig::matchLauncher() {
+    theme = "Velyx";
+    followLauncher = true;
+    save();
 }
 
 void ClientConfig::markSessionStarted() {

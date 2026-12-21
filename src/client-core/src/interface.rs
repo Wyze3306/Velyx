@@ -150,9 +150,9 @@ pub unsafe extern "C" fn velyx_visible_modules(
 #[derive(Default)]
 pub struct Layout {
     window: Rect,
-    header: Rect,
-    footer: Rect,
     sidebar: Rect,
+    header: Rect,
+    banner: Rect,
     content: Rect,
 }
 
@@ -166,22 +166,27 @@ pub extern "C" fn velyx_menu_layout(width: f32, height: f32, rise: f32, out: &mu
     let h = (height - if height < 540. { 12. } else { 40. }).clamp(0., 680.);
     let x = (width - w) * 0.5;
     let y = (height - h) * 0.5 + rise.max(0.).min((height - h) * 0.5);
-    let sidebar = if w < 640. {
+    let side = if w < 640. {
         140.
     } else if w < 840. {
-        166.
+        172.
     } else {
-        220_f32
-    };
-    let side = sidebar.min(w);
-    let head = 52_f32.min(h);
-    let foot = 34_f32.min(h - head);
-    let body = h - head - foot;
+        206_f32
+    }
+    .min(w);
+    let main = w - side;
+    let head = if h < 420. { 50_f32 } else { 66. }.min(h);
     out.window = Rect::new(x, y, w, h);
-    out.header = Rect::new(x, y, w, head);
-    out.footer = Rect::new(x, y + h - foot, w, foot);
-    out.sidebar = Rect::new(x, y + head, side, body);
-    out.content = Rect::new(x + side, y + head, w - side, body);
+    out.sidebar = Rect::new(x, y, side, h);
+    out.header = Rect::new(x + side, y, main, head);
+    out.content = Rect::new(x + side, y + head, main, h - head);
+    // The landscape is the first thing to go when room is scarce. An empty
+    // banner tells the menu to write a plain title instead.
+    out.banner = if h >= 600. && main >= 600. {
+        Rect::new(x + side + 20., y + 18., main - 40., 108.)
+    } else {
+        Rect::default()
+    };
 }
 
 #[repr(C)]
@@ -207,7 +212,7 @@ pub extern "C" fn velyx_menu_grid(
     let scale = scale.max(0.7);
     let columns = ((width / (260. * scale)) as u32).clamp(1, if simple { 2 } else { 3 });
     let card = ((width + 4.) / columns as f32 - 12.).max(0.);
-    let h = (if simple { 74. } else { 64. }) * scale.clamp(1., 1.5);
+    let h = 78. * scale.clamp(1., 1.5);
     *out = Grid {
         width: card,
         height: h,
@@ -623,12 +628,16 @@ mod tests {
             assert!(layout.window.left >= 0. && layout.window.bottom <= h);
             assert!(layout.content.right >= layout.content.left);
             assert!(layout.content.bottom >= layout.content.top);
+            assert!(layout.sidebar.right <= layout.header.left);
+            assert!(layout.banner.right <= layout.content.right);
+            let shown = layout.banner.bottom > layout.banner.top;
+            assert_eq!(shown, h >= 1080.);
         }
         let mut grid = Grid::default();
         velyx_menu_grid(900., 1., false, 61, &mut grid);
-        assert_eq!((grid.columns, grid.content), (3, 21. * 76.));
+        assert_eq!((grid.columns, grid.content), (3, 21. * 90.));
         let mut range = Range::default();
-        velyx_grid_range(&grid, -20. * 76., 64., 61, &mut range);
+        velyx_grid_range(&grid, -20. * 90., 78., 61, &mut range);
         assert_eq!((range.start, range.end), (60, 61));
         velyx_menu_grid(900., 1., true, 8, &mut grid);
         assert_eq!(grid.columns, 2);

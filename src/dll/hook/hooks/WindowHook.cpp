@@ -270,8 +270,20 @@ std::string WindowHook::keyName(int virtualKey) {
         default:           break;
     }
 
-    const UINT scanCode = MapVirtualKeyW(static_cast<UINT>(virtualKey), MAPVK_VK_TO_VSC);
+    UINT scanCode = MapVirtualKeyW(static_cast<UINT>(virtualKey), MAPVK_VK_TO_VSC);
     if (scanCode == 0) return std::format("VK {}", virtualKey);
+
+    // These share their scan code with the numeric pad. Without the extended bit,
+    // Windows names the pad's key: Insert reads "Num 0".
+    switch (virtualKey) {
+        case VK_INSERT: case VK_DELETE: case VK_HOME: case VK_END: case VK_PRIOR: case VK_NEXT:
+        case VK_LEFT: case VK_RIGHT: case VK_UP: case VK_DOWN: case VK_DIVIDE: case VK_NUMLOCK:
+        case VK_LWIN: case VK_RWIN: case VK_APPS: case VK_SNAPSHOT:
+            scanCode |= KF_EXTENDED;
+            break;
+        default:
+            break;
+    }
 
     wchar_t buffer[64]{};
     const int length = GetKeyNameTextW(static_cast<LONG>(scanCode << 16), buffer, 64);

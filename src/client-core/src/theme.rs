@@ -9,25 +9,27 @@ const BUILTINS: &CStr = cr##"[
         "name": "Velyx",
         "colors": {
             "background": "#19182E", "backgroundDeep": "#110F22", "surface": "#24213D",
-            "surfaceHover": "#322D50", "border": "#474267", "accent": "#BCA6FF",
-            "accentDeep": "#9279E9", "accentGlow": "#E1C3FF", "text": "#F6F3FF",
-            "textMuted": "#C4BEDE", "textDim": "#A9A3C9", "warning": "#FFBE95"
+            "surfaceHover": "#2F2B4C", "border": "#393654", "accent": "#BCA6FF",
+            "accentDeep": "#9279E9", "accentGlow": "#E1C3FF", "selected": "#423565",
+            "text": "#F6F3FF", "textMuted": "#BCB8D6", "textDim": "#A9A3C9",
+            "success": "#6FDDB0", "warning": "#FFC28A", "danger": "#FF8A92"
         },
         "description": "Lavender on midnight blue.",
-        "shape": {"radius": 11.0, "panelRadius": 18.0}
+        "shape": {"radius": 10.0, "panelRadius": 18.0}
     },
     {
         "name": "Velyx Light",
         "colors": {
-            "background": "#F6F5FE", "backgroundDeep": "#EAE7FB", "surface": "#FFFFFF",
-            "surfaceHover": "#EEEAFF", "border": "#D2CCE6", "accent": "#6748DD",
-            "accentDeep": "#5134C0", "accentGlow": "#A68FFE", "text": "#252144",
-            "textMuted": "#544F72", "textDim": "#665F83", "success": "#177554",
-            "warning": "#9B4319", "danger": "#B82D45", "shadow": "#231D4226"
+            "background": "#F6F5FE", "backgroundDeep": "#E4E1F3", "surface": "#FFFFFF",
+            "surfaceHover": "#F3F0FF", "border": "#E4E1F3", "accent": "#6242DA",
+            "accentDeep": "#5134C0", "accentGlow": "#A68FFE", "selected": "#EDE8FF",
+            "text": "#252144", "textMuted": "#67637F", "textDim": "#746F8E",
+            "success": "#177554", "warning": "#9C4613", "danger": "#B82D45",
+            "shadow": "#231D4226"
         },
         "description": "Violet on soft white.",
         "effects": {"panelOpacity": 0.98},
-        "shape": {"radius": 11.0, "panelRadius": 18.0}
+        "shape": {"radius": 10.0, "panelRadius": 18.0}
     },
     {
         "name": "Night",
@@ -207,7 +209,21 @@ mod tests {
                 assert!((text.max(surface) + 0.05) / (text.min(surface) + 0.05) >= 4.5);
             }
         }
-        assert_eq!(docs[0]["colors"]["accent"], "#BCA6FF");
+        use crate::palette::{DARK, LIGHT};
+        for (doc, look) in docs.iter().zip([DARK, LIGHT]) {
+            for (field, color) in [
+                ("background", look.bg),
+                ("surface", look.panel),
+                ("border", look.line),
+                ("text", look.text),
+                ("textMuted", look.muted),
+                ("accent", look.accent),
+                ("warning", look.warn),
+                ("selected", look.selected),
+            ] {
+                assert_eq!(doc["colors"][field], format!("#{color:06X}"), "{field}");
+            }
+        }
         assert_eq!(docs[1]["colors"]["shadow"], "#231D4226");
         assert_eq!(docs[2]["effects"]["blur"], false);
         assert_eq!(docs[3]["motion"]["speed"], 0.);

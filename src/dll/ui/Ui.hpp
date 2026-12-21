@@ -11,6 +11,7 @@
 #include "dll/event/Events.hpp"
 #include "dll/module/Setting.hpp"
 #include "dll/render/Renderer.hpp"
+#include "dll/ui/Icons.hpp"
 #include "dll/ui/InterfaceCore.hpp"
 
 namespace velyx {
@@ -52,6 +53,13 @@ public:
 
     [[nodiscard]] bool capturingText() const { return focusedText_; }
 
+    // Closes the open list or colour picker, if any. Safe from the message thread.
+    bool dismissPopup() {
+        if (!popupOpen_) return false;
+        closePopup_ = true;
+        return true;
+    }
+
     [[nodiscard]] Vec2 mouse() const { return mouse_; }
     [[nodiscard]] bool mouseDown() const { return mouseDown_; }
     [[nodiscard]] bool clicked() const { return clicked_; }
@@ -61,6 +69,13 @@ public:
 
     void panel(const Rect& rect, float radius = -1.f, bool blur = true);
 
+    // What the launcher groups things in: a flat surface with a hairline border.
+    void card(const Rect& rect, float hover = 0.f);
+
+    // Two or more lines, starting at the top of the bounds.
+    void paragraph(std::string_view value, const Rect& bounds, const Color& color, float size,
+                   FontWeight weight = FontWeight::Regular);
+
     void text(std::string_view value, const Rect& bounds, const Color& color, float size,
               FontWeight weight = FontWeight::Medium, TextAlign align = TextAlign::Left);
 
@@ -69,13 +84,17 @@ public:
     bool button(const UiId& id, const Rect& rect, std::string_view label, bool primary = false,
                 bool enabled = true);
 
-    bool iconButton(const UiId& id, const Rect& rect, std::string_view glyph,
-                    const Color& tint = Color{});
+    bool iconButton(const UiId& id, const Rect& rect, Icon icon, const Color& tint = Color{},
+                    float scale = 1.f);
+
+    bool navRow(const UiId& id, const Rect& rect, Icon icon, std::string_view label, bool selected);
 
     // The way out of an interface, drawn rather than written: see the note by the
     // implementation.
     bool closeButton(const UiId& id, const Rect& rect);
 
+    static constexpr float kSwitchWidth = 42.f;
+    static constexpr float kSwitchHeight = 24.f;
     bool toggle(const UiId& id, const Rect& rect, bool& value);
 
     bool chip(const UiId& id, const Rect& rect, std::string_view label, bool selected);
@@ -92,8 +111,9 @@ public:
                    std::string_view description, float& value, float minimum, float maximum,
                    std::string_view suffix = {}, float step = 0.f);
 
+    // Options are translated unless they are the player's own names.
     bool dropdown(const UiId& id, const Rect& rect, std::string& value,
-                  const std::vector<std::string>& options);
+                  const std::vector<std::string>& options, bool translate = true);
 
     bool textField(const UiId& id, const Rect& rect, std::string& value,
                    std::string_view placeholder = {}, size_t maxLength = 64);
@@ -144,10 +164,31 @@ private:
     UiId active_;
     UiId focused_;
     UiId capturingKeybind_;
-    UiId openDropdown_;
-    UiId openPicker_;
+
+    // A list or a colour picker floats above whatever is laid out after its field. It
+    // is drawn at the end of the frame, takes the mouse from what it covers, and
+    // hands its choice to the field on the next frame.
+    struct Popup {
+        UiId id;
+        Rect anchor;
+        Rect area;
+        std::vector<std::string> options;
+        bool translate = true;
+        bool picker = false;
+        bool seen = false;
+        bool drawn = false;
+        int chosen = -1;
+        int selected = -1;
+        Color color;
+    };
+    Popup popup_;
+    bool inPopup_ = false;
+    void openPopup(const UiId& id, bool picker);
+    void drawPopup();
 
     std::atomic<bool> focusedText_{false};
+    std::atomic<bool> popupOpen_{false};
+    std::atomic<bool> closePopup_{false};
     uint32_t surrogate_ = 0;
     std::vector<uint32_t> pendingChars_;
     std::vector<int> pendingKeys_;

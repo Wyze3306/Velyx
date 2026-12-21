@@ -200,7 +200,7 @@ void Onboarding::drawStyle(const Rect& body) {
 
         if (pressed) {
             ThemeManager::get().apply(entry.name);
-            config().theme = entry.name;
+            config().chooseTheme(entry.name);
         }
     }
 

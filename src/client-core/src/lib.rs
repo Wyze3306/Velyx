@@ -8,6 +8,7 @@ mod interface;
 mod modules;
 mod movement;
 mod pacing;
+pub mod palette;
 mod profile_store;
 mod settings;
 pub mod shader;

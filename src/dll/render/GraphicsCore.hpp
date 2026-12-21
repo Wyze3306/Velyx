@@ -24,6 +24,9 @@ struct FontRequest {
     std::uint32_t weight, flags;
 };
 
+// Mirrors palette.rs, which the launcher draws its own banner from.
+inline constexpr std::uint32_t kSceneWidth = 240, kSceneHeight = 44;
+
 struct RenderCache;
 using Cache = std::unique_ptr<RenderCache, void (*)(RenderCache*)>;
 struct PreviewSize { std::uint32_t width, height; };
@@ -41,6 +44,10 @@ void velyx_gradient_line(Bounds rect, float degrees, Bounds* out);
 void velyx_arc_line(float x, float y, float radius, float start, float sweep, Bounds* out);
 std::size_t velyx_shadow_layers(float spread, float alpha, Shadow* layers);
 bool velyx_next_text_run(const char* data, std::size_t size, TextRun* run);
+
+void velyx_menu_scene(bool dark, std::uint32_t* bgra);
+bool velyx_logo_mask(const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
+                     std::uint32_t side, std::uint8_t* mask);
 
 RenderCache* velyx_render_cache_new(std::size_t capacity);
 void velyx_render_cache_drop(RenderCache* cache);

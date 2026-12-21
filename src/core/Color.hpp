@@ -40,9 +40,10 @@ struct Color {
         return 0.2126f * r + 0.7152f * g + 0.0722f * b;
     }
 
-    [[nodiscard]] constexpr Color readableForeground() const {
-        return luminance() > 0.55f ? Color{0.04f, 0.09f, 0.07f, a} : Color{1.f, 1.f, 1.f, a};
-    }
+    [[nodiscard]] constexpr bool light() const { return luminance() > 0.55f; }
+
+    // White on a dark colour, and a deep shade of the same hue on a light one.
+    [[nodiscard]] Color readableForeground() const;
 
     [[nodiscard]] constexpr uint32_t toArgb() const {
         return (static_cast<uint32_t>(clamp(a, 0.f, 1.f) * 255.f) << 24) |
@@ -72,6 +73,8 @@ inline constexpr Color kLine = Color::rgb8(42, 47, 53);
 inline constexpr Color kJade = Color::rgb8(47, 169, 104);
 inline constexpr Color kMint = Color::rgb8(61, 220, 132);
 inline constexpr Color kGlow = Color::rgb8(124, 255, 178);
+inline constexpr Color kLavender = Color::rgb8(188, 166, 255);
+inline constexpr Color kMidnight = Color::rgb8(25, 24, 46);
 inline constexpr Color kSnow = Color::rgb8(236, 239, 242);
 inline constexpr Color kAsh = Color::rgb8(154, 163, 172);
 inline constexpr Color kDim = Color::rgb8(124, 133, 143);

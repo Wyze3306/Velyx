@@ -15,8 +15,6 @@ namespace {
 
 constexpr float kRowLabelSize = 14.f;
 constexpr float kRowDescriptionSize = 12.f;
-constexpr float kSwitchWidth = 34.f;
-constexpr float kSwitchHeight = 20.f;
 
 FontSpec makeFont(float size, FontWeight weight, TextAlign align, TextVAlign valign) {
     const auto& active = theme();
@@ -29,6 +27,24 @@ FontSpec makeFont(float size, FontWeight weight, TextAlign align, TextVAlign val
     spec.align = align;
     spec.valign = valign;
     return spec;
+}
+
+// "8 px" and "1,25x" rather than "8.00px" and "1.25x": as many decimals as the range
+// deserves, none that say nothing, and the separator the language uses.
+std::string sliderValue(float value, float minimum, float maximum, float step,
+                        std::string_view unit) {
+    const float range = maximum - minimum;
+    const int decimals = step >= 1.f || range >= 50.f ? 0 : range >= 10.f ? 1 : 2;
+    std::string text = strings::formatFloat(value, decimals);
+    if (text.find('.') != std::string::npos) {
+        while (text.back() == '0') text.pop_back();
+        if (text.back() == '.') text.pop_back();
+    }
+    if (text == "-0") text = "0";
+    if (lang::code() == "fr") std::ranges::replace(text, '.', ',');
+    const bool word = !unit.empty() && unit != "x" && std::isalpha(static_cast<unsigned char>(unit.front()));
+    if (word) text += ' ';
+    return text.append(unit);
 }
 
 }
@@ -53,6 +69,11 @@ void Ui::endOverlayFrame() {
     pendingChars_.clear();
     pendingKeys_.clear();
 
+    // Its field scrolled away, its page closed, or Escape was pressed.
+    if (closePopup_.exchange(false) || (popup_.id && !popup_.seen)) popup_ = {};
+    popup_.seen = popup_.drawn = false;
+    popupOpen_ = static_cast<bool>(popup_.id);
+
     if (!mouseDown_) active_ = UiId{};
 }
 
@@ -62,7 +83,10 @@ void Ui::beginFrame(Renderer& renderer, float deltaSeconds) {
     hot_ = UiId{};
 }
 
-void Ui::endFrame() { renderer_ = nullptr; }
+void Ui::endFrame() {
+    drawPopup();
+    renderer_ = nullptr;
+}
 
 // The window procedure runs on the game's message thread while the widgets are
 // walked from the render thread inside Present, so input is queued here and
@@ -145,6 +169,7 @@ void Ui::popModal() {
 }
 
 bool Ui::interactable(const Rect& rect) const {
+    if (!inPopup_ && popup_.id && popup_.area.contains(mouse_)) return false;
     if (modalStack_.empty()) return true;
 
     return modalStack_.back().contains(mouse_) && rect.intersects(modalStack_.back());
@@ -183,7 +208,27 @@ void Ui::panel(const Rect& rect, float radius, bool blur) {
     }
 
     renderer_->fillRounded(rect, active.background.withAlpha(active.panelOpacity), r);
-    renderer_->strokeRounded(rect, active.border.fade(0.75f), r, active.borderWidth);
+    renderer_->strokeRounded(rect, active.border, r, active.borderWidth);
+}
+
+void Ui::card(const Rect& rect, float hover) {
+    const auto& active = theme();
+    renderer_->fillRounded(rect, lerp(active.surface, active.surfaceHover, hover), active.cardRadius());
+    renderer_->strokeRounded(rect, lerp(active.border, active.liveAccent(), hover * 0.55f),
+                             active.cardRadius(), active.borderWidth);
+}
+
+void Ui::paragraph(std::string_view value, const Rect& bounds, const Color& color, float size,
+                   FontWeight weight) {
+    FontSpec spec = makeFont(size, weight, TextAlign::Left, TextVAlign::Top);
+    spec.wrap = true;
+    // Whole lines only: a third one cut in half reads as a mistake.
+    const float line = spec.size * 1.28f;
+    const float lines = std::max(1.f, std::floor(bounds.height() / line + 0.05f));
+    const Rect box{bounds.left, bounds.top, bounds.right, bounds.top + lines * line + 1.f};
+    renderer_->pushClip(box);
+    renderer_->text(tr(value), box, color, spec);
+    renderer_->popClip();
 }
 
 void Ui::text(std::string_view value, const Rect& bounds, const Color& color, float size,
@@ -194,19 +239,8 @@ void Ui::text(std::string_view value, const Rect& bounds, const Color& color, fl
 void Ui::sectionHeader(std::string_view label, const Rect& bounds) {
     const auto& active = theme();
 
-    const Rect labelRect{bounds.left, bounds.top, bounds.right, bounds.bottom};
-    renderer_->text(strings::toUpper(std::string(tr(label))), labelRect, active.textMuted.fade(0.85f),
-                    makeFont(11.f, FontWeight::Bold, TextAlign::Left, TextVAlign::Middle));
-
-    const float textWidth =
-        renderer_->measure(strings::toUpper(label),
-                           makeFont(11.f, FontWeight::Bold, TextAlign::Left, TextVAlign::Middle)).x;
-
-    const float y = bounds.center().y;
-    if (bounds.left + textWidth + 12.f < bounds.right) {
-        renderer_->line({bounds.left + textWidth + 8.f, y}, {bounds.right, y},
-                        active.border.fade(0.6f), 1.f);
-    }
+    renderer_->text(tr(label), bounds, active.text,
+                    makeFont(15.f, FontWeight::SemiBold, TextAlign::Left, TextVAlign::Middle));
 }
 
 bool Ui::button(const UiId& id, const Rect& rect, std::string_view label, bool primary,
@@ -222,8 +256,9 @@ bool Ui::button(const UiId& id, const Rect& rect, std::string_view label, bool p
         background = hover > 0.5f ? active.liveAccent().lighten(0.06f) : active.liveAccent();
         foreground = background.readableForeground();
     } else {
-        background = active.surfaceHover.fade(hover * 0.8f);
-        foreground = lerp(active.textMuted, active.text, hover);
+        background = lerp(active.isLight() ? active.background : active.border, active.selection(),
+                          hover);
+        foreground = active.text;
     }
 
     if (!enabled) {
@@ -233,29 +268,44 @@ bool Ui::button(const UiId& id, const Rect& rect, std::string_view label, bool p
 
     renderer_->fillRounded(rect, background, active.radius);
     if (!primary) {
-        renderer_->strokeRounded(rect, active.border.fade(0.7f + hover * 0.3f), active.radius,
-                                 active.borderWidth);
+        renderer_->strokeRounded(rect, lerp(active.border, active.liveAccent(), hover)
+                                           .fade(enabled ? 1.f : 0.45f),
+                                 active.radius, active.borderWidth);
     }
 
     renderer_->text(tr(label), rect, foreground,
-                    makeFont(12.5f, FontWeight::SemiBold, TextAlign::Center, TextVAlign::Middle));
+                    makeFont(13.f, FontWeight::SemiBold, TextAlign::Center, TextVAlign::Middle));
 
     return pressed;
 }
 
-bool Ui::iconButton(const UiId& id, const Rect& rect, std::string_view glyph, const Color& tint) {
+bool Ui::iconButton(const UiId& id, const Rect& rect, Icon icon, const Color& tint, float scale) {
     const auto& active = theme();
     const bool pressed = hoverAndClick(id, rect, true);
     const float hover = animate(id, hovered(id));
 
     if (hover > 0.01f) {
-        renderer_->fillRounded(rect, active.surfaceHover.fade(hover), active.radius * 0.75f);
+        renderer_->fillRounded(rect, active.selection().fade(hover), active.radius * 0.9f);
     }
+    drawIcon(*renderer_, icon, rect.center(), lerp(tint, active.liveAccent(), hover), scale);
+    return pressed;
+}
 
-    const Color color = tint.a > 0.f ? tint : active.textMuted;
-    renderer_->text(glyph, rect, lerp(color, active.text, hover),
-                    makeFont(15.f, FontWeight::Medium, TextAlign::Center, TextVAlign::Middle));
+bool Ui::navRow(const UiId& id, const Rect& rect, Icon icon, std::string_view label,
+                bool selected) {
+    const auto& active = theme();
+    const bool pressed = hoverAndClick(id, rect);
+    const float hover = animate(id, hovered(id));
+    const float on = animate(UiId("nav_on", static_cast<int>(id.value)), selected, 20.f);
 
+    if (hover > 0.01f || on > 0.01f) {
+        renderer_->fillRounded(rect, lerp(active.border.fade(hover * 0.8f), active.selection(), on),
+                               active.radius * 0.9f);
+    }
+    const Color color = lerp(active.text, active.liveAccent(), on);
+    drawIcon(*renderer_, icon, {rect.left + 23.f, rect.center().y}, color);
+    renderer_->text(tr(label), Rect{rect.left + 44.f, rect.top, rect.right - 6.f, rect.bottom},
+                    color, makeFont(14.f, FontWeight::Medium, TextAlign::Left, TextVAlign::Middle));
     return pressed;
 }
 
@@ -296,19 +346,18 @@ bool Ui::toggle(const UiId& id, const Rect& rect, bool& value) {
     const float on = animate(UiId("toggle_state", static_cast<int>(id.value)), value, 18.f);
     const float hover = animate(id, hovered(id));
 
-    const Color trackColor = lerp(active.border, active.liveAccent(), on);
+    const Color trackColor = lerp(active.textMuted, active.liveAccent(), on);
     renderer_->fillRounded(track, trackColor, track.height() * 0.5f);
+    if (hover > 0.01f) {
+        renderer_->strokeRounded(track.inflated(2.f), active.liveAccent().fade(hover),
+                                 track.height() * 0.5f + 2.f, 1.f);
+    }
 
     const float knobRadius = track.height() * 0.5f - 3.f;
     const float knobX = lerp(track.left + knobRadius + 3.f, track.right - knobRadius - 3.f, on);
 
-    if (hover > 0.01f) {
-        renderer_->fillCircle({knobX, track.center().y}, knobRadius + 3.f * hover,
-                              active.accentGlow.fade(0.2f * hover));
-    }
-
     renderer_->fillCircle({knobX, track.center().y}, knobRadius,
-                          lerp(active.textMuted, trackColor.readableForeground(), on));
+                          lerp(active.surface, active.onAccent(), on));
 
     return pressed;
 }
@@ -368,7 +417,7 @@ bool Ui::slider(const UiId& id, const Rect& rect, float& value, float minimum, f
                                       : 0.f;
     const float hover = animate(id, hovered(id) || active_ == id);
 
-    renderer_->fillRounded(track, active.surface, trackHeight * 0.5f);
+    renderer_->fillRounded(track, active.border, trackHeight * 0.5f);
 
     const Rect filled{track.left, track.top, lerp(track.left, track.right, t), track.bottom};
     if (filled.width() > 0.5f) {
@@ -377,13 +426,12 @@ bool Ui::slider(const UiId& id, const Rect& rect, float& value, float minimum, f
     }
 
     const Vec2 knob{filled.right, track.center().y};
-    renderer_->fillCircle(knob, 8.f + hover * 2.f, active.backgroundDeep.withAlpha(0.45f));
-    renderer_->fillCircle(knob, 6.f + hover * 0.5f, active.text);
+    renderer_->fillCircle(knob, 8.f + hover, active.liveAccent());
+    renderer_->fillCircle(knob, 5.5f + hover, active.surface);
 
-    if (!suffix.empty() || hover > 0.01f) {
-        const std::string label =
-            strings::formatFloat(value, step >= 1.f ? 0 : 2) + std::string(suffix);
-        renderer_->text(tr(label), Rect{rect.left, rect.top - 18.f, rect.right, rect.top},
+    if (!suffix.empty()) {
+        renderer_->text(sliderValue(value, minimum, maximum, step, suffix),
+                        Rect{rect.left, rect.top - 18.f, rect.right, rect.top},
                         active.textMuted.fade(0.6f + hover * 0.4f),
                         makeFont(11.f, FontWeight::Medium, TextAlign::Right, TextVAlign::Middle));
     }
@@ -402,9 +450,17 @@ bool Ui::sliderRow(const UiId& id, const Rect& rect, std::string_view label,
     renderer_->text(tr(label), labelRect, active.text,
                     makeFont(kRowLabelSize, FontWeight::Medium, TextAlign::Left, TextVAlign::Middle));
 
-    const std::string valueText =
-        strings::formatFloat(value, step >= 1.f ? 0 : 2) + std::string(suffix);
-    renderer_->text(valueText, labelRect, active.liveAccent(),
+    if (!description.empty()) {
+        const float width = renderer_->measure(tr(label), makeFont(kRowLabelSize, FontWeight::Medium,
+                                                                   TextAlign::Left, TextVAlign::Middle)).x;
+        renderer_->text(tr(description), Rect{labelRect.left + width + 10.f, labelRect.top,
+                                              labelRect.right - 76.f, labelRect.bottom},
+                        active.textMuted, makeFont(kRowDescriptionSize, FontWeight::Regular,
+                                                   TextAlign::Left, TextVAlign::Middle));
+    }
+
+    renderer_->text(sliderValue(value, minimum, maximum, step, suffix), labelRect,
+                    active.liveAccent(),
                     makeFont(kRowLabelSize, FontWeight::SemiBold, TextAlign::Right,
                              TextVAlign::Middle));
 
@@ -414,13 +470,16 @@ bool Ui::sliderRow(const UiId& id, const Rect& rect, std::string_view label,
 }
 
 bool Ui::dropdown(const UiId& id, const Rect& rect, std::string& value,
-                  const std::vector<std::string>& options) {
+                  const std::vector<std::string>& options, bool translate) {
+    const auto label = [&](const std::string& option) {
+        return translate ? tr(option) : std::string_view(option);
+    };
     const auto& active = theme();
-    const bool open = openDropdown_ == id;
-
     if (hoverAndClick(id, rect)) {
-        openDropdown_ = open ? UiId{} : id;
+        if (popup_.id == id) popup_ = {};
+        else openPopup(id, false);
     }
+    const bool open = popup_.id == id;
 
     const float hover = animate(id, hovered(id) || open);
     renderer_->fillRounded(rect, lerp(active.surface, active.surfaceHover, hover), active.radius);
@@ -428,64 +487,98 @@ bool Ui::dropdown(const UiId& id, const Rect& rect, std::string& value,
                              active.radius, active.borderWidth);
 
     const float inset = active.spacing;
-    renderer_->text(tr(value), Rect{rect.left + inset, rect.top, rect.right - 20.f, rect.bottom},
+    renderer_->text(label(value), Rect{rect.left + inset, rect.top, rect.right - 24.f, rect.bottom},
                     active.text, makeFont(13.f, FontWeight::Medium, TextAlign::Left,
                                           TextVAlign::Middle));
 
     const Vec2 centre{rect.right - 14.f, rect.center().y};
     const float rotation = animate(UiId("chev", static_cast<int>(id.value)), open) * 180.f;
     renderer_->pushRotation(rotation, centre);
-    renderer_->polyline({{centre.x - 4.f, centre.y - 2.f},
-                         {centre.x, centre.y + 2.5f},
-                         {centre.x + 4.f, centre.y - 2.f}},
-                        active.textMuted, 1.6f);
+    drawIcon(*renderer_, Icon::Chevron, centre, active.textMuted);
     renderer_->popTransform();
 
-    if (!open) return false;
-
-    const float itemHeight = 28.f;
-    const float listHeight = std::min(itemHeight * static_cast<float>(options.size()), 220.f);
-    const Rect list{rect.left, rect.bottom + 4.f, rect.right, rect.bottom + 4.f + listHeight};
-
-    pushModal(list);
-    panel(list, active.radius, false);
-
-    bool changed = false;
-    float y = list.top;
-
-    for (size_t i = 0; i < options.size(); ++i) {
-        const Rect item{list.left + 3.f, y, list.right - 3.f, y + itemHeight};
-        y += itemHeight;
-        if (item.bottom > list.bottom) break;
-
-        const UiId itemId("dropdown_item", static_cast<int>(id.value) + static_cast<int>(i) * 7);
-        const bool selected = options[i] == value;
-        const float itemHover = animate(itemId, hovered(itemId));
-
-        if (itemHover > 0.01f || selected) {
-            renderer_->fillRounded(item,
-                                   selected ? active.liveAccent().fade(0.18f)
-                                            : active.surfaceHover.fade(itemHover),
-                                   active.radius * 0.7f);
-        }
-
-        renderer_->text(tr(options[i]), Rect{item.left + 8.f, item.top, item.right, item.bottom},
-                        selected ? active.liveAccent() : active.text,
-                        makeFont(13.f, selected ? FontWeight::SemiBold : FontWeight::Regular,
-                                 TextAlign::Left, TextVAlign::Middle));
-
-        if (hoverAndClick(itemId, item)) {
-            value = options[i];
-            changed = true;
-            openDropdown_ = UiId{};
-        }
+    if (popup_.id != id) return false;
+    popup_.seen = true;
+    popup_.anchor = rect;
+    popup_.options = options;
+    popup_.translate = translate;
+    popup_.selected = -1;
+    if (popup_.chosen >= 0) {
+        const int choice = popup_.chosen;
+        popup_ = {};
+        if (choice >= static_cast<int>(options.size())) return false;
+        const auto& next = options[static_cast<size_t>(choice)];
+        if (next == value) return false;
+        value = next;
+        return true;
     }
+    for (size_t i = 0; i < options.size(); ++i) {
+        if (options[i] == value) popup_.selected = static_cast<int>(i);
+    }
+    return false;
+}
 
-    popModal();
+void Ui::openPopup(const UiId& id, bool picker) {
+    popup_ = {};
+    popup_.id = id;
+    popup_.picker = picker;
+}
 
-    if (clicked_ && !list.contains(mouse_) && !rect.contains(mouse_)) openDropdown_ = UiId{};
+void Ui::drawPopup() {
+    if (!popup_.id || !popup_.seen || popup_.drawn || popup_.chosen >= 0) return;
+    popup_.drawn = true;
 
-    return changed;
+    const auto& active = theme();
+    constexpr float kItem = 30.f;
+    const float content = static_cast<float>(popup_.options.size()) * kItem;
+    const float height = popup_.picker ? 200.f : std::min(content, kItem * 8.f) + 8.f;
+    const Rect& from = popup_.anchor;
+    // Above the field when there is no room below it.
+    const bool below = from.bottom + 4.f + height <= renderer_->screenSize().y - 6.f;
+    const float top = below ? from.bottom + 4.f : std::max(6.f, from.top - 4.f - height);
+    const Rect area{from.left, top, from.right, top + height};
+    popup_.area = area;
+
+    inPopup_ = true;
+    panel(area, active.radius, false);
+    renderer_->fillRounded(area.inflated(-1.f), active.background.withAlpha(1.f), active.radius);
+
+    if (popup_.picker) {
+        colorPicker(UiId("picker", static_cast<int>(popup_.id.value)), area.inflated(-12.f),
+                    popup_.color);
+    } else {
+        const Rect view = area.inflated(-4.f);
+        pushModal(view);
+        float y = view.top + beginScroll(UiId("popup_list", static_cast<int>(popup_.id.value)),
+                                         view, content);
+        for (size_t i = 0; i < popup_.options.size(); ++i, y += kItem) {
+            const Rect item{view.left, y, view.right, y + kItem - 2.f};
+            if (!item.intersects(view)) continue;
+            const UiId itemId("popup_item",
+                              static_cast<int>(popup_.id.value) + static_cast<int>(i) * 7);
+            const bool selected = static_cast<int>(i) == popup_.selected;
+            if (hoverAndClick(itemId, item)) {
+                popup_.chosen = static_cast<int>(i);
+            }
+            const float hover = animate(itemId, hovered(itemId));
+            if (hover > 0.01f || selected) {
+                renderer_->fillRounded(item, selected ? active.selection()
+                                                      : active.border.fade(hover),
+                                       active.radius * 0.8f);
+            }
+            const auto& option = popup_.options[i];
+            renderer_->text(popup_.translate ? tr(option) : std::string_view(option),
+                            Rect{item.left + 10.f, item.top, item.right - 8.f, item.bottom},
+                            selected ? active.liveAccent() : active.text,
+                            makeFont(13.f, selected ? FontWeight::SemiBold : FontWeight::Medium,
+                                     TextAlign::Left, TextVAlign::Middle));
+        }
+        endScroll();
+        popModal();
+    }
+    inPopup_ = false;
+
+    if (clicked_ && !area.contains(mouse_) && !from.contains(mouse_)) popup_ = {};
 }
 
 void Ui::focusText(const UiId& id) {
@@ -654,7 +747,7 @@ bool Ui::colorPicker(const UiId& id, const Rect& rect, Color& value, bool withAl
 bool Ui::colorRow(const UiId& id, const Rect& rect, std::string_view label, Color& value) {
     const auto& active = theme();
     const float inset = active.spacing * 1.25f;
-    const bool open = openPicker_ == id;
+    const bool open = popup_.id == id;
 
     const float hover = animate(UiId("crow", static_cast<int>(id.value)), hovered(id));
     if (hover > 0.01f) {
@@ -672,22 +765,22 @@ bool Ui::colorRow(const UiId& id, const Rect& rect, std::string_view label, Colo
     renderer_->strokeRounded(swatch, open ? active.liveAccent() : active.border,
                              active.radius * 0.7f, active.borderWidth);
 
-    if (hoverAndClick(id, rect)) openPicker_ = open ? UiId{} : id;
+    if (hoverAndClick(id, rect)) {
+        if (open) {
+            popup_ = {};
+        } else {
+            openPopup(id, true);
+            popup_.color = value;
+        }
+    }
 
-    if (!open) return false;
-
-    const Rect picker{rect.left + inset, rect.bottom + 4.f, rect.right - inset,
-                      rect.bottom + 4.f + 190.f};
-
-    pushModal(picker);
-    panel(picker, active.radius, false);
-    const bool changed = colorPicker(UiId("picker", static_cast<int>(id.value)),
-                                     picker.inflated(-10.f), value);
-    popModal();
-
-    if (clicked_ && !picker.contains(mouse_) && !rect.contains(mouse_)) openPicker_ = UiId{};
-
-    return changed;
+    if (popup_.id != id) return false;
+    popup_.seen = true;
+    const float width = std::min(rect.width() - inset * 2.f, 320.f);
+    popup_.anchor = Rect{rect.right - inset - width, rect.top, rect.right - inset, rect.bottom};
+    if (popup_.color == value) return false;
+    value = popup_.color;
+    return true;
 }
 
 bool Ui::keybindField(const UiId& id, const Rect& rect, Keybind& value) {
@@ -736,7 +829,7 @@ int Ui::segmented(const UiId& id, const Rect& rect, const std::vector<std::strin
     if (options.empty()) return selected;
 
     const auto& active = theme();
-    renderer_->fillRounded(rect, active.surface.fade(0.7f), active.radius);
+    renderer_->fillRounded(rect, active.isLight() ? active.background : active.border, active.radius);
 
     const float itemWidth = rect.width() / static_cast<float>(options.size());
     int result = selected;
@@ -747,7 +840,7 @@ int Ui::segmented(const UiId& id, const Rect& rect, const std::vector<std::strin
 
     const Rect pill{rect.left + indicator * itemWidth + 3.f, rect.top + 3.f,
                     rect.left + (indicator + 1.f) * itemWidth - 3.f, rect.bottom - 3.f};
-    renderer_->fillRounded(pill, active.liveAccent().fade(0.9f), active.radius * 0.8f);
+    renderer_->fillRounded(pill, active.selection(), active.radius * 0.8f);
 
     for (size_t i = 0; i < options.size(); ++i) {
         const Rect item{rect.left + static_cast<float>(i) * itemWidth, rect.top,
@@ -758,7 +851,7 @@ int Ui::segmented(const UiId& id, const Rect& rect, const std::vector<std::strin
 
         const bool isSelected = static_cast<int>(i) == selected;
         renderer_->text(tr(options[i]), item,
-                        isSelected ? active.liveAccent().readableForeground() : active.textMuted,
+                        isSelected ? active.liveAccent() : active.textMuted,
                         makeFont(12.5f, isSelected ? FontWeight::SemiBold : FontWeight::Medium,
                                  TextAlign::Center, TextVAlign::Middle));
     }
@@ -772,19 +865,17 @@ bool Ui::chip(const UiId& id, const Rect& rect, std::string_view label, bool sel
     const float hover = animate(id, hovered(id));
     const float on = animate(UiId("chip_on", static_cast<int>(id.value)), selected, 20.f);
 
-    const float radius = rect.height() * 0.5f;
+    const float radius = active.radius * 0.9f;
 
     if (on > 0.01f) {
-        renderer_->fillRounded(rect, active.liveAccent().fade(0.12f * on), radius);
-        renderer_->strokeRounded(rect, active.liveAccent().fade(0.24f * on), radius,
-                                 active.borderWidth);
+        renderer_->fillRounded(rect, active.selection().fade(on), radius);
     } else if (hover > 0.01f) {
-        renderer_->fillRounded(rect, active.surfaceHover.fade(0.55f * hover), radius);
+        renderer_->fillRounded(rect, active.border.fade(hover), radius);
     }
 
-    const Color idle = lerp(active.textDim, active.text, hover);
+    const Color idle = lerp(active.textMuted, active.text, hover);
     renderer_->text(tr(label), rect, lerp(idle, active.liveAccent(), on),
-                    makeFont(12.f, selected ? FontWeight::SemiBold : FontWeight::Medium,
+                    makeFont(13.f, selected ? FontWeight::SemiBold : FontWeight::Medium,
                              TextAlign::Center, TextVAlign::Middle));
 
     return pressed;

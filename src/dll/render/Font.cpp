@@ -284,12 +284,12 @@ IDWriteTextFormat* FontManager::format(const FontSpec& spec) {
     format->SetParagraphAlignment(toDWrite(spec.valign));
     format->SetWordWrapping(spec.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
 
-    if (!spec.wrap) {
-        ComPtr<IDWriteInlineObject> ellipsis;
-        if (SUCCEEDED(factory_->CreateEllipsisTrimmingSign(format.get(), ellipsis.put()))) {
-            const DWRITE_TRIMMING trimming{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            format->SetTrimming(&trimming, ellipsis.get());
-        }
+    // On wrapped text this ends the last line that fits.
+    ComPtr<IDWriteInlineObject> ellipsis;
+    if (SUCCEEDED(factory_->CreateEllipsisTrimmingSign(format.get(), ellipsis.put()))) {
+        const DWRITE_TRIMMING trimming{spec.wrap ? DWRITE_TRIMMING_GRANULARITY_WORD
+                                                 : DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        format->SetTrimming(&trimming, ellipsis.get());
     }
 
     cached = std::move(format);

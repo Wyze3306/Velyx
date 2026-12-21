@@ -1,10 +1,12 @@
 #include "Setting.hpp"
 #include "SettingsCore.hpp"
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <stdexcept>
 #include <utility>
 
+#include "core/Lang.hpp"
 #include "core/Log.hpp"
 #include "dll/hook/hooks/WindowHook.hpp"
 
@@ -299,6 +301,20 @@ nlohmann::json Settings::save() const {
     return json;
 }
 
+// HUD elements used to be green out of the box and every profile wrote that down.
+// A colour nobody touched follows the current look instead.
+static bool formerDefault(const Setting& setting, const nlohmann::json& saved) {
+    if (setting.type != SettingType::Color || !saved.is_string()) return false;
+    constexpr std::array<std::pair<std::string_view, std::string_view>, 4> kFormer{{
+        {"backgroundColor", "#0B1F17A0"}, {"borderColor", "#3DDC8499"},
+        {"idleColor", "#0B1F17AA"}, {"pressedColor", "#3DDC84FF"},
+    }};
+    const auto& value = saved.get_ref<const std::string&>();
+    return std::ranges::any_of(kFormer, [&](const auto& entry) {
+        return entry.first == setting.id && entry.second == value;
+    });
+}
+
 void Settings::load(const nlohmann::json& json) {
     if (!json.is_object()) return;
 
@@ -308,19 +324,21 @@ void Settings::load(const nlohmann::json& json) {
         const auto it = json.find(setting.id);
         if (it == json.end()) continue;
 
-        setting.value = bounded(setting, fromJson(*it, setting.value));
+        if (!formerDefault(setting, *it)) {
+            setting.value = bounded(setting, fromJson(*it, setting.value));
+        }
         if (setting.onChange) setting.onChange();
     }
 }
 
 std::string describeKeybind(const Keybind& bind) {
-    if (!bind.bound()) return "Unbound";
+    if (!bind.bound()) return std::string(tr("Unbound"));
 
     std::string label;
     if (bind.ctrl) label += "Ctrl + ";
     if (bind.shift) label += "Shift + ";
     if (bind.alt) label += "Alt + ";
-    label += WindowHook::keyName(bind.key);
+    label += tr(WindowHook::keyName(bind.key));
 
     return label;
 }
