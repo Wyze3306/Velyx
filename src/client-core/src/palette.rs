@@ -268,7 +268,7 @@ mod tests {
             let line: u32 = mask[row * 8..row * 8 + 8].iter().map(|v| *v as u32).sum();
             assert!(line > 60, "row {row}: {line}");
         }
-        assert!(logo_mask(&vec![0; 64], 4, 4, 8).is_none());
+        assert!(logo_mask(&[0; 64], 4, 4, 8).is_none());
         assert!(logo_mask(&[0; 3], 4, 4, 8).is_none());
     }
 }
