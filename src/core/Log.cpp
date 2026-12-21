@@ -1,6 +1,7 @@
 #include "Log.hpp"
 
 #include <windows.h>
+#include <share.h>
 
 #include <atomic>
 #include <chrono>
@@ -107,11 +108,8 @@ void Log::init(const std::filesystem::path& file, bool attachConsole) {
             std::filesystem::rename(file, previous, ec);
         }
 
-#ifdef _MSC_VER
-        if (_wfopen_s(&s.file, file.c_str(), L"w") != 0) s.file = nullptr;
-#else
-        s.file = _wfopen(file.c_str(), L"w");
-#endif
+        // The player can read it while the game runs. _wfopen_s would lock it.
+        s.file = _wfsopen(file.c_str(), L"w", _SH_DENYWR);
     }
 }
 
