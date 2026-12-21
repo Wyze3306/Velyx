@@ -6,6 +6,7 @@ checksums. The resource and shader packs live inside the launcher.
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -15,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+NOTICES = ("license", "licence", "notice", "copying", "copyright", "unlicense", "ofl")
 
 
 def verify_pe(file):
@@ -23,6 +25,39 @@ def verify_pe(file):
     if data[:2] != b"MZ" or data[pe:pe + 6] != b"PE\0\0\x64\x86":
         raise ValueError(f"{file} is not a Windows x64 executable")
     return data
+
+
+def is_notice(path):
+    return path.is_file() and path.name.lower().startswith(NOTICES)
+
+
+def go_modules():
+    """The modules linked into velyx-gdk.exe, and where Go keeps their sources."""
+    listing = subprocess.check_output(
+        ["go", "list", "-deps", "-json=Module", "."], cwd=ROOT / "src/gdk", text=True,
+        encoding="utf-8", env={**os.environ, "GOOS": "windows", "GOARCH": "amd64"},
+    )
+    modules = {}
+    decoder = json.JSONDecoder()
+    while listing := listing.lstrip():
+        item, end = decoder.raw_decode(listing)
+        listing = listing[end:]
+        module = item.get("Module")
+        if module and not module.get("Main"):
+            modules[f'{module["Path"]} {module["Version"]}'] = Path(module["Dir"])
+    return dict(sorted(modules.items()))
+
+
+def go_notices(archive):
+    root = subprocess.check_output(["go", "env", "GOROOT"], text=True, encoding="utf-8").strip()
+    archive.write(ROOT / "src/gdk/NOTICE.md", "go/velyx-gdk.md")
+    archive.write(Path(root) / "LICENSE", "go/Go.txt")
+    for name, folder in go_modules().items():
+        found = [path for path in sorted(folder.iterdir()) if is_notice(path)]
+        if not found:
+            raise ValueError(f"No licence found for {name}")
+        for path in found:
+            archive.write(path, f'go/{name.replace("/", "-").replace(" ", "-")}/{path.name}')
 
 
 def notices(output, target):
@@ -46,13 +81,12 @@ def notices(output, target):
             summary.append(f'{name}   {package["license"] or "See crate"}   {url}')
             folder = Path(package["manifest_path"]).parent
             for path in sorted(folder.iterdir()):
-                if path.is_file() and path.name.lower().startswith(
-                    ("license", "licence", "notice", "copying", "copyright", "unlicense", "ofl")
-                ):
+                if is_notice(path):
                     archive.write(path, f"crates/{name}/{path.name}")
             for path in sorted((folder / "fonts").glob("*.txt")):
                 archive.write(path, f"crates/{name}/fonts/{path.name}")
         archive.writestr("Rust-dependencies.txt", "\n".join(summary) + "\n")
+        go_notices(archive)
 
 
 def package(binary_dir, dist, target="x86_64-pc-windows-msvc"):
@@ -62,8 +96,13 @@ def package(binary_dir, dist, target="x86_64-pc-windows-msvc"):
     launcher = binary_dir / "Velyx.exe"
     client = binary_dir / "Velyx.dll"
     injector = binary_dir / "Velyx-Injector.exe"
-    if verify_pe(client) not in verify_pe(launcher):
+    # Visual Studio puts its binaries one folder below this one.
+    folder = next(p for p in (binary_dir, binary_dir.parent) if (p / "velyx-gdk.exe").is_file())
+    everything = verify_pe(launcher)
+    if verify_pe(client) not in everything:
         raise ValueError("Launcher does not include the matching client")
+    if verify_pe(folder / "velyx-gdk.exe") not in everything:
+        raise ValueError("Launcher does not include the matching installer")
     verify_pe(injector)
     dist.mkdir(exist_ok=True, parents=True)
     if any(dist.iterdir()):

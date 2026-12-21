@@ -24,6 +24,12 @@ jobs:
           rustup default stable
           rustup target add x86_64-pc-windows-gnu
 
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/gdk/go.mod
+          cache-dependency-path: src/gdk/go.sum
+
       - name: Test launcher, profiles and event dispatch
         run: |
           cargo fmt --all --check
@@ -31,6 +37,7 @@ jobs:
           cargo test --workspace --locked
           g++ -std=c++23 -Isrc tests/events.cpp -o /tmp/velyx-events
           /tmp/velyx-events
+          cd src/gdk && GOOS=windows go vet ./...
 
       - name: Configure
         run: >
@@ -61,6 +68,12 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
+
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/gdk/go.mod
+          cache-dependency-path: src/gdk/go.sum
 
       - name: Configure
         run: cmake -B build -A x64 -DVELYX_TESTS=ON -DVELYX_PACK_126=ON

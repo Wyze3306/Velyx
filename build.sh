@@ -30,6 +30,11 @@ if ! command -v cargo >/dev/null; then
     exit 1
 fi
 
+if ! command -v go >/dev/null; then
+    echo "Install Go 1.25 or newer, see https://go.dev/dl" >&2
+    exit 1
+fi
+
 cmake -B "$BUILD_DIR" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw64.cmake \
     -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \

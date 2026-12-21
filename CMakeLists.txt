@@ -89,6 +89,7 @@ if (VELYX_BUILD_DLL)
 endif ()
 
 if (VELYX_BUILD_LAUNCHER)
+    add_subdirectory(src/gdk)
     add_subdirectory(src/launcher)
     add_subdirectory(src/injector)
 endif ()

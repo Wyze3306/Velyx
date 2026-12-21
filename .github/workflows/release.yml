@@ -29,6 +29,12 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
+      - name: Install Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: src/gdk/go.mod
+          cache-dependency-path: src/gdk/go.sum
+
       - name: Configure
         run: cmake -B build -A x64 -DVELYX_CHANNEL=stable -DVELYX_TESTS=ON -DVELYX_PACK_126=ON
 
