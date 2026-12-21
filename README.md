@@ -13,7 +13,7 @@
 
 </div>
 
-![Velyx first launch, with a choice of play style and performance priority](docs/images/en/welcome.png)
+![Velyx home page with example instances, favourite servers and the latest backup](docs/images/en/home.png)
 
 ## Your first game
 
@@ -22,6 +22,8 @@ New installations start in English. You can choose French on the welcome screen 
 1. Install and sign in to a licensed copy of Minecraft Bedrock on Windows. Back up your worlds before changing game versions.
 2. Open **Velyx.exe**. The matching client is included. Choose a play style and a performance priority, or select **Skip**.
 3. Select **Continue**, check the detected installation, then choose **Create instance → Play**. Leave **Load Velyx in game** on to use your profile.
+
+![First launch, with a choice of play style and performance priority](docs/images/en/welcome.png)
 
 **Adventure** adds coordinates, a compass, a clock and waypoints. **Duel** shows your crosshair, clicks and keys. **Minimal** keeps the FPS counter. Each style works with all three frame limits.
 
@@ -39,7 +41,32 @@ Prefer your usual Minecraft install, without the launcher? Download [Velyx-Injec
 
 Turn on **Inject as soon as Minecraft opens** to leave it running. For scripts, `Velyx-Injector.exe --inject --wait 60` waits for the game, injects and exits.
 
+## Everything in one place
+
+The launcher opens on **Home**. One button starts your last game. Your first two servers and your latest backup sit right below it. Press **Ctrl+K** anywhere to find a page, start an instance or join a server.
+
+### Servers
+
+Keep your favourites and see who is online before you start the game. **Play** opens Minecraft and joins the server. This works with Xbox / GDK instances, from a closed game. For UWP instances, copy the address and join from the game.
+
+![Servers page with example servers and live player counts](docs/images/en/servers.png)
+
+### Worlds
+
+Back up a world in one click, or turn on **Back up before each launch** and forget about it. Backups are ordinary `.mcworld` files. **Restore as a copy** adds the backup next to your world, which is never replaced. Velyx only removes older automatic backups. The ones you make stay until you delete them.
+
+![Worlds page with an example world and its backup](docs/images/en/worlds.png)
+
+### Play time
+
+See today, the last 7 days, your total and your longest streak, for each instance. Everything is measured on your computer and stays there.
+
+![Play time page with example data](docs/images/en/playtime.png)
+
 ## Make it yours
+
+![In-game menu, shown over a test scene](docs/images/en/ingame.png)
+
 
 The launcher starts in **Simple** with six quick switches. **Advanced** adds the searchable profile editor, graphics options and a backed-up editor for ten [Patcher](https://github.com/Zwuiix-cmd/patcher) preferences. Patcher is a separate installation. The launcher checks for conflicting profile edits and saves a backup before overwriting a profile.
 
@@ -75,7 +102,7 @@ For Xbox / GDK, set up each Windows user in **Accounts → Multiple Xbox account
 
 - The bundled [compatibility data](assets/signatures/README.md) covers `1.26.44.3`, `1.26.45.1`, `1.26.50.27` and `1.26.51.1`. Other builds can be selected. **[Bedrock 1.26.52](https://github.com/Wyze3306/Velyx/issues/1) and newer versions still need in-game verification.** Automatic perspective currently lacks player state data.
 - **Diagnostics → Test modules** shows blocked features and exports a local checklist for your build. Automated registry tests cover configuration and lifecycles. Rendering, controls and Xbox sessions need live testing.
-- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default. The optional `chat_log` module saves the chat you receive to `chat` in the client's folder, on your computer only.
+- Your library lives in `%APPDATA%\Velyx\launcher.json`. Migration preserves the legacy lists. [Find profiles and restore backups (FR)](docs/DEMARRAGE.md#retrouver-les-fichiers). Velyx checks GitHub for updates. It contacts a server for its player count only if you added it to **Servers**, while the list is on screen. The optional `velyx_users` module can send a visible chat message that servers may log. Sending is off by default. The optional `chat_log` module saves the chat you receive to `chat` in the client's folder, on your computer only.
 - Check server rules before using combat overlays. Entity markers, hitboxes and tracers can reveal players behind walls. The legacy PvP profile can enable these features. The new Duel preset leaves them off. The reach meter only measures distance.
 
 ## Development

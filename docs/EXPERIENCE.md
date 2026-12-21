@@ -6,7 +6,7 @@ Le mode Simple vise un premier lancement en deux étapes. Choisis ton profil, v�
 
 ## Neuf principes appliqués au lanceur
 
-| Principe | Dans Velyx 0.4.0 | Comment le vérifier |
+| Principe | Dans le lanceur | Comment le vérifier |
 | --- | --- | --- |
 | Loi de Jakob | Barre de navigation à gauche, réglages regroupés et sélecteur de fichiers Windows. | Si la détection échoue, utilise **Parcourir…** pour choisir `Minecraft.Windows.exe`. |
 | Effet esthétique | Panorama, tons lavande, contrastes et repères communs aux thèmes clair et sombre. | Change de thème et repère la sélection, le focus et l’action principale. |

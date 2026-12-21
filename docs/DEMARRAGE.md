@@ -17,13 +17,50 @@ Sur une nouvelle installation, clique sur **Français** en haut à droite du pre
 
 ![Les deux questions du premier lancement](images/welcome.png)
 
-Tu peux choisir **Passer** et créer une instance depuis **Instances**. Pour refaire tes choix, ouvre **Paramètres → Choisir mon profil**. Les prochaines instances en profiteront. Pour une instance existante, ferme la partie, ouvre **Gérer → Utiliser mon profil** puis clique sur **Enregistrer**. Si tu as personnalisé un profil du même nom, Velyx en crée un autre.
+Tu peux choisir **Passer** et créer une instance depuis **Accueil**. Pour refaire tes choix, ouvre **Paramètres → Choisir mon profil**. Les prochaines instances en profiteront. Pour une instance existante, ferme la partie, ouvre **Gérer → Utiliser mon profil** puis clique sur **Enregistrer**. Si tu as personnalisé un profil du même nom, Velyx en crée un autre.
 
 Au clavier, utilise **Tab** pour changer de groupe, les **flèches** pour sélectionner une carte et **Entrée** pour valider le bouton actif.
 
 Si Velyx ne trouve pas le jeu, choisis **Parcourir…** et sélectionne `Minecraft.Windows.exe`. Tu peux aussi coller le chemin du dossier contenant cet exécutable et cliquer sur **Utiliser**. Pour une installation UWP, Windows peut demander d’activer le mode développeur.
 
 Le mode **Simple** et le **Mode sombre** se règlent en bas à gauche. Velyx retient tes préférences. Au premier lancement du client en mode Simple, un seul écran rappelle les raccourcis. Clique sur **Jouer** ou sur **Ouvrir le menu**.
+
+## Découvrir l’accueil
+
+![Accueil avec trois instances et deux serveurs d’exemple](images/home.png)
+
+Le grand bouton **Jouer** relance ta dernière partie. Juste en dessous, tu retrouves tes deux premiers serveurs et ta dernière sauvegarde. Tes instances suivent, avec **Gérer** et **Jouer** pour chacune.
+
+**Ctrl + K**, ou la loupe en haut à gauche, ouvre la recherche rapide. Tape quelques lettres pour changer de page, lancer une instance ou rejoindre un serveur, puis appuie sur **Entrée**.
+
+## Rejoindre un serveur
+
+![Page Serveurs avec des serveurs d’exemple](images/servers.png)
+
+Dans **Serveurs**, ajoute une adresse. Le port 19132 est utilisé si tu n’en précises pas. La page affiche le nombre de joueurs et rafraîchit la liste toutes les 30 secondes tant qu’elle est à l’écran.
+
+- **Jouer** ouvre Minecraft et rejoint directement le serveur. Il faut une instance Xbox / GDK dont la partie est fermée.
+- Avec une instance UWP, ou si le jeu est déjà ouvert, **Copier** place l’adresse dans le presse-papiers. Colle-la dans Minecraft.
+- Le menu **···** permet de modifier, de réordonner ou de retirer un serveur. Les deux premiers apparaissent sur l’accueil.
+
+« Pas de réponse » ne veut pas toujours dire que le serveur est fermé. Certains serveurs ne répondent pas à cette demande.
+
+## Sauvegarder tes mondes
+
+![Page Mondes avec un monde d’exemple et sa sauvegarde](images/worlds.png)
+
+Ferme la partie, ouvre **Mondes** et clique sur **Sauvegarder**. Chaque sauvegarde est un fichier `.mcworld` que Minecraft sait aussi importer. **Dossier des sauvegardes** les affiche dans Windows.
+
+- **Restaurer en copie** ajoute la sauvegarde à côté du monde actuel. Velyx ne remplace et ne supprime jamais un monde.
+- **Options → Sauvegarder avant chaque lancement** crée une sauvegarde quand le monde a changé depuis la précédente. Tu choisis combien en garder, cinq par défaut. Seules les anciennes sauvegardes automatiques sont supprimées. Celles que tu fais toi-même restent.
+
+Le lancement attend la fin d’une sauvegarde automatique. Pour un très gros monde, préfère les sauvegardes à la main. Les sauvegardes restent sur le même disque que Velyx. Copie les plus importantes ailleurs.
+
+## Suivre ton temps de jeu
+
+![Page Temps de jeu avec des données d’exemple](images/playtime.png)
+
+**Temps de jeu** montre aujourd’hui, les 7 derniers jours, le total, ta plus longue série et la répartition par instance. Le client compte ses parties même si le lanceur est fermé. Sans le client, le lanceur compte les parties qu’il voit ouvertes. Rien n’est envoyé en ligne.
 
 ## Utiliser seulement la DLL
 
@@ -38,7 +75,7 @@ La DLL contient ses polices, ses traductions et ses données de compatibilité. 
 ## Préparer deux instances
 
 1. Dans **Comptes**, ajoute deux noms, par exemple *Principal* et *Secondaire*. Utilise **Modifier** pour associer le premier à ton instance existante. Pour le second, clique sur **+ Instance**, vérifie l’installation et valide.
-2. Dans **Instances**, coche les deux parties et clique sur **Lancer la sélection**. Les jeux démarrent par groupes de quatre au maximum. Vérifie le gamertag dans chaque fenêtre.
+2. Dans **Accueil**, coche les deux parties et clique sur **Lancer la sélection**. Les jeux démarrent par groupes de quatre au maximum. Vérifie le gamertag dans chaque fenêtre.
 3. Pour retrouver la même sélection, coche au moins deux parties fermées et clique sur **Épingler**. **Lancer mon groupe** ouvre les membres disponibles et ignore les parties déjà ouvertes ou archivées. Le bouton **×** détache le groupe et conserve les fichiers.
 
 **Gérer** permet de renommer chaque instance et de lancer Bedrock seul en décochant **Charger Velyx en jeu**. En mode Avancé, le survol de la mémoire affichée pour chaque partie donne son numéro de processus. Les pages mémoire partagées peuvent être comptées dans plusieurs fenêtres.
@@ -82,6 +119,8 @@ Ce sont des plafonds. Le mode Autonomie ajoute un plafond de 40 FPS sur batterie
 
 En jeu, **Inser** ouvre le menu par défaut, **Ctrl + K** lance la recherche et **F6** ouvre l’éditeur du HUD. Le menu Simple propose huit modules essentiels, les favoris, les thèmes et les diagnostics. Tu peux changer de mode pendant la partie. Le prochain lancement reprend celui du lanceur.
 
+![Menu Velyx en jeu, affiché sur une scène de test](images/ingame.png)
+
 ## Animations Java
 
 Dans **Modules → Animations Java**, clique sur **Importer le pack**. Le pack est déjà dans le lanceur, il n’y a rien à télécharger. Une fois l’import terminé, va dans **Paramètres → Ressources globales → Mes packs**. Active **Velyx · Java Motion** et place-le au-dessus des autres packs qui modifient les mains. Recommence pour chaque utilisateur. Ce pack de ressources original modifie le balancement en marchant et le mouvement de la main et de l’objet tenu à la première personne. Il fonctionne indépendamment du client. Désactive-le dans les ressources globales pour revenir aux mouvements habituels.
@@ -122,7 +161,7 @@ Le bouton **Profil** permet de dupliquer le profil affiché et de choisir les se
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
-Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.4.1 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
+Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.5.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
 
 ## Si tu utilises Patcher
 
@@ -140,6 +179,7 @@ Les effets propres à [Patcher](https://github.com/Zwuiix-cmd/patcher) demandent
 Passe en mode **Avancé** pour afficher les chemins, les réglages graphiques et l’archivage.
 
 - La bibliothèque est dans `%APPDATA%\Velyx\launcher.json`. Le premier enregistrement conserve les anciens fichiers de comptes et d’instances.
+- Tes serveurs sont dans `%APPDATA%\Velyx\servers.json`, le temps de jeu compté par le lanceur dans `playtime.json` et les sauvegardes de mondes dans le dossier `backups`.
 - Dans **Gérer**, tu peux ouvrir les fichiers du client. GDK utilise `%APPDATA%\Velyx\clients\<id>\profiles`. UWP utilise `%LOCALAPPDATA%\Packages\<famille>\LocalState\Velyx\profiles`. Le premier accès reprend les profils, thèmes et réglages existants. Les changements ultérieurs restent propres à l’instance.
 - Avant de remplacer un profil déjà présent, l’éditeur conserve `profile.before-launcher.json` dans le même dossier. Pour le restaurer, ferme le jeu et le lanceur, puis copie cette sauvegarde sur `profile.json`.
 - Le module **Journal du chat**, désactivé par défaut, écrit un fichier texte par jour dans le dossier `chat`, à côté de `profiles`. Il reste sur ton ordinateur.
