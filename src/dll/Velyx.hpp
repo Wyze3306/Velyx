@@ -33,6 +33,10 @@ public:
 
     [[nodiscard]] float fps() const { return fps_; }
 
+    // The framerate Velyx itself holds the game to, or zero.
+    [[nodiscard]] int frameCap() const { return frameCap_; }
+    void setFrameCap(int fps) { frameCap_ = fps; }
+
     [[nodiscard]] double uptime() const;
 
     // Where a bundled file lives for this session: next to the DLL when it was
@@ -80,6 +84,7 @@ private:
 
     float delta_ = 0.f;
     float fps_ = 0.f;
+    int frameCap_ = 0;
     uint64_t frameIndex_ = 0;
     Vec2 screenSize_;
 

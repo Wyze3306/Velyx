@@ -1083,7 +1083,7 @@
     {"id": "disableBlur", "label": "Disable blur", "value": true},
     {"id": "disableShadows", "label": "Disable shadows", "value": true},
     {"id": "reduceAnimations", "label": "Reduce animation", "value": false},
-    {"id": "notify", "label": "Warn when it switches", "value": true}
+    {"id": "announce", "label": "Warn when it switches", "value": false}
   ]
 },
 {

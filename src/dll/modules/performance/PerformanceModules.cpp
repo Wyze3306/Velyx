@@ -153,7 +153,7 @@ public:
     void onEnable() override { reload(); }
 
     void onDisable() override {
-        applied_ = pacing::velyx_pace(&pacer_, nullptr, {});
+        hold(pacing::velyx_pace(&pacer_, nullptr, {}));
     }
 
 private:
@@ -172,7 +172,12 @@ private:
         limits.battery = std::exchange(event.batteryFpsLimit, 0);
         if (!enabled() && limits.battery <= 0 && applied_ == 0) return;
         if (limits.menu && !sdk::game().inMenu()) limits.menu = 0;
-        applied_ = pacing::velyx_pace(&pacer_, WindowHook::window(), limits);
+        hold(pacing::velyx_pace(&pacer_, WindowHook::window(), limits));
+    }
+
+    void hold(int fps) {
+        applied_ = fps;
+        Velyx::get().setFrameCap(fps);
     }
 
     void onRender(RenderTopEvent& event) {

@@ -1,26 +1,68 @@
 //! Game-independent decisions for the native event adapters.
 use std::net::{IpAddr, SocketAddr};
 
-#[unsafe(no_mangle)]
-pub extern "C" fn velyx_performance_active(
+/// Seconds the framerate has to stay low before the effects go.
+const SLOW: f32 = 3.;
+/// Seconds it has to stay high before they come back, the first time.
+const STEADY: f32 = 10.;
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Performance {
+    waited: f32,
+    drops: u32,
     engaged: bool,
+}
+
+/// `cap` is the framerate Velyx holds the game to, or zero. An `fps` of zero cannot
+/// be judged and changes nothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn velyx_performance_step(
+    state: &mut Performance,
     always: bool,
     fps: f32,
+    cap: i32,
+    dt: f32,
     start: i32,
     stop: i32,
 ) -> bool {
     if always {
+        *state = Performance {
+            engaged: true,
+            ..Default::default()
+        };
         return true;
     }
-    if !fps.is_finite() || fps <= 0. {
-        return engaged;
+    if !fps.is_finite() || fps <= 0. || !dt.is_finite() {
+        return state.engaged;
     }
-    // Even crossed slider values must not toggle the effects every frame.
-    if engaged {
-        fps <= stop.max(start.saturating_add(1)) as f32
+    // A game that reaches its cap is at full speed, however low the cap is. Crossed
+    // slider values must not toggle the effects either.
+    let within = |limit: i32, share: f32| match cap {
+        1.. => (limit as f32).min(cap as f32 * share),
+        _ => limit as f32,
+    };
+    let crossed = if state.engaged {
+        fps > within(stop.max(start.saturating_add(1)), 0.95)
     } else {
-        fps < start as f32
+        fps < within(start, 0.9)
+    };
+    // One slow frame moves the framerate for half a second, so only a lasting change
+    // counts.
+    let dt = dt.clamp(0., 1.);
+    state.waited = (state.waited + if crossed { dt } else { -dt }).max(0.);
+    // When the effects themselves slow the game, bringing them back starts it all
+    // again. Wait twice as long each time, up to about five minutes.
+    let needed = match state.engaged {
+        true => STEADY * (1 << state.drops.saturating_sub(1).min(5)) as f32,
+        false => SLOW,
+    };
+    if state.waited >= needed {
+        state.waited = 0.;
+        state.engaged = !state.engaged;
+        state.drops = state.drops.saturating_add(state.engaged.into());
     }
+    state.engaged
 }
 
 /// One step per frame. The game can request FOV more than once in a frame.
@@ -125,18 +167,81 @@ pub unsafe extern "C" fn velyx_filter_chat(
 mod tests {
     use super::*;
 
+    /// Seconds of a steady framerate until the effects change, or None within `limit`.
+    fn switches_after(
+        state: &mut Performance,
+        fps: f32,
+        cap: i32,
+        (start, stop): (i32, i32),
+        limit: f32,
+    ) -> Option<f32> {
+        let before = state.engaged;
+        let dt = 0.05;
+        (1..=(limit / dt) as i32)
+            .find(|_| velyx_performance_step(state, false, fps, cap, dt, start, stop) != before)
+            .map(|n| n as f32 * dt)
+    }
+
     #[test]
-    fn performance_hysteresis_survives_crossed_thresholds() {
-        let mut active = false;
-        for (fps, expected) in [(0., false), (54., true), (65., true), (76., false)] {
-            active = velyx_performance_active(active, false, fps, 55, 75);
-            assert_eq!(active, expected);
+    fn performance_mode_ignores_short_drops_and_reacts_to_lasting_ones() {
+        let sliders = (45, 55);
+        let mut state = Performance::default();
+        // A stutter every two seconds in a game that otherwise runs well.
+        for _ in 0..200 {
+            assert_eq!(switches_after(&mut state, 8., 0, sliders, 0.5), None);
+            assert_eq!(switches_after(&mut state, 110., 0, sliders, 1.5), None);
         }
-        for _ in 0..6 {
-            active = velyx_performance_active(active, false, 60., 80, 40);
-            assert!(active);
+        let slow = switches_after(&mut state, 40., 0, sliders, 60.).unwrap();
+        assert!((3. ..3.2).contains(&slow), "{slow}");
+        // Between the two sliders nothing moves.
+        assert_eq!(switches_after(&mut state, 50., 0, sliders, 600.), None);
+        let steady = switches_after(&mut state, 90., 0, sliders, 60.).unwrap();
+        assert!((10. ..10.2).contains(&steady), "{steady}");
+        // No reading: the window is not in front, or the first frame.
+        assert_eq!(switches_after(&mut state, 0., 0, sliders, 60.), None);
+        assert_eq!(switches_after(&mut state, f32::NAN, 0, sliders, 60.), None);
+    }
+
+    #[test]
+    fn performance_mode_takes_a_cap_for_full_speed() {
+        for cap in [10, 20, 30, 60, 75, 120] {
+            let fps = cap as f32;
+            let mut state = Performance::default();
+            assert_eq!(switches_after(&mut state, fps, cap, (55, 75), 600.), None);
+            // It can come back even when the slider is above the cap.
+            state.engaged = true;
+            assert!(switches_after(&mut state, fps, cap, (55, 75), 60.).is_some());
+            let slow = fps.min(55.) * 0.8;
+            assert!(switches_after(&mut state, slow, cap, (55, 75), 60.).is_some());
         }
-        assert!(velyx_performance_active(false, true, 240., 55, 75));
+    }
+
+    #[test]
+    fn performance_mode_settles_when_its_own_effects_slow_the_game() {
+        // 40 FPS with the effects, 70 without: it can never be right for long.
+        let mut state = Performance::default();
+        let mut switches = 0;
+        for _ in 0..20 * 60 * 60 {
+            let fps = if state.engaged { 70. } else { 40. };
+            let before = state.engaged;
+            switches += u32::from(
+                velyx_performance_step(&mut state, false, fps, 0, 0.05, 45, 55) != before,
+            );
+        }
+        assert!((2..40).contains(&switches), "{switches} in an hour");
+    }
+
+    #[test]
+    fn performance_mode_survives_crossed_sliders_and_can_be_forced() {
+        let mut state = Performance::default();
+        assert!(switches_after(&mut state, 60., 0, (80, 40), 60.).is_some());
+        assert_eq!(switches_after(&mut state, 60., 0, (80, 40), 600.), None);
+        let mut state = Performance::default();
+        assert!(velyx_performance_step(
+            &mut state, true, 240., 0, 0.05, 55, 75
+        ));
+        // Back to automatic, a fast game gets its effects back.
+        assert!(switches_after(&mut state, 240., 0, (55, 75), 60.).is_some());
     }
 
     #[test]

@@ -551,6 +551,7 @@ int main(int argc, char** argv) try {
     battery->setEnabled(true);
     events().emit(frame);
     require(!theme().blur && !theme().shadows && base.blur, "temporary battery limits");
+    require(!performance->settings.value<bool>("announce", true), "performance mode is not quiet");
     performance->settings.set("trigger", std::string("Always on"));
     performance->settings.set("disableShadows", false);
     performance->setEnabled(true);

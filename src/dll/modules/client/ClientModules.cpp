@@ -20,6 +20,7 @@
 #include "dll/feature/Presence.hpp"
 #include "dll/feature/Screenshot.hpp"
 #include "dll/feature/Services.hpp"
+#include "dll/hook/hooks/WindowHook.hpp"
 #include "dll/module/ModuleManager.hpp"
 #include "dll/modules/utility/UtilityCore.hpp"
 #include "dll/modules/hud/TextHud.hpp"
@@ -34,7 +35,16 @@ enum class ChatAction : unsigned char { Show, MaskAddress, Hide };
 extern "C" ChatAction velyx_filter_chat(const char* text, size_t length, const char* words,
                                        size_t size, bool addresses);
 extern "C" std::uint8_t velyx_shader_load(const char*, size_t, float*, std::uint8_t*);
-extern "C" bool velyx_performance_active(bool engaged, bool always, float fps, int start, int stop);
+
+// Matches client-core/src/modules.rs, which owns every change to it.
+struct Performance {
+    float waited;
+    std::uint32_t drops;
+    bool engaged;
+};
+static_assert(sizeof(Performance) == 12);
+extern "C" bool velyx_performance_step(Performance*, bool always, float fps, int cap, float dt,
+                                       int start, int stop);
 
 namespace velyx {
 namespace {
@@ -120,7 +130,8 @@ public:
         settings.toggle("disableBlur", "Disable blur", true);
         settings.toggle("disableShadows", "Disable shadows", true);
         settings.toggle("reduceAnimations", "Reduce animation", false);
-        settings.toggle("notify", "Warn when it switches", true);
+        // Profiles saved "notify" as on when that was the default, so it has a new name.
+        settings.toggle("announce", "Warn when it switches", false);
 
         const auto automatic = [this] {
             return settings.value<std::string>("trigger", "Automatic") == "Automatic";
@@ -133,15 +144,20 @@ public:
     }
 
     void onDisable() override {
-        engaged_ = false;
+        state_ = {};
         ThemeManager::get().setLimits(ThemeLayer::Performance, {});
     }
 
 private:
-    void onFrame(FrameEvent&) {
+    void onFrame(FrameEvent& event) {
         const bool always = settings.value<std::string>("trigger", "Automatic") == "Always on";
-        const bool wanted = velyx_performance_active(
-            engaged_, always, Velyx::get().fps(), settings.value<int>("dropBelow", 55),
+        // Behind another window the game slows down on purpose, which says nothing
+        // about how well it runs.
+        const bool front = GetForegroundWindow() == WindowHook::window();
+        const bool before = state_.engaged;
+        const bool wanted = velyx_performance_step(
+            &state_, always, front ? Velyx::get().fps() : 0.f, Velyx::get().frameCap(),
+            event.deltaSeconds, settings.value<int>("dropBelow", 55),
             settings.value<int>("restoreAbove", 75));
 
         ThemeLimits limits;
@@ -151,17 +167,15 @@ private:
             limits.noMotion = settings.value<bool>("reduceAnimations", false);
         }
         ThemeManager::get().setLimits(ThemeLayer::Performance, limits);
-        if (engaged_ == wanted) return;
-        engaged_ = wanted;
-        if (!settings.value<bool>("notify", true)) return;
-        if (engaged_) {
+        if (before == wanted || !settings.value<bool>("announce", false)) return;
+        if (wanted) {
             Notifications::warning("Performance mode", "Effects cut back to win framerate.");
         } else {
             Notifications::success("Performance mode", "Effects restored.");
         }
     }
 
-    bool engaged_ = false;
+    Performance state_{};
 };
 
 class BatteryMode final : public Module {
