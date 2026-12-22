@@ -175,7 +175,7 @@ Le bouton **Profil** permet de dupliquer le profil affiché et de choisir les se
 
 ![Éditeur de modules sur un profil d’exemple](images/modules.png)
 
-Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.5.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
+Le catalogue inclut les modules qui ont besoin de données du jeu. L’écran **Diagnostics** en jeu indique ce qui est disponible pour ta version. Le pack inclus dans Velyx 0.6.0 couvre les exécutables 1.26.44.3, 1.26.45.1, 1.26.50.27 et 1.26.51.1. La version 1.26.52 demande une vérification séparée. La perspective automatique attend encore les données d’état du joueur.
 
 ## Si tu utilises Patcher
 

@@ -2414,7 +2414,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "velyx-client-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "semver",
  "serde",
@@ -2425,7 +2425,7 @@ dependencies = [
 
 [[package]]
 name = "velyx-injector"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "eframe",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "velyx-launcher"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "eframe",
